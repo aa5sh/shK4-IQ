@@ -258,6 +258,64 @@ private slots:
         QVERIFY(std::abs(wc - c) < .5);
         QVERIFY(falsePulses < 5);
     }
+    void loudnessMatchRestoresSpeechNotNoise()
+    {
+        // A pretend reducer: halves "words" (0.4 s), cuts "pauses" (0.4 s) by 23 dB.
+        LoudnessMatch m;
+        const int late = 1920;
+        m.reset(late);
+        m.setStrength(.5f);
+        std::mt19937 rng(3);
+        std::normal_distribution<float> g(0, 1);
+        const auto word = [](int i) { return i / 19200 % 2 == 0; };
+        std::vector<float> in(48000 * 10);
+        for (size_t i = 0; i < in.size(); ++i) in[i] = g(rng) * (word(int(i)) ? .1f : .01f);
+        double before = 0, after = 0;
+        for (int i = late; i < int(in.size()); ++i) {
+            const int k = i - late;
+            const float y = m.process(in[size_t(i)], in[size_t(k)] * (word(k) ? .5f : .07f));
+            if (i < 48000 * 6 || !word(k)) continue;
+            before += in[size_t(k)] * in[size_t(k)];
+            after += y * y;
+        }
+        QVERIFY(std::abs(10 * std::log10(after / before)) < 1);
+        // Noise alone, at any strength, stays as quiet as the reducer made it.
+        for (float s : {0.f, .5f, 1.f}) {
+            m.reset(late);
+            m.setStrength(s);
+            const float cut = std::pow(10.f, -(6 + 34 * s) / 20);
+            for (int i = late; i < 48000 * 4; ++i) m.process(in[size_t(i)], in[size_t(i - late)] * cut);
+            QVERIFY(m.gain() < 1.05f);
+        }
+    }
+    void neuralMethodsKeepWhatSpectralHears()
+    {
+        // The networks erase a keyed tone, as they do some real voices.
+        for (NrMethod m : {NrMethod::RnNoise, NrMethod::DeepFilter}) {
+            if (!NoiseReducer::available(m)) continue;
+            auto nr = NoiseReducer::create(m);
+            QVERIFY(nr);
+            nr->setStrength(.5f);
+            std::mt19937 rng(5);
+            std::normal_distribution<float> g(0, .005f);
+            const auto on = [](int i) { return i % 24000 < 7200; };
+            std::vector<float> x(48000 * 6);
+            for (int i = 0; i < int(x.size()); ++i)
+                x[size_t(i)] = g(rng) + (on(i) ? .1f * float(std::sin(kTwoPi * 700 * i / 48000)) : 0);
+            const auto in = x;
+            nr->process(x.data(), int(x.size()));
+            const int late = nr->latency();
+            double tin = 0, tout = 0, nin = 0, nout = 0;
+            for (int i = 48000 * 3; i + late < int(x.size()); ++i) {
+                const int p = i % 24000;
+                const double a = in[size_t(i)], b = x[size_t(i + late)];
+                if (p > 1500 && p < 6000) { tin += a * a; tout += b * b; }
+                if (p > 16000 && p < 22000) { nin += a * a; nout += b * b; }
+            }
+            QVERIFY2(10 * std::log10(tout / tin) > -3, NoiseReducer::label(m));
+            QVERIFY2(10 * std::log10(nout / nin) < -10, NoiseReducer::label(m));
+        }
+    }
     void slowMethodLoadsInTheBackground()
     {
         if (!NoiseReducer::available(NrMethod::DeepFilter)) QSKIP("DeepFilterNet is not in this build");

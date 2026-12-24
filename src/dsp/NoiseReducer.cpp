@@ -232,6 +232,63 @@ template <class T> std::unique_ptr<NoiseReducer> validOrNull()
     auto p = std::make_unique<T>();
     return p->valid() ? std::move(p) : nullptr;
 }
+
+// The neural methods sometimes take a real, off-air voice for noise and remove
+// whole words. The spectral method runs alongside; where it clearly hears a
+// signal that the network is erasing, its version is heard instead.
+class GuardedReducer final : public NoiseReducer {
+public:
+    explicit GuardedReducer(std::unique_ptr<NoiseReducer> inner)
+        : m_inner(std::move(inner)), m_check(NoiseReducer::create(NrMethod::Spectral)),
+          m_latency(std::max(m_inner->latency(), m_check->latency())),
+          m_dryLine(size_t(m_latency)), m_innerLine(size_t(m_latency - m_inner->latency())),
+          m_checkLine(size_t(m_latency - m_check->latency())) {}
+    int latency() const override { return m_latency; }
+    void setStrength(float s) override { m_inner->setStrength(s); m_check->setStrength(s); }
+    void process(float *x, int n) override
+    {
+        m_dry.assign(x, x + n);
+        m_safe = m_dry;
+        m_inner->process(x, n);
+        m_check->process(m_safe.data(), n);
+        for (int i = 0; i < n; ++i) {
+            const float dry = m_dryLine.next(m_dry[size_t(i)]);
+            const float net = m_innerLine.next(x[i]), safe = m_checkLine.next(m_safe[size_t(i)]);
+            const auto follow = [](float &p, float v) { p += (v * v - p) / (.015f * 48000); };
+            follow(m_pDry, dry);
+            follow(m_pNet, net);
+            follow(m_pSafe, safe);
+            const bool erased = m_pSafe > .5f * m_pDry && m_pNet < .4f * m_pSafe;
+            m_mix += erased ? (1 - m_mix) / (.005f * 48000) : -m_mix / (.1f * 48000);
+            x[i] = net + m_mix * (safe - net);
+        }
+    }
+private:
+    struct Line {
+        explicit Line(size_t n) : buffer(n) {}
+        float next(float v)
+        {
+            if (buffer.empty()) return v;
+            std::swap(v, buffer[at]);
+            at = (at + 1) % buffer.size();
+            return v;
+        }
+        std::vector<float> buffer;
+        size_t at = 0;
+    };
+    std::unique_ptr<NoiseReducer> m_inner, m_check;
+    int m_latency;
+    Line m_dryLine, m_innerLine, m_checkLine;
+    std::vector<float> m_dry, m_safe;
+    float m_pDry = 0, m_pNet = 0, m_pSafe = 0, m_mix = 0;
+};
+
+std::unique_ptr<NoiseReducer> guarded(std::unique_ptr<NoiseReducer> nr)
+{
+    if (!nr) return nr;
+    return std::make_unique<GuardedReducer>(std::move(nr));
+}
+
 }
 
 std::unique_ptr<NoiseReducer> NoiseReducer::create(NrMethod m)
@@ -239,7 +296,7 @@ std::unique_ptr<NoiseReducer> NoiseReducer::create(NrMethod m)
     switch (m) {
     case NrMethod::Off: break;
     case NrMethod::Spectral: return std::make_unique<SpectralReducer>();
-    case NrMethod::RnNoise: return validOrNull<RnNoiseReducer>();
+    case NrMethod::RnNoise: return guarded(validOrNull<RnNoiseReducer>());
     case NrMethod::SpecBleach:
 #ifdef HAVE_SPECBLEACH
         return validOrNull<SpecBleachReducer>();
@@ -247,7 +304,7 @@ std::unique_ptr<NoiseReducer> NoiseReducer::create(NrMethod m)
         break;
     case NrMethod::DeepFilter:
 #ifdef HAVE_DEEPFILTER
-        return validOrNull<DeepFilterReducer>();
+        return guarded(validOrNull<DeepFilterReducer>());
 #endif
         break;
     }

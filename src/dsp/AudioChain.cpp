@@ -8,6 +8,7 @@ void AudioChain::setNoiseReduction(NrMethod method, float strength)
     m_strength = strength;
     if (method == m_method) {
         if (m_nr) m_nr->setStrength(strength);
+        m_match.setStrength(strength);
     } else if (method != NrMethod::DeepFilter) {
         install(method, NoiseReducer::create(method));
     } else if (!m_loading.valid()) {
@@ -22,6 +23,8 @@ void AudioChain::install(NrMethod method, std::unique_ptr<NoiseReducer> nr)
     m_gain.assign(m_nr ? size_t(m_nr->latency()) : 0, 0.f);
     m_fade = 0;
     if (m_nr) m_nr->setStrength(m_strength);
+    m_match.reset(m_nr ? m_nr->latency() : 0);
+    m_match.setStrength(m_strength);
 }
 
 void AudioChain::setNoiseBlanker(bool on, float level)
@@ -65,6 +68,7 @@ bool AudioChain::process(const IqFrame &input, std::vector<float> &out)
         // Reducers expect speech near a standard level; follow it slowly enough
         // (3 s) that they see a steady noise floor.
         m_scale.resize(size_t(n));
+        m_dry = m_audio;
         for (int i = 0; i < n; ++i) {
             const float p = m_audio[size_t(i)] * m_audio[size_t(i)];
             m_level = m_level > 0 ? m_level + (p - m_level) / (3.f * Demodulator::kRate) : p + m_envelope * m_envelope / 9;
@@ -72,7 +76,7 @@ bool AudioChain::process(const IqFrame &input, std::vector<float> &out)
             m_audio[size_t(i)] *= m_scale[size_t(i)];
         }
         m_nr->process(m_audio.data(), n);
-        for (int i = 0; i < n; ++i) m_audio[size_t(i)] /= m_scale[size_t(i)];
+        for (int i = 0; i < n; ++i) m_audio[size_t(i)] = m_match.process(m_dry[size_t(i)], m_audio[size_t(i)] / m_scale[size_t(i)]);
     }
     for (float x : m_audio) {
         m_fade = std::min(1.f, m_fade + 1.f / 2400);        // 50 ms, hides switching

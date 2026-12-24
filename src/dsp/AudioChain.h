@@ -1,5 +1,6 @@
 #pragma once
 #include "dsp/Demodulator.h"
+#include "dsp/LoudnessMatch.h"
 #include "dsp/NoiseBlanker.h"
 #include "dsp/NoiseReducer.h"
 #include <deque>
@@ -32,7 +33,8 @@ private:
     float m_strength = .5f;
     std::future<std::unique_ptr<NoiseReducer>> m_loading;   // always DeepFilter
     std::unique_ptr<NoiseReducer> m_nr;
-    std::vector<float> m_audio, m_scale;
+    LoudnessMatch m_match;
+    std::vector<float> m_audio, m_dry, m_scale;
     std::deque<float> m_gain;               // AGC gain delayed by the reducer's latency
     float m_envelope = 1e-3f, m_level = 0, m_fade = 0;
     int m_hang = 0;
