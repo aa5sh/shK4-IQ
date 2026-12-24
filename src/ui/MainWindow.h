@@ -5,6 +5,7 @@
 #include "net/CatClient.h"
 #include "net/IqClient.h"
 #include "net/IqRecording.h"
+#include "ui/Notifier.h"
 #include "ui/PanadapterWidget.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
@@ -144,6 +145,7 @@ private:
     SpotCenter m_spots{this};
     QList<WantedSpot> m_alerts;        // newest first, until seen
     QWidget *m_alertBar;
+    Notifier m_notifier;
     QLabel *m_alertText;
     QTimer m_alertTimer;
     SpotDialog *m_spotDialog = nullptr;
@@ -162,6 +164,7 @@ private:
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;
     qint64 m_bandHz[2][kBandCount] = {};    // where each VFO last was on each band
+    QCheckBox *m_snap;
     QComboBox *m_fftSize, *m_speed, *m_theme;
     // Full screen starts with the spectrum alone; each remembers its own choice.
     QAction *m_controls = nullptr;

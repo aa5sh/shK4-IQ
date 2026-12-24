@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.13.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.14.0 LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 20)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -70,6 +74,7 @@ add_library(k4core STATIC
   src/dsp/AudioChain.cpp src/dsp/AudioChain.h
   src/audio/AudioEngine.cpp src/audio/AudioEngine.h
   src/dsp/SpectrumAnalyzer.cpp src/dsp/SpectrumAnalyzer.h
+  src/dsp/SnapToSignal.cpp src/dsp/SnapToSignal.h
   src/dsp/SpectrumEngine.h
   src/cw/CwDecoder.cpp src/cw/CwDecoder.h src/cw/CwModel.cpp src/cw/CwModel.h
   src/cw/SignalFinder.cpp src/cw/SignalFinder.h src/cw/SkimChannel.cpp src/cw/SkimChannel.h
@@ -106,13 +111,20 @@ endif()
 
 set(APP_ICON ${PROJECT_SOURCE_DIR}/assets/shK4-IQ.icns)
 set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+if(APPLE)
+  set(NOTIFIER src/ui/Notifier.mm src/ui/Notifier.h)
+  set_source_files_properties(src/ui/Notifier.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  link_libraries("-framework Foundation" "-framework UserNotifications")
+else()
+  set(NOTIFIER src/ui/Notifier.cpp src/ui/Notifier.h)
+endif()
 add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
   src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
   src/ui/VfoPanel.cpp src/ui/VfoPanel.h
-  ${DEEPFILTER_RESOURCE})
+  ${NOTIFIER} ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
 if(Qt6Keychain_FOUND)
   target_link_libraries(shK4-IQ PRIVATE Qt6Keychain::Qt6Keychain)
@@ -164,7 +176,7 @@ if(BUILD_TESTING)
   add_test(NAME ui_test COMMAND ui_test)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
-  add_executable(window_test tests/window_test.cpp src/ui/MainWindow.cpp src/ui/MainWindow.h
+  add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h
     src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)
   target_link_libraries(window_test PRIVATE k4core Qt6::Widgets Qt6::Test)

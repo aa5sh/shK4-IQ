@@ -37,6 +37,11 @@ public:
     // Lets the VFO's filter be dragged by its edges, and by its top to shift it.
     // Symmetric: both edges move together and there is no shifting.
     void setFilterHandles(bool on, bool symmetric);
+    // The modes in which a double-click and a click tune, for landing exactly on
+    // the signal there. 0: where the pointer is.
+    void setSnap(int tuneMode, int listenMode);
+    // Where a click at x would go, if that is a signal.
+    std::optional<qint64> snapAt(double x, int mode) const;
     // A second marker for what the PC is listening to, when that is not the VFO.
     void setListening(qint64 hz, std::optional<std::pair<int, int>> passband);
     // Where the radio would transmit, in split or with XIT, and the filter of the
@@ -83,12 +88,13 @@ protected:
 private:
     // Waterfall history is kept in frequency terms, so zooming and retuning
     // redraw the past correctly. Levels are packed to a byte to save memory.
-    struct History { double lowEdgeHz, binHz; std::vector<quint8> level; };
+    struct History { double lowEdgeHz, binHz; std::vector<quint8> level; qint64 ms; };
 
     void drawSpots(QPainter &p);
     void drawTones(QPainter &p) const;
     qint64 signalAt(double x) const;
     bool onSpectrum(QPointF at) const;
+    qint64 target(const QMouseEvent *e, int mode) const;
     enum class Grip { None, Low, High, Whole };
     Grip gripAt(QPointF at) const;
     std::optional<qint64> spotAt(QPointF at) const;
@@ -131,7 +137,8 @@ private:
     qint64 m_peakHz = 0;
     QList<SpotLabel> m_spots;
     std::vector<std::pair<QRectF, qint64>> m_spotBoxes;     // as last drawn
-    QElapsedTimer m_sinceRow;
+    QElapsedTimer m_sinceRow, m_clock;
+    int m_tuneMode = 0, m_listenMode = 0;
     std::optional<QPointF> m_cursor;
     std::optional<double> m_dragHz;
     QPointF m_pressed;

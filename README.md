@@ -38,7 +38,10 @@ click **Setup…** and enter the radio's address and that password. The radio ac
 - Pinch or ⌘ + wheel (Ctrl on Windows and Linux) zooms, drag or horizontal scroll pans, **Full span** resets.
 - **Wheel over a frequency digit** to tune that digit. Click a VFO's panel to choose which one the **band buttons**
   move. Each button returns to where that VFO last was on the band.
-- Double-click tunes the K4 (VFO A on MAIN, VFO B on SUB) to the nearest 10 Hz. It is refused during transmit.
+- Double-click tunes the K4 (VFO A on MAIN, VFO B on SUB). It is refused during transmit. In CW, SSB and AM it lands
+  exactly on the signal under the pointer, and a dotted green line shows beforehand where that is. In SSB click anywhere
+  on the voice: the app finds its edge and picks the round kHz if one is close. Without a clear signal, or with Option
+  (Alt) held, it tunes to where the pointer is. **Snap clicks to signals** under **Display** turns this off.
 - Levels read in S units (S9 = -73 dBm, 6 dB per unit). The app matches the I/Q level to the K4's S-meter over CAT a
   second or so after connecting, for each receiver. Without CAT the scale is relative dB. Each point covers one FFT
   bin, so noise reads lower on the spectrum than on the S-meter, which adds up the whole filter.
@@ -132,7 +135,8 @@ to `localhost:7300`. Only programs on the same computer can connect.
 - **Filter** tab: choose bands, modes and the continents spots are reported from, and leave out callsigns or spotters.
   `*` stands for any characters and `?` for one. `W1AW` also covers `W1AW/4`, `W1AW/KH6` and so on. *Only from spotters*
   with the prefixes of your area shows what can be heard near you.
-- **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there.
+- **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there. While the app is in the
+  background macOS shows a notification with the same offer. That needs a signed app and your permission.
 - **Show on the spectrum** also names cluster spots (violet) park activators (green) and wanted stations (gold) above their frequencies.
 - Most clusters allow one connection per login. If another program uses the same cluster, give this one a login such as
   `YOURCALL-2`.

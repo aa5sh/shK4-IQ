@@ -1,4 +1,5 @@
 #include "audio/AudioEngine.h"
+#include "dsp/SnapToSignal.h"
 #include "dsp/WidebandBlanker.h"
 #include <QElapsedTimer>
 #include <QTest>
@@ -124,6 +125,31 @@ private slots:
         QCOMPARE(after.carriers(), std::vector<qint64>{14091500});
         demodulate(96000, {14090000, 3, -250, 250, 600}, s, {{}, true}, 3, &after);
         QVERIFY(after.carriers().empty());
+    }
+    void snapFindsCarriersAndVoices()
+    {
+        std::mt19937 rng(1);
+        std::normal_distribution<float> noise(0, .8f);
+        const auto band = [&](double from, double to) {         // voice, falling off with pitch
+            SpectrumSlice s{14192000, 46.875, std::vector<float>(341)};
+            for (size_t i = 0; i < s.db.size(); ++i) {
+                const double hz = s.firstHz + double(i) * s.binHz;
+                const bool in = hz > std::min(from, to) && hz < std::max(from, to);
+                s.db[i] = -100 + noise(rng) + (in ? 25 - float(std::abs(hz - from)) / 150 : 0);
+            }
+            return s;
+        };
+        // USB at 14200 and LSB at 14200, clicked all over them.
+        for (int off = 0; off <= 2700; off += 150) {
+            QCOMPARE(snapToSignal(band(14200100, 14202800), 14200000 + off, 2, 150).value_or(0), 14200000);
+            QCOMPARE(snapToSignal(band(14199900, 14197200), 14200000 - off, 1, 150).value_or(0), 14200000);
+        }
+        // Away from the round kHz, to the nearest 100 Hz or so.
+        QVERIFY(std::abs(snapToSignal(band(14200430, 14203130), 14201500, 2, 150).value_or(0) - 14200330) <= 170);
+        QVERIFY(!snapToSignal(band(14200100, 14202800), 14206500, 2, 150));
+        QVERIFY(!snapToSignal(band(14200100, 14202800), 14201000, 6, 150));
+        QVERIFY(!snapToSignal(band(0, 0), 14201000, 2, 150));
+        QVERIFY(!snapToSignal(band(0, 0), 14201000, 3, 1500));
     }
     void peakFollowsCw()
     {

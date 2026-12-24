@@ -33,6 +33,6 @@ private:
     QLabel *m_serverStatus, *m_potaStatus, *m_problem;
     QList<QCheckBox *> m_bands, m_modes, m_continents;      // ticked = let through
     QLineEdit *m_calls, *m_spotters, *m_onlySpotters, *m_wanted;
-    QCheckBox *m_sound;
+    QCheckBox *m_sound, *m_notify;
     QLabel *m_counts;
 };

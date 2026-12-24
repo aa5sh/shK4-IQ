@@ -18,6 +18,7 @@ struct SpotSettings {
     SpotFilter filter;          // for the logger, the spectrum and the alerts
     QStringList wanted;         // calls, prefixes and parks to be told about, wildcards as in the filter
     bool alertSound = true;
+    bool notify = true;         // through the system, while the app is in the background
 };
 
 struct WantedSpot {

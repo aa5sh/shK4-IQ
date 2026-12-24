@@ -128,8 +128,25 @@ MainWindow::MainWindow(const QString &settingsFile)
             if (m_alerts.size() > 10) m_alerts.removeLast();
             m_alertTimer.start();
             showAlert();
-            if (m_spots.settings().alertSound) QApplication::beep();
+            const SpotSettings &v = m_spots.settings();
+            const bool away = QApplication::applicationState() != Qt::ApplicationActive;
+            if (v.alertSound) QApplication::beep();
+            if (v.notify && away)
+                m_notifier.show(QStringLiteral("%1 %2").arg(s.call).arg(bandOf(s.hz)),
+                                tr("%1 on %2 kHz").arg(s.call, QString::number(double(s.hz) / 1000, 'f', 1)), s.detail, s.hz, false);
             QApplication::alert(this);
+        });
+        const auto comeForward = [this] {
+            if (isMinimized()) showNormal();
+            raise();
+            activateWindow();
+        };
+        connect(&m_notifier, &Notifier::clicked, this, comeForward);
+        connect(&m_notifier, &Notifier::tuneClicked, this, [this, comeForward](qint64 hz) {
+            comeForward();
+            if (!tune(m_activeVfo, hz)) return;
+            erase_if(m_alerts, [hz](const WantedSpot &s) { return s.hz == hz; });
+            showAlert();
         });
         m_alertBar->hide();
     }
@@ -418,7 +435,12 @@ void MainWindow::buildDisplay()
     for (int i = 0; i < themes.size(); ++i)
         m_theme->addItem(QIcon(PanadapterWidget::themeSample(i, {112, 24})), themes[i], themes[i]);
     connect(m_theme, &QComboBox::currentIndexChanged, this, &MainWindow::applyDisplay);
+    m_snap = new QCheckBox(tr("Snap clicks to signals"));
+    m_snap->setToolTip(tr("Tune exactly to the CW, SSB or AM signal that is clicked. The dotted line shows where that is.\n"
+                          "Hold Option (Alt) to tune where the pointer is instead."));
+    connect(m_snap, &QCheckBox::toggled, this, &MainWindow::applyAudio);
     auto *form = new QFormLayout(m_display);
+    form->addRow(QString(), m_snap);
     form->addRow(tr("Waterfall colors"), m_theme);
     form->addRow(tr("FFT size"), m_fftSize);
     form->addRow(tr("Speed"), m_speed);
@@ -1046,6 +1068,7 @@ void MainWindow::showSpots()
         m_spotDialog = new SpotDialog(&m_spots, this);
         connect(m_spotDialog, &SpotDialog::saved, this, [this] {
             saveSettings();
+            if (m_spots.settings().notify && !m_spots.settings().wanted.isEmpty()) m_notifier.requestPermission();
             if (m_spots.settings().onSpectrum) m_labelTimer.start();
             else m_labelTimer.stop();
             labelSpots();
@@ -1153,6 +1176,8 @@ void MainWindow::applyAudio()
     m_peak->setEnabled(a.channel < 0 || mode == 3 || mode == 7);
     for (int i = 0; i < 2; ++i) {
         const bool here = i == a.channel && !follow;
+        const int own = radio().vfo[i].mode;
+        m_pan[i]->setSnap(!m_snap->isChecked() ? 0 : own, !m_snap->isChecked() ? 0 : follow ? own : m_mode->currentData().toInt());
         m_pan[i]->setListening(here ? a.tuning.tuneHz : 0, std::pair{a.tuning.lowHz, a.tuning.highHz});
     }
     QMetaObject::invokeMethod(m_audio, [e = m_audio, a] { e->configure(a); });
@@ -1222,6 +1247,7 @@ void MainWindow::loadSettings()
     m_floor->setValue(s.value("floor", -110).toInt());
     m_range->setValue(s.value("range", 60).toInt());
     m_theme->setCurrentIndex(std::max(0, m_theme->findData(s.value("theme"))));
+    m_snap->setChecked(s.value("snap", true).toBool());
     m_showControls[0] = s.value("showControls", true).toBool();
     m_showControls[1] = s.value("showControlsFullScreen", false).toBool();
     m_wnb->setChecked(s.value("widebandBlanker", false).toBool());
@@ -1255,6 +1281,7 @@ void MainWindow::loadSettings()
         }
     m_skimmer->load(s);
     m_spots.apply(SpotDialog::load(s));
+    if (m_spots.settings().notify && !m_spots.settings().wanted.isEmpty()) m_notifier.requestPermission();
     if (m_spots.settings().onSpectrum) m_labelTimer.start();
     m_skimmer->setVisible(s.value("skimmer", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
@@ -1276,6 +1303,7 @@ void MainWindow::saveSettings()
     s.setValue("floor", m_floor->value());
     s.setValue("range", m_range->value());
     s.setValue("theme", m_theme->currentData());
+    s.setValue("snap", m_snap->isChecked());
     s.setValue("showControls", m_showControls[0]);
     s.setValue("showControlsFullScreen", m_showControls[1]);
     s.setValue("widebandBlanker", m_wnb->isChecked());

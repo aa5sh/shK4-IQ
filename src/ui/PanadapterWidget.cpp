@@ -1,4 +1,7 @@
 #include "ui/PanadapterWidget.h"
+#include "dsp/SnapToSignal.h"
+#include <QGuiApplication>
+#include <array>
 #include "net/CatClient.h"
 #include <QMouseEvent>
 #include <QPainter>
@@ -253,6 +256,7 @@ void PanadapterWidget::addRow(const SpectrumRowPtr &row)
                     || m_row->db.size() != row->db.size();
     m_row = row;
     m_sinceRow.start();
+    if (!m_clock.isValid()) m_clock.start();
 
     // Noise floor: 40th percentile, which strong signals barely move.
     std::vector<float> sorted = row->db;
@@ -271,7 +275,7 @@ void PanadapterWidget::addRow(const SpectrumRowPtr &row)
     }
 
     const size_t group = std::max<size_t>(1, row->db.size() / kMaxHistoryBins);
-    History h{row->lowEdgeHz(), row->binHz() * double(group), std::vector<quint8>(row->db.size() / group)};
+    History h{row->lowEdgeHz(), row->binHz() * double(group), std::vector<quint8>(row->db.size() / group), m_clock.elapsed()};
     for (size_t i = 0; i < h.level.size(); ++i)
         h.level[i] = pack(*std::max_element(row->db.begin() + std::ptrdiff_t(i * group),
                                             row->db.begin() + std::ptrdiff_t((i + 1) * group)));
@@ -501,9 +505,16 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
             const int k = std::clamp(int((hz - edge) / bin), 0, n - 1);
             p.setPen(QColor(255, 255, 255, 90));
             p.drawLine(QPointF(m_cursor->x(), trace.top()), QPointF(m_cursor->x(), fall.bottom()));
+            QString text = tr("%1 MHz   %2").arg(formatHz(hz), levelText(double(m_average[size_t(k)])));
+            const bool exact = QGuiApplication::keyboardModifiers() & Qt::AltModifier;
+            if (const auto to = isLive() && !m_dragHz && !exact && !spotAt(*m_cursor) ? snapAt(m_cursor->x(), m_listenMode) : std::nullopt) {
+                const double x = xAt(double(*to));
+                p.setPen(QPen(QColor(140, 255, 170), 1, Qt::DotLine));
+                p.drawLine(QPointF(x, trace.top()), QPointF(x, fall.bottom()));
+                text = tr("signal at %1   |   ").arg(formatHz(double(*to))) + text;
+            }
             p.setPen(kText);
-            p.drawText(QRect(0, 0, width() - kRight, kTop), Qt::AlignVCenter | Qt::AlignRight,
-                       tr("%1 MHz   %2").arg(formatHz(hz), levelText(double(m_average[size_t(k)]))));
+            p.drawText(QRect(0, 0, width() - kRight, kTop), Qt::AlignVCenter | Qt::AlignRight, text);
         }
     }
     if (!isLive()) {
@@ -570,6 +581,46 @@ qint64 PanadapterWidget::signalAt(double x) const
     const float a = top[-1], b = top[0], c = top[1], bend = a - 2 * b + c;
     const double shift = bend < 0 ? std::clamp(.5f * (a - c) / bend, -.5f, .5f) : 0;
     return qRound64(edge + (double(top - m_average.begin()) + .5 + shift) * bin);
+}
+
+void PanadapterWidget::setSnap(int tuneMode, int listenMode)
+{
+    m_tuneMode = tuneMode;
+    m_listenMode = listenMode;
+}
+
+std::optional<qint64> PanadapterWidget::snapAt(double x, int mode) const
+{
+    if (!mode || m_history.empty()) return {};
+    const History &now = m_history.front();
+    const double at = hzAt(x), reach = std::clamp(hzAt(x + 8) - at, 50., 1500.), margin = snapMargin(mode, reach);
+    const int n = int(now.level.size());
+    const int lo = std::clamp(int((at - margin - now.lowEdgeHz) / now.binHz), 0, n);
+    const int hi = std::clamp(int((at + margin - now.lowEdgeHz) / now.binHz), lo, n);
+    // Speech and keying come and go: average the power of the last seconds.
+    static const auto power = [] {
+        std::array<float, 256> t;
+        for (int i = 0; i < 256; ++i) t[size_t(i)] = std::pow(10.f, (float(i) / 1.5f - 180) / 10);
+        return t;
+    }();
+    std::vector<float> sum(size_t(hi - lo));
+    int rows = 0;
+    for (const History &h : m_history) {
+        if (now.ms - h.ms > 6000 || h.lowEdgeHz != now.lowEdgeHz || h.level.size() != now.level.size()) break;
+        for (int k = lo; k < hi; ++k) sum[size_t(k - lo)] += power[h.level[size_t(k)]];
+        ++rows;
+    }
+    for (float &v : sum) v = 10 * std::log10(v / float(rows));
+    return snapToSignal({now.lowEdgeHz + (lo + .5) * now.binHz, now.binHz, std::move(sum)}, at, mode, reach);
+}
+
+qint64 PanadapterWidget::target(const QMouseEvent *e, int mode) const
+{
+    const double x = e->position().x();
+    if (const auto spot = spotAt(e->position())) return *spot;
+    if (!(e->modifiers() & Qt::AltModifier))
+        if (const auto hz = snapAt(x, mode)) return *hz;
+    return qRound64(hzAt(x) / 10) * 10;
 }
 
 void PanadapterWidget::contextMenuEvent(QContextMenuEvent *e)
@@ -672,7 +723,7 @@ void PanadapterWidget::mouseReleaseEvent(QMouseEvent *e)
         && onSpectrum(e->position());
     m_dragHz.reset();
     if (click && e->modifiers() & Qt::ShiftModifier) emit notchClicked(signalAt(e->position().x()));
-    else if (click) emit clicked(spotAt(e->position()).value_or(qRound64(hzAt(e->position().x()) / 10) * 10));
+    else if (click) emit clicked(target(e, m_listenMode));
 }
 
 void PanadapterWidget::mouseDoubleClickEvent(QMouseEvent *e)
@@ -680,7 +731,7 @@ void PanadapterWidget::mouseDoubleClickEvent(QMouseEvent *e)
     m_dragHz.reset();
     if (e->button() == Qt::LeftButton && m_row && isLive() && !(e->modifiers() & Qt::ShiftModifier)
         && onSpectrum(e->position()))
-        emit tuneRequested(spotAt(e->position()).value_or(qRound64(hzAt(e->position().x()) / 10) * 10));
+        emit tuneRequested(target(e, m_tuneMode));
 }
 
 void PanadapterWidget::leaveEvent(QEvent *)

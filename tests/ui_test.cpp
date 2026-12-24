@@ -63,6 +63,33 @@ private slots:
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
     }
+    void clicksSnapToSignals()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);            // 192 Hz per pixel, from x = 46
+        w.show();
+        const auto show = [&w](int bin) {
+            auto r = std::make_shared<SpectrumRow>(*row(14080000));
+            for (int i = 0; i < 4096; ++i) r->db[size_t(i)] += float(i * 7919 % 13) / 4;
+            r->db[size_t(bin)] = -60;
+            r->db[size_t(bin - 1)] = r->db[size_t(bin + 1)] = -66;
+            w.addRow(r);
+        };
+        show(2461);                     // 413 bins of 46.875 Hz above the center
+        const qint64 carrier = 14080000 + qRound64(413 * 46.875 / 10) * 10;
+        QVERIFY(doubleClick(w, 648) != carrier);
+        w.setSnap(3, 3);
+        QCOMPARE(doubleClick(w, 648), carrier);
+        QCOMPARE(doubleClick(w, 643), carrier);
+        QCOMPARE(doubleClick(w, 546), 14080000);                // nothing there
+        QSignalSpy click(&w, &PanadapterWidget::clicked);
+        QTest::mouseClick(&w, Qt::LeftButton, {}, {648, 100});
+        QCOMPARE(click.last()[0].toLongLong(), carrier);
+        QTest::mouseClick(&w, Qt::LeftButton, Qt::AltModifier, {648, 100});
+        QVERIFY(click.last()[0].toLongLong() != carrier);
+        w.setSnap(6, 0);                // no carrier to find in DATA
+        QVERIFY(doubleClick(w, 648) != carrier);
+    }
     void transmitFilterIsShaded()
     {
         PanadapterWidget w("MAIN", Qt::green);

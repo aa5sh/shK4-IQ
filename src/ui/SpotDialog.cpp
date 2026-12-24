@@ -158,7 +158,9 @@ QWidget *SpotDialog::buildAlerts()
     m_wanted->setClearButtonEnabled(true);
     m_sound = new QCheckBox(tr("Play the system alert sound"));
     form->addRow(tr("Tell me about"), m_wanted);
+    m_notify = new QCheckBox(tr("Show a notification while the app is in the background"));
     form->addRow(QString(), m_sound);
+    form->addRow(QString(), m_notify);
     form->addRow(new QLabel(tr("Callsigns, prefixes and parks, with * and ? as in the filter. When one is spotted, or heard by your skimmer,\n"
                                "a banner in the main window offers to tune there. Each station is announced once per band every half hour.\n"
                                "Your own callsign works too, and tells you who hears you.\n\n"
@@ -198,6 +200,7 @@ void SpotDialog::fill(const SpotSettings &v)
     m_onlySpotters->setText(v.filter.onlySpotters.join(", "));
     m_wanted->setText(v.wanted.join(", "));
     m_sound->setChecked(v.alertSound);
+    m_notify->setChecked(v.notify);
     m_nodes->setRowCount(0);
     for (const ClusterNode &n : v.nodes) addRow(n);
     m_problem->clear();
@@ -226,6 +229,7 @@ void SpotDialog::accepted()
     v.filter.onlySpotters = SpotFilter::readList(m_onlySpotters->text());
     v.wanted = SpotFilter::readList(m_wanted->text());
     v.alertSound = m_sound->isChecked();
+    v.notify = m_notify->isChecked();
     QString problem;
     for (int r = 0; r < m_nodes->rowCount(); ++r) {
         const auto text = [&](int c) { return m_nodes->item(r, c)->text().trimmed(); };
@@ -268,6 +272,7 @@ SpotSettings SpotDialog::load(const QSettings &s)
     v.filter.onlySpotters = SpotFilter::readList(s.value("spotOnlySpotters").toString());
     v.wanted = SpotFilter::readList(s.value("spotWanted").toString());
     v.alertSound = s.value("spotAlertSound", true).toBool();
+    v.notify = s.value("spotNotify", true).toBool();
     for (const QString &line : s.value("spotNodes").toStringList()) {
         const QStringList f = line.split('|');
         if (f.size() == 4) v.nodes.push_back({f[0] == "1", f[1], f[2], f[3]});
@@ -291,6 +296,7 @@ void SpotDialog::save(QSettings &s, const SpotSettings &v)
     s.setValue("spotOnlySpotters", v.filter.onlySpotters.join(' '));
     s.setValue("spotWanted", v.wanted.join(' '));
     s.setValue("spotAlertSound", v.alertSound);
+    s.setValue("spotNotify", v.notify);
     QStringList nodes;
     for (const ClusterNode &n : v.nodes)
         nodes += QStringList{n.on ? "1" : "0", QString(n.name).remove('|'), QString(n.address).remove('|'), QString(n.login).remove('|')}.join('|');
