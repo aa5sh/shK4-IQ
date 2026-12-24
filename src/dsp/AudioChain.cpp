@@ -21,6 +21,7 @@ void AudioChain::install(NrMethod method, std::unique_ptr<NoiseReducer> nr)
     m_method = method;
     m_nr = std::move(nr);
     m_gain.assign(m_nr ? size_t(m_nr->latency()) : 0, 0.f);
+    m_late.assign(m_gain.size(), 0.f);
     m_fade = 0;
     if (m_nr) m_nr->setStrength(m_strength);
     m_match.reset(m_nr ? m_nr->latency() : 0);
@@ -48,7 +49,7 @@ float AudioChain::agc(float x)
     return .3f / std::max(m_envelope, 1e-6f);
 }
 
-bool AudioChain::process(const IqFrame &input, std::vector<float> &out)
+bool AudioChain::process(const IqFrame &input, std::vector<float> &out, std::vector<float> *plain)
 {
     if (m_loading.valid() && m_loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         auto nr = m_loading.get();
@@ -63,6 +64,7 @@ bool AudioChain::process(const IqFrame &input, std::vector<float> &out)
     const bool inside = m_demod.process(frame, m_audio);
     const int n = int(m_audio.size());
     for (float x : m_audio) m_gain.push_back(agc(x));
+    m_late.insert(m_late.end(), m_audio.begin(), m_audio.end());
 
     if (m_nr) {
         // Reducers expect speech near a standard level; follow it slowly enough
@@ -80,9 +82,11 @@ bool AudioChain::process(const IqFrame &input, std::vector<float> &out)
     }
     for (float x : m_audio) {
         m_fade = std::min(1.f, m_fade + 1.f / 2400);        // 50 ms, hides switching
-        const float y = x * m_gain.front() * m_fade;
+        const float gain = m_gain.front() * m_fade;
+        out.push_back(std::tanh(x * gain));
+        if (plain) plain->push_back(std::tanh(m_late.front() * gain));
         m_gain.pop_front();
-        out.push_back(std::tanh(y));
+        m_late.pop_front();
     }
     return inside;
 }

@@ -33,6 +33,13 @@ struct Stereo {
     friend Stereo operator*(float k, Stereo s) { return {k * s.left, k * s.right}; }
 };
 
+// Some of what is heard, before the volume control, and the same without noise reduction.
+struct AudioBlock {
+    std::vector<Stereo> heard, plain;       // equally long
+};
+using AudioBlockPtr = std::shared_ptr<const AudioBlock>;
+Q_DECLARE_METATYPE(AudioBlockPtr)
+
 // Smooths the gap between two clocks: the K4 decides how fast samples arrive,
 // the sound card how fast they leave. Keeps a small reserve and stretches time
 // by up to 0.5 % to hold it there. Sample is float or Stereo.
@@ -106,8 +113,10 @@ public slots:
     void configure(const AudioSettings &s);
     void process(const IqFramePtr &frame);
     void stop();
+    void setTapped(bool on) { m_tapped = on; }      // whether audioReady is wanted
 signals:
     void statusChanged(const QString &text);
+    void audioReady(const AudioBlockPtr &block);
     // Carriers being notched automatically and the CW peak, 0 for none.
     void tonesChanged(int channel, const QList<qint64> &carriers, qint64 peakHz);
 private:
@@ -120,13 +129,14 @@ private:
 
     AudioSettings m_settings;
     AudioChain m_chain[2];
-    EarMixer m_ears;
+    EarMixer m_ears, m_plainEars;
     DriftBuffer<Stereo> m_buffer;
     std::unique_ptr<QAudioSink> m_sink;
     QIODevice *m_io = nullptr;
     QTimer m_pump;
-    std::vector<float> m_block;
-    std::vector<Stereo> m_mixed;
+    std::vector<float> m_block, m_plain;
+    std::vector<Stereo> m_mixed, m_plainMixed;
+    bool m_tapped = false;
     int m_target = 0;
     bool m_primed = false, m_bypassed[2] = {}, m_outside[2] = {};
     float m_gain = 0;           // smoothed volume

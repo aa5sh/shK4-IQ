@@ -81,6 +81,7 @@ void AudioEngine::stop()
     m_sink.reset();
     m_buffer.clear();
     m_ears.reset();
+    m_plainEars.reset();
     m_primed = false;
     m_gain = 0;
     m_status.clear();
@@ -128,14 +129,21 @@ void AudioEngine::process(const IqFramePtr &frame)
         if (!m_sink) return;
     }
     m_block.clear();
-    const bool inside = m_chain[ch].process(*frame, m_block);
+    m_plain.clear();
+    const bool inside = m_chain[ch].process(*frame, m_block, &m_plain);
     m_outside[ch] = !inside;
     const auto carriers = m_chain[ch].tones().carriers();
     reportTones(ch, QList<qint64>(carriers.begin(), carriers.end()), inside ? m_chain[ch].tones().peakHz() : 0);
-    m_mixed.clear();
-    if (m_settings.both()) m_ears.add(ch, m_block, frame->timestampNs, frame->discontinuity, m_mixed);
-    else for (float v : m_block) m_mixed.push_back({v, v});
+    // Both mixers see the same lengths and times, so they stay in step.
+    const auto mix = [&](EarMixer &ears, const std::vector<float> &x, std::vector<Stereo> &out) {
+        out.clear();
+        if (m_settings.both()) ears.add(ch, x, frame->timestampNs, frame->discontinuity, out);
+        else for (float v : x) out.push_back({v, v});
+    };
+    mix(m_ears, m_block, m_mixed);
+    mix(m_plainEars, m_plain, m_plainMixed);
     if (m_mixed.empty()) return;            // until its partner arrives
+    if (m_tapped) emit audioReady(std::make_shared<const AudioBlock>(AudioBlock{m_mixed, m_plainMixed}));
     if ((m_statusCountdown -= int(m_mixed.size())) <= 0) {      // once a second
         m_statusCountdown = kRate;
         showStatus();

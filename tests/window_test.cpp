@@ -370,7 +370,22 @@ private slots:
 
         // Record, play it back, and return to the radio.
         VfoPanel &a = *third.findChildren<VfoPanel *>()[0];
-        auto *record = third.findChild<QAbstractButton *>("record");
+        for (auto *c : third.findChildren<QAbstractButton *>())
+            if (c->text() == "Record audio without noise reduction too") c->setChecked(true);
+        QAbstractButton *sound = button(third, "Record audio");
+        const auto sounds = [&dir] { return QDir(dir.path()).entryInfoList({"*.wav"}); };
+        QVERIFY(sound);
+        sound->click();
+        QTRY_VERIFY_WITH_TIMEOUT(sound->text() == QString::fromUtf8("● 0:01"), 5000);
+        sound->click();
+        QTRY_COMPARE(sound->text(), "Record audio");
+        QVERIFY(!sound->isChecked());
+        QCOMPARE(sounds().size(), 2);
+        QVERIFY(sounds()[0].fileName().contains("7.205 MHz USB"));
+        QVERIFY(sounds()[0].size() > 44 + 48000 * 4 && sounds()[0].size() == sounds()[1].size());
+        sound->click();                                 // disconnecting ends it
+        QTRY_COMPARE(sound->text(), QString::fromUtf8("● 0:00"));
+        auto *record = button(third, "Record");
         record->click();
         QVERIFY(record->isChecked());
         QTest::qWait(1800);
@@ -381,6 +396,8 @@ private slots:
         button(third, "30")->click();                   // the radio moves on
         QTRY_COMPARE(a.shownHz(), 10110000);
         third.playFile(dir.filePath(files[0]));
+        QTRY_COMPARE(sound->text(), "Record audio");    // that disconnected
+        QCOMPARE(sounds().size(), 4);
         QTRY_COMPARE(a.shownHz(), 7204970);             // where it was then
         QTRY_VERIFY(pan.isLive());
         QVERIFY(button(third, "40")->isChecked());

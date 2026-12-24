@@ -34,7 +34,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 ## 3. Better listening
 
-- [ ] **Record button (M):** audio before and after noise reduction, for tuning it on real signals
+- [x] **Audio recording (M):** what is heard, and if wanted the same without noise reduction, to compare them
 - [x] **I/Q recording and playback (M):** go back over a band opening, or test the skimmer on it
 - [x] **Notch filters (M):** automatic for carriers, and manual ones placed on the spectrum
 - [x] **CW peak filter (S)**, following the received pitch

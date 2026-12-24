@@ -2,6 +2,7 @@
 #include "dsp/SnapToSignal.h"
 #include "dsp/WidebandBlanker.h"
 #include <QElapsedTimer>
+#include <QMediaDevices>
 #include <QTest>
 #include <numbers>
 #include <numeric>
@@ -456,6 +457,98 @@ private slots:
         }
         QVERIFY(rms[0] > -14 && rms[0] < -8);
         QVERIFY(std::abs(rms[0] - rms[1]) < .5);
+    }
+    void plainAudioKeepsStep()
+    {
+        for (const NrMethod m : allNrMethods) {
+            if (!NoiseReducer::available(m)) continue;
+            AudioChain with, without;
+            for (AudioChain *c : {&with, &without}) c->setTuning({14080000, 2, 150, 2850, 600});
+            with.setNoiseReduction(m, 1);
+            std::vector<float> out, plain, reference;
+            std::mt19937 rng(7);
+            std::normal_distribution<float> noise(0, .002f);
+            IqFrame f;
+            f.rate = 48000;
+            f.centerHz = 14080000;
+            const auto next = [&](int n) {
+                f.samples.clear();
+                for (int i = 0; i < 1024; ++i) {        // a voice-like tone that comes and goes, in noise
+                    const double t = double(n * 1024 + i) / 48000;
+                    f.samples.push_back(C(noise(rng), noise(rng)) + C(tone(std::fmod(t, 1.) < .6 ? .02 : 0, 700, t)));
+                }
+            };
+            for (int n = 0; with.activeMethod() != m && n < 500; ++n) { next(0); with.process(f, out, &plain); QTest::qWait(10); }
+            QCOMPARE(with.activeMethod(), m);
+            out.clear(); plain.clear();
+            const int blocks = 47 * 4;
+            for (int n = 0; n < blocks; ++n) {
+                next(n);
+                with.process(f, out, &plain);
+                without.process(f, reference);
+                QCOMPARE(plain.size(), out.size());
+            }
+            // plain is what no reduction would have given, later by the reducer's latency.
+            const auto match = [&](const std::vector<float> &a, const std::vector<float> &b, int lag) {
+                double ab = 0, aa = 0, bb = 0;
+                for (size_t i = 72000; i < a.size(); ++i) {
+                    const double x = a[i], y = b[i - size_t(lag)];
+                    ab += x * y; aa += x * x; bb += y * y;
+                }
+                return ab / std::sqrt(aa * bb);
+            };
+            const auto nr = NoiseReducer::create(m);
+            const int latency = nr ? nr->latency() : 0;
+            QVERIFY2(match(plain, reference, latency) > .98, qPrintable(NoiseReducer::label(m)));
+            if (m == NrMethod::Off) QVERIFY(plain == out);
+            // And in step with what is heard: no other shift fits better.
+            double best = -1; int at = 0;
+            for (int lag = 0; lag < 60; ++lag) if (const double k = match(out, plain, lag); k > best) { best = k; at = lag; }
+            QVERIFY2(at <= 2 || at >= 58, qPrintable(QString("%1: %2 (%3)").arg(NoiseReducer::label(m)).arg(at).arg(best)));
+        }
+    }
+    void tapHasBothReceiversApart()
+    {
+        if (QMediaDevices::defaultAudioOutput().isNull()) QSKIP("no sound output");
+        AudioEngine e;
+        std::vector<Stereo> heard, plain;
+        connect(&e, &AudioEngine::audioReady, this, [&](const AudioBlockPtr &b) {
+            QCOMPARE(b->heard.size(), b->plain.size());
+            heard.insert(heard.end(), b->heard.begin(), b->heard.end());
+            plain.insert(plain.end(), b->plain.begin(), b->plain.end());
+        });
+        AudioSettings a;
+        a.volume = 0;                                       // must not change what is recorded
+        a.rx[0] = {true, {14080000, 2, 150, 2850, 600}, NrMethod::Off, .5f};
+        a.rx[1] = {true, {14080000, 2, 150, 2850, 600}, NrMethod::Spectral, .25f};
+        e.configure(a);
+        const auto feed = [&](int blocks) {
+            for (int n = 0; n < blocks; ++n)
+                for (int ch = 0; ch < 2; ++ch) {
+                    auto f = std::make_shared<IqFrame>();
+                    f->channel = ch;
+                    f->rate = 48000;
+                    f->centerHz = 14080000;
+                    f->timestampNs = 5000000000ull + quint64(n) * 1024 * 1000000000 / 48000;
+                    for (int i = 0; i < 1024; ++i) f->samples.push_back(C(tone(.02, ch ? 1500 : 700, double(n * 1024 + i) / 48000)));
+                    e.process(f);
+                }
+        };
+        feed(20);
+        QVERIFY(heard.empty());                             // not asked for
+        e.setTapped(true);
+        feed(150);
+        e.stop();
+        QVERIFY(heard.size() > 48000 * 2);
+        const std::vector<Stereo> both[] = {heard, plain};
+        for (const auto &x : both) {
+            std::vector<float> left, right;
+            for (const Stereo &v : x) { left.push_back(v.left); right.push_back(v.right); }
+            QVERIFY(level(left, 700) > -20 && level(left, 1500) < level(left, 700) - 40);
+            // Spectral takes a steady tone for noise, which shows which of the two has gone through it.
+            QVERIFY(&x == &both[0] ? level(right, 1500) < -18 : level(right, 1500) > -14);
+            QVERIFY(level(right, 700) < level(right, 1500) - 40);
+        }
     }
     void eachReceiverGetsItsOwnEar()
     {

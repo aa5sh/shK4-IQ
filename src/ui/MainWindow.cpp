@@ -96,7 +96,7 @@ int nrKind(int mode)        // -1 while the mode is not known
 MainWindow::MainWindow(const QString &settingsFile)
     : m_settings(settingsFile.isEmpty() ? new QSettings : new QSettings(settingsFile, QSettings::IniFormat)),
       m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine),
-      m_player(new IqPlayer), m_recorder(new IqRecorder)
+      m_player(new IqPlayer), m_recorder(new IqRecorder), m_audioRecorder(new AudioRecorder)
 {
     setWindowTitle("shK4-IQ");
     m_skimmer = new SkimmerPanel(this);
@@ -261,8 +261,10 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_audio->moveToThread(&m_worker);
     m_player->moveToThread(&m_worker);
     m_recorder->moveToThread(&m_disk);
+    m_audioRecorder->moveToThread(&m_disk);
     connect(&m_worker, &QThread::finished, m_player, &QObject::deleteLater);
     connect(&m_disk, &QThread::finished, m_recorder, &QObject::deleteLater);
+    connect(&m_disk, &QThread::finished, m_audioRecorder, &QObject::deleteLater);
     connect(m_player, &IqPlayer::frameReceived, m_conditioner, &IqConditioner::process);
     connect(m_player, &IqPlayer::stateChanged, this, [this](const RadioState &s) {
         if (!m_playing) return;
@@ -304,6 +306,19 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_record->setText(tr("Record"));
         if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
         else QMessageBox::warning(this, tr("Recording"), tr("Recording stopped: %1").arg(problem));
+    });
+    connect(m_audio, &AudioEngine::audioReady, m_audioRecorder, &AudioRecorder::process);
+    connect(m_audioRecorder, &AudioRecorder::progress, this, [this](double seconds, qint64) {
+        if (m_recordingAudio)
+            m_recordAudio->setText(tr("● %1:%2").arg(int(seconds) / 60).arg(int(seconds) % 60, 2, 10, QChar('0')));
+    });
+    connect(m_audioRecorder, &AudioRecorder::stopped, this, [this](const QString &path, const QString &problem) {
+        m_recordingAudio = false;
+        m_recordAudio->setChecked(false);
+        m_recordAudio->setText(tr("Record audio"));
+        QMetaObject::invokeMethod(m_audio, [e = m_audio] { e->setTapped(false); });
+        if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
+        else QMessageBox::warning(this, tr("Record audio"), tr("Recording stopped: %1").arg(problem));
     });
     connect(&m_worker, &QThread::finished, m_iq, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_engine, &QObject::deleteLater);
@@ -384,9 +399,11 @@ MainWindow::~MainWindow()
     m_skimmer->disconnect(this);
     m_labelTimer.stop();
     m_recorder->disconnect(this);
+    m_audioRecorder->disconnect(this);
     QMetaObject::invokeMethod(m_iq, &IqClient::stop, Qt::BlockingQueuedConnection);
     QMetaObject::invokeMethod(m_player, &IqPlayer::close, Qt::BlockingQueuedConnection);
     QMetaObject::invokeMethod(m_recorder, &IqRecorder::stop, Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(m_audioRecorder, &AudioRecorder::stop, Qt::BlockingQueuedConnection);
     m_disk.quit();
     m_disk.wait();
     QMetaObject::invokeMethod(m_audio, &AudioEngine::stop, Qt::BlockingQueuedConnection);
@@ -437,6 +454,9 @@ void MainWindow::buildSetup()
     form->addRow(QString(), m_useCat);
     form->addRow(tr("CAT port"), m_catPort);
     form->addRow(tr("Sound output"), m_device);
+    m_alsoPlain = new QCheckBox(tr("Record audio without noise reduction too"));
+    m_alsoPlain->setToolTip(tr("Record audio then writes a second file, in step with the first, to compare them"));
+    form->addRow(QString(), m_alsoPlain);
     auto *buttons = new QDialogButtonBox;
     m_setupConnect = buttons->addButton(tr("Connect"), QDialogButtonBox::AcceptRole);
     m_setupConnect->setDefault(true);
@@ -672,6 +692,9 @@ QWidget *MainWindow::buildAudioStrip()
                             "and the mode, filter and NR menus are then for the VFO you clicked last."));
     m_mute = toggle(tr("Mute"), tr("Silence the app without losing the volume setting"));
     m_volume = slider(0, 100, 40, tr("Volume"));
+    m_recordAudio = toggle(tr("Record audio"), tr("Save what you hear to a sound file (WAV). The volume and Mute do not change it."));
+    m_recordAudio->setObjectName("record");
+    connect(m_recordAudio, &QPushButton::clicked, this, &MainWindow::setAudioRecording);
     m_nb = toggle(tr("NB"), tr("Noise blanker: cuts out clicks and line noise before the filters.\n"
                                "Works on the audio, not the spectrum."));
     m_nbLevel = slider(0, 100, 50, tr("Noise blanker level. Turn it down if strong signals sound rough"));
@@ -704,7 +727,7 @@ QWidget *MainWindow::buildAudioStrip()
     m_shift->setKeyboardTracking(false);
     m_shift->setToolTip(tr("Shift: the audio pitch at the center of the filter, in Hz.\n"
                            "Or drag the top of the filter on the spectrum."));
-    l->add(FlowLayout::group({m_listen, m_volume, m_mute}, 8));
+    l->add(FlowLayout::group({m_listen, m_volume, m_mute, m_recordAudio}, 8));
     l->add(FlowLayout::group({m_nb, m_nbLevel, m_wnb, m_wnbLevel}, 8));
     l->add(FlowLayout::group({m_autoNotch, m_peak}, 8));
     l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength}, 8));
@@ -840,6 +863,34 @@ void MainWindow::setRecording(bool on)
     QMetaObject::invokeMethod(m_recorder, [r = m_recorder, path = folder.filePath(name), s = m_cat.state()] { r->start(path, s); });
 }
 
+void MainWindow::setAudioRecording(bool on)
+{
+    if (on == m_recordingAudio) return;
+    if (!on) {
+        QMetaObject::invokeMethod(m_audioRecorder, &AudioRecorder::stop);
+        return;
+    }
+    const auto refuse = [this](const QString &why) {
+        m_recordAudio->setChecked(false);
+        statusBar()->showMessage(why, 4000);
+    };
+    if (!audioOn()) return refuse(tr("Choose a receiver to listen to, to record it"));
+    if (!m_playing && m_iqState != IqClient::State::Streaming) return refuse(tr("Connect to the radio to record its audio"));
+    const QDir folder(recordingFolder());
+    folder.mkpath(".");
+    // Named after what is heard: with both receivers, the VFO clicked last.
+    const int ch = listeningTo(m_activeVfo) ? m_activeVfo : 1 - m_activeVfo;
+    const VfoState &v = radio().vfo[ch];
+    const qint64 hz = followsRadio() ? v.rxHz() : m_listenHz[ch];
+    const int mode = followsRadio() ? v.mode : m_mode->currentData().toInt();
+    const QString name = QStringLiteral("%1 %2 MHz %3.wav").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"))
+                             .arg(double(hz) / 1e6, 0, 'f', 3).arg(RadioState::modeName(mode));
+    m_recordingAudio = true;
+    m_recordAudio->setChecked(true);
+    QMetaObject::invokeMethod(m_audioRecorder, [r = m_audioRecorder, path = folder.filePath(name), both = m_alsoPlain->isChecked()] { r->start(path, both); });
+    QMetaObject::invokeMethod(m_audio, [e = m_audio] { e->setTapped(true); });
+}
+
 void MainWindow::choosePlayback()
 {
     const QString path = QFileDialog::getOpenFileName(this, tr("Play a recording"), recordingFolder(),
@@ -849,6 +900,7 @@ void MainWindow::choosePlayback()
 
 void MainWindow::playFile(const QString &path)
 {
+    setAudioRecording(false);
     if (!m_playing) m_reconnect = m_iqState != IqClient::State::Stopped;
     if (m_reconnect && !m_playing) endConnection();
     m_connectAtStart = false;
@@ -877,6 +929,7 @@ void MainWindow::playFile(const QString &path)
 void MainWindow::closePlayback(bool reconnect)
 {
     if (!m_playing) return;
+    setAudioRecording(false);
     // Blocking, so that everything it sent is on its way before the skimmer restarts.
     QMetaObject::invokeMethod(m_player, &IqPlayer::close, Qt::BlockingQueuedConnection);
     QMetaObject::invokeMethod(m_audio, &AudioEngine::stop);
@@ -1442,6 +1495,7 @@ void MainWindow::loadSettings()
     m_spots.log().refreshCountries();
     if (m_spots.settings().onSpectrum) m_labelTimer.start();
     m_skimList->setChecked(s.value("skimmerList", true).toBool());
+    m_alsoPlain->setChecked(s.value("recordPlainAudio", false).toBool());
     m_heardButton->setChecked(s.value("heardBy", false).toBool());
     m_skim->setChecked(s.value("skimmer", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
@@ -1490,6 +1544,7 @@ void MainWindow::saveSettings()
     s.setValue("notches", notches);
     s.setValue("blankerLevel", m_nbLevel->value());
     s.setValue("audioDevice", m_device->currentData());
+    s.setValue("recordPlainAudio", m_alsoPlain->isChecked());
     for (int i = 0; i < 2; ++i)
         for (int b = 0; b < kBandCount; ++b)
             if (m_bandHz[i][b]) s.setValue(QStringLiteral("bands/%1%2").arg(i ? "B" : "A").arg(kBands[b].name), m_bandHz[i][b]);
@@ -1551,6 +1606,7 @@ void MainWindow::beginConnection()
 void MainWindow::endConnection()
 {
     setRecording(false);
+    setAudioRecording(false);
     QMetaObject::invokeMethod(m_iq, &IqClient::stop);
     m_cat.stop();
 }

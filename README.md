@@ -142,6 +142,16 @@ back to where the radio was at the time, and **Back to live** reconnects.
 - The K4 sends no I/Q while transmitting. Such pauses are shortened to a second.
 - `shK4-IQ --play file.k4iq` starts with a recording. The file format is described in `src/net/IqRecording.h`.
 
+### Record what you hear
+
+**Record audio** in the audio strip saves what you are listening to as a WAV file, also in `Music/shK4-IQ`, named after
+the time, frequency and mode. It takes about 12 MB a minute. The volume and **Mute** do not change it, and with
+**MAIN + SUB** each receiver has its own channel. It works in playback too, to make a sound file from an I/Q recording.
+
+- **Record audio without noise reduction too** under **Setup…** writes a second file in step with the first, to compare
+  the methods or to try other software on.
+- Nothing is recorded while you transmit, as the K4 sends no I/Q then.
+
 ## Skimmer
 
 Click **Skimmer** to find and decode the CW, RTTY, FT8 and FT4 in both receivers' spans. Callsigns appear above their

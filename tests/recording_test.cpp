@@ -1,3 +1,4 @@
+#include "audio/AudioRecorder.h"
 #include "net/IqRecording.h"
 #include <QRandomGenerator>
 #include <QSignalSpy>
@@ -57,6 +58,47 @@ class RecordingTest : public QObject {
         return l;
     }
 private slots:
+    void writesSoundFiles()
+    {
+        AudioRecorder r;
+        QSignalSpy stopped(&r, &AudioRecorder::stopped), progress(&r, &AudioRecorder::progress);
+        const QString path = m_dir.filePath("a.wav"), plain = m_dir.filePath("a without NR.wav");
+        QCOMPARE(AudioRecorder::plainName(path), plain);
+        r.process(std::make_shared<AudioBlock>());              // not recording: ignored
+        r.start(path, true);
+        AudioBlock b;
+        for (int i = 0; i < 4800; ++i) {
+            b.heard.push_back({.5f, -.25f});
+            b.plain.push_back({1.5f, -1.5f});                   // held at full scale
+        }
+        for (int i = 0; i < 10; ++i) r.process(std::make_shared<const AudioBlock>(b));
+        QCOMPARE(progress.last()[0].toDouble(), 1.);
+        const auto read = [](const QString &name) { QFile f(name); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        const auto check = [&](const QByteArray &d, int samples) {
+            const auto u32 = [&](int at) { return int(qFromLittleEndian<quint32>(d.constData() + at)); };
+            return d.startsWith("RIFF") && d.mid(8, 8) == "WAVEfmt " && u32(24) == 48000 && u32(40) == samples * 4
+                && u32(4) == d.size() - 8 && d.size() == 44 + samples * 4;
+        };
+        QVERIFY(check(read(path), 48000));                      // good at any time, not just at the end
+        r.process(std::make_shared<const AudioBlock>(b));
+        r.stop();
+        QCOMPARE(stopped.size(), 1);
+        QVERIFY(stopped[0][1].toString().isEmpty());
+        const QByteArray d = read(path), p = read(plain);
+        QVERIFY(check(d, 52800) && check(p, 52800));
+        const auto s16 = [](const QByteArray &x, int at) { return int(qFromLittleEndian<qint16>(x.constData() + at)); };
+        QCOMPARE(s16(d, 44), 16384);
+        QCOMPARE(s16(d, 46), -8192);
+        QCOMPARE(s16(p, 44), 32767);
+        QCOMPARE(s16(p, 46), -32767);
+        r.start(path, false);                                   // never over an old file
+        QCOMPARE(stopped.size(), 2);
+        QVERIFY(!stopped[1][1].toString().isEmpty());
+        QCOMPARE(read(path), d);
+        r.start(m_dir.filePath("b.wav"), false);
+        r.stop();
+        QVERIFY(QFile::exists(m_dir.filePath("b.wav")) && !QFile::exists(m_dir.filePath("b without NR.wav")));
+    }
     void comesBackByteForByte()
     {
         for (int width : {2, 3, 4}) {

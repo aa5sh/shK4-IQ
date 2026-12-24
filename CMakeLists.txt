@@ -108,7 +108,7 @@ add_library(k4core STATIC
   src/dsp/WidebandBlanker.cpp src/dsp/WidebandBlanker.h src/dsp/IqConditioner.h
   src/dsp/NoiseReducer.cpp src/dsp/NoiseReducer.h
   src/dsp/AudioChain.cpp src/dsp/AudioChain.h
-  src/audio/AudioEngine.cpp src/audio/AudioEngine.h
+  src/audio/AudioEngine.cpp src/audio/AudioEngine.h src/audio/AudioRecorder.cpp src/audio/AudioRecorder.h
   src/dsp/SpectrumAnalyzer.cpp src/dsp/SpectrumAnalyzer.h
   src/dsp/SnapToSignal.cpp src/dsp/SnapToSignal.h
   src/dsp/SpectrumEngine.h

@@ -23,7 +23,8 @@ public:
     void setNoiseBlanker(bool on, float level);
     // Fraction of the I/Q being muted; 0 when the blanker is off.
     float blanked() const { return m_blank ? m_blanker.activity() : 0; }
-    bool process(const IqFrame &frame, std::vector<float> &out);
+    // plain gets the same without noise reduction, sample for sample in step with out.
+    bool process(const IqFrame &frame, std::vector<float> &out, std::vector<float> *plain = nullptr);
 private:
     float agc(float x);
     void install(NrMethod method, std::unique_ptr<NoiseReducer> nr);
@@ -37,7 +38,7 @@ private:
     std::unique_ptr<NoiseReducer> m_nr;
     LoudnessMatch m_match;
     std::vector<float> m_audio, m_dry, m_scale;
-    std::deque<float> m_gain;               // AGC gain delayed by the reducer's latency
+    std::deque<float> m_gain, m_late;       // AGC gain and audio, delayed by the reducer's latency
     float m_envelope = 1e-3f, m_level = 0, m_fade = 0;
     int m_hang = 0;
 };

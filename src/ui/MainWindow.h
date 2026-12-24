@@ -1,5 +1,6 @@
 #pragma once
 #include "audio/AudioEngine.h"
+#include "audio/AudioRecorder.h"
 #include "dsp/IqConditioner.h"
 #include "dsp/SpectrumEngine.h"
 #include "net/CatClient.h"
@@ -75,6 +76,7 @@ private:
     bool audioOn() const { return listeningTo(0) || listeningTo(1); }
     void listenOnlyTo(int channel);     // unless both are playing, or none
     void setRecording(bool on);
+    void setAudioRecording(bool on);
     void restartSkimmer();
     QString recordingFolder() const;
     // The radio's state: live, or as it was recorded.
@@ -124,6 +126,7 @@ private:
     IqPlayer *m_player;         // lives on m_worker
     QThread m_disk;
     IqRecorder *m_recorder;     // lives on m_disk
+    AudioRecorder *m_audioRecorder;     // likewise
     // In playback: what the radio did, the user's own tuning, and the one in use.
     RadioState m_recorded, m_played;
     VfoState m_ownTuning[2];
@@ -138,12 +141,13 @@ private:
     QVariant m_liveMode, m_liveWidth;   // of the menus, to go back to
     QPushButton *m_asRecordedButton;
     bool m_playing = false;     // a recording is open, even if paused
-    bool m_paused = false, m_reconnect = false, m_recording = false;
+    bool m_paused = false, m_reconnect = false, m_recording = false, m_recordingAudio = false;
     // Spots go to the logger only while the skimmer has heard nothing but the radio.
     bool m_spotsLive = true;
     int m_skimmerRun = 0;
     QFrame *m_playbackBar;
-    QPushButton *m_record, *m_playPause;
+    QPushButton *m_record, *m_recordAudio, *m_playPause;
+    QCheckBox *m_alsoPlain;
     QSlider *m_position;
     QLabel *m_playedName, *m_time;
     double m_duration = 0;
