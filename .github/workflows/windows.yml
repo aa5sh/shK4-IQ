@@ -20,12 +20,19 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      # Saved before the app is built, so a failure there does not lose it.
+      - uses: actions/cache/restore@v6
+        id: deps
         with:
           path: deps
           key: windows-${{ hashFiles('tools/build_deps.sh', 'tools/build_deepfilter.sh') }}
-      - run: tools/build_deps.sh
-      - run: tools/build_deepfilter.sh
+      - if: steps.deps.outputs.cache-hit != 'true'
+        run: tools/build_deps.sh && tools/build_deepfilter.sh
+      - if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
       - run: scripts/release-windows.sh
       - uses: actions/upload-artifact@v7
         if: always()

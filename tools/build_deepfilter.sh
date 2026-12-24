@@ -12,6 +12,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/deps/deepfilter"
 SRC="$ROOT/build/deepfilter-src"
 
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.3}"
+STAMP="$COMMIT macos $MACOSX_DEPLOYMENT_TARGET"
+if [ "$(cat "$OUT/COMMIT" 2>/dev/null)" = "$STAMP" ]; then echo "Up to date: $OUT"; exit 0; fi
+
 command -v cargo >/dev/null || { echo "Rust is missing: brew install rust" >&2; exit 1; }
 
 if [ "$(git -C "$SRC" rev-parse HEAD 2>/dev/null)" != "$COMMIT" ]; then
@@ -29,7 +33,6 @@ cargo update -q -p time --precise 0.3.41
 # The project's thin LTO leaves duplicate standard library symbols in a static
 # library, which the linker then rejects.
 export CARGO_PROFILE_RELEASE_LTO=off
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.3}"
 # Cargo does not notice when the macOS version changes.
 if [ "$(cat target/macos-version 2>/dev/null)" != "$MACOSX_DEPLOYMENT_TARGET" ]; then rm -rf target; fi
 mkdir -p target
@@ -51,5 +54,5 @@ if [ -f target/release/df.lib ]; then cp target/release/df.lib "$OUT/deepfilter.
 else cp target/release/libdf.a "$OUT/libdeepfilter.a"; fi
 cp models/DeepFilterNet3_onnx.tar.gz LICENSE LICENSE-APACHE LICENSE-MIT target/LICENSES-rust.txt "$OUT/"
 [ "$(uname)" = Darwin ] && strip -S "$OUT/libdeepfilter.a" 2>/dev/null
-echo "$COMMIT" > "$OUT/COMMIT"
+echo "$STAMP" > "$OUT/COMMIT"
 du -h "$OUT"/*

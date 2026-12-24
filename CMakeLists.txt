@@ -135,7 +135,7 @@ endif()
 if(EXISTS ${DEEPFILTER_LIBRARY})
   target_link_libraries(k4core PRIVATE ${DEEPFILTER_LIBRARY})
   if(WIN32)
-    target_link_libraries(k4core PRIVATE advapi32 bcrypt dbghelp ntdll userenv ws2_32)     # what Rust uses
+    target_link_libraries(k4core PRIVATE advapi32 bcrypt dbghelp ntdll synchronization userenv ws2_32)     # what Rust uses
   endif()
   target_compile_definitions(k4core PRIVATE HAVE_DEEPFILTER)
   # Beside the tests; the app carries its own.
