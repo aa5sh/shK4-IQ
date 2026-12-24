@@ -45,6 +45,45 @@ class Radio:
             return f'{name}{self.v[name]:0{width}d};'
 
 
+MORSE = dict(zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', (
+    '.- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. '
+    '----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.').split()))
+# offset from center, amplitude, words per minute, text (two real calls, the rest made up)
+CW = (((-19000, .004, 25, 'CQ CQ DE AA5SH AA5SH K'), (-15500, .0004, 20, 'CQ DE DL1ABC DL1ABC K'),
+       (-15250, .002, 28, 'W1XYZ DE G4XYZ UR 5NN 5NN TU'), (-9000, .001, 32, 'CQ TEST W1AW W1AW'),
+       (4000, .0003, 18, 'CQ CQ DE JA7XYZ JA7XYZ K'), (9000, .02, 30, 'CQ TEST VE9XYZ VE9XYZ'),
+       (13000, .0002, 22, 'CQ DE OK2XYZ OK2XYZ K')),
+      ((-6000, .001, 24, 'CQ CQ DE F5XYZ F5XYZ K'),))
+
+
+def make_cw(channel, rate):
+    """24 looping seconds of Morse stations."""
+    seconds, rng = 24, random.Random(channel)
+    n = rate * seconds
+    out = array('d', bytes(16 * n))
+    for i in range(2 * n):
+        out[i] = rng.gauss(0, 2e-4)
+    for hz, amp, wpm, text in CW[channel]:
+        unit, t = 1.2 / wpm, .5
+        turn = complex(math.cos(2 * math.pi * hz / rate), math.sin(2 * math.pi * hz / rate))
+        while t + 14 * len(text) * unit < seconds:
+            for c in text + ' ':
+                for mark in MORSE.get(c, ''):
+                    length = unit * (3 if mark == '-' else 1)
+                    a, b, edge = int(t * rate), int((t + length) * rate), rate // 200
+                    z = amp * complex(math.cos(2 * math.pi * hz * a / rate), math.sin(2 * math.pi * hz * a / rate))
+                    for i in range(a, b):
+                        e = min(1, (i - a) / edge, (b - i) / edge)
+                        e = e * e * (3 - 2 * e)
+                        out[2 * i] += z.real * e
+                        out[2 * i + 1] += z.imag * e
+                        z *= turn
+                    t += length + unit
+                t += unit * (2 if c != ' ' else 4)
+            t += 1
+    return out
+
+
 def make_signal(channel, rate, pulses=False):
     """One second of samples; whole-Hz tones make it loop seamlessly."""
     rng = random.Random(channel)
@@ -90,7 +129,10 @@ class Server:
         self.radio = Radio()
         self.busy = threading.Lock()
         width = 2 * args.bits // 8
-        self.data = [encode(make_signal(c, args.rate, args.pulses), args.bits) for c in range(args.receivers)]
+        self.data = [encode(make_cw(c, args.rate) if args.cw else make_signal(c, args.rate, args.pulses), args.bits)
+                     for c in range(args.receivers)]
+        if args.cw:
+            self.radio.v.update({'FA': 14031000, 'FB': 14028000, 'FI': 14035000, 'FI$': 14035000, 'MD': 3, 'BW': 50, 'IS': 60})
         self.block = BLOCK * width
         # Loop over a whole number of blocks: repeat data until it divides.
         self.data = [d * (self.block // math.gcd(len(d), self.block)) for d in self.data]
@@ -191,6 +233,7 @@ if __name__ == '__main__':
     p.add_argument('--rate', type=int, default=192000, choices=(48000, 96000, 192000, 384000))
     p.add_argument('--bits', type=int, default=16, choices=(16, 24, 32))
     p.add_argument('--pulses', action='store_true', help='add power-line impulse noise')
+    p.add_argument('--cw', action='store_true', help='a CW band with Morse stations; use --rate 48000, it starts slowly')
     p.add_argument('--receivers', type=int, default=2, choices=(1, 2))
     args = p.parse_args()
     server = Server(args)

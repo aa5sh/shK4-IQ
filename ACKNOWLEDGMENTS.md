@@ -9,8 +9,13 @@ work below. Each component keeps its own license.
 | --- | --- | --- |
 | [RNNoise](https://github.com/xiph/rnnoise), `third_party/rnnoise` | Jean-Marc Valin, Mozilla, Xiph.Org Foundation, Amazon, Mark Borgerding and others | BSD 3-clause ([COPYING](third_party/rnnoise/COPYING)) |
 | [libspecbleach](https://github.com/lucianodato/libspecbleach), `third_party/libspecbleach` | Luciano Dato | LGPL 2.1 or later ([LICENSE](third_party/libspecbleach/LICENSE)) |
+| [ggmorse](https://github.com/ggerganov/ggmorse), `third_party/ggmorse`, with AetherSDR's changes ([AETHERSDR-PATCHES.md](third_party/ggmorse/AETHERSDR-PATCHES.md)) | Georgi Gerganov | MIT ([LICENSE](third_party/ggmorse/LICENSE)) |
+| DeepCW decoder, `third_party/deepcw`: a C++ port of [deepcw-engine](https://github.com/e04/deepcw-engine) | e04, AetherSDR contributors, Michael Morgan | AGPL 3.0 or later ([LICENSE](third_party/deepcw/LICENSE)) |
 
-Both copies came from the [AetherSDR](https://github.com/aethersdr/AetherSDR) repository (GPLv3). The RNNoise copy
+GPLv3 section 13 allows combining the AGPL part with this program. For that part the AGPL applies: if a modified
+version is offered to users over a network, they must be able to get its source.
+
+The RNNoise and libspecbleach copies came from the [AetherSDR](https://github.com/aethersdr/AetherSDR) repository (GPLv3). The RNNoise copy
 includes AetherSDR's dry-mix addition, described in
 [AETHERSDR-PATCHES.md](third_party/rnnoise/AETHERSDR-PATCHES.md). For this project the RNNoise weights were converted
 from C source to RNNoise's binary format (`weights.bin`) without changing their values.
@@ -22,9 +27,15 @@ from C source to RNNoise's binary format (`weights.bin`) without changing their 
 | [Qt 6](https://www.qt.io) | LGPL 3 / GPL |
 | [FFTW 3](https://www.fftw.org), optional, for SpecBleach | GPL 2 or later |
 | [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet), optional: library and DeepFilterNet3 model by Hendrik Schröter. Its Rust dependencies have their own permissive licenses | MIT or Apache 2.0 |
+| [ONNX Runtime](https://onnxruntime.ai), optional, for DeepCW | MIT |
 | [QtKeychain](https://github.com/frankosterfeld/qtkeychain), optional | BSD |
 
 An app bundle that contains these libraries must include their license texts as well.
+
+## Downloaded by the app
+
+- The DeepCW model from [deepcw-engine](https://github.com/e04/deepcw-engine), AGPL 3.0
+- The [Super Check Partial](https://www.supercheckpartial.com) callsign database
 
 ## Thanks
 

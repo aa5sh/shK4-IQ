@@ -45,6 +45,9 @@ MainWindow::MainWindow(const QString &settingsFile)
       m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine)
 {
     setWindowTitle("shK4-IQ");
+    m_skimmer = new SkimmerPanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_skimmer);
+    m_skimmer->hide();
     auto *central = new QWidget;
     auto *column = new QVBoxLayout(central);
     column->setContentsMargins(0, 0, 0, 0);
@@ -58,16 +61,31 @@ MainWindow::MainWindow(const QString &settingsFile)
     for (int i = 0; i < 2; ++i) {
         m_pan[i] = new PanadapterWidget(i ? "SUB" : "MAIN", kColors[i]);
         m_split->addWidget(m_pan[i]);
-        connect(m_pan[i], &PanadapterWidget::tuneRequested, this, [this, i](qint64 hz) {
-            if (!m_cat.tune(i, hz))
-                statusBar()->showMessage(m_cat.state().transmitting ? tr("Not tuning while the K4 is transmitting")
-                                                                    : tr("Tuning needs the CAT connection"), 4000);
-        });
+        connect(m_pan[i], &PanadapterWidget::tuneRequested, this, [this, i](qint64 hz) { tune(i, hz); });
         connect(m_pan[i], &PanadapterWidget::clicked, this, [this, i](qint64 hz) { listenAt(i, hz); });
     }
     m_pan[1]->hide();           // shown when SUB starts streaming
     column->addWidget(m_split, 1);
     setCentralWidget(central);
+
+    m_skimmer->toggleViewAction()->setText(tr("CW skimmer"));
+    connect(m_skimmer->toggleViewAction(), &QAction::toggled, m_skimmer, &SkimmerPanel::setOn);
+    connect(m_skimmer, &SkimmerPanel::tuneRequested, this, [this](qint64 hz) {
+        if (const int i = receiverFor(hz); i >= 0) tune(i, hz);
+    });
+    connect(m_skimmer, &SkimmerPanel::listenRequested, this, [this](qint64 hz) {
+        const int i = receiverFor(hz);
+        if (i < 0 || m_listen->currentData().toInt() < 0 || followsRadio()) return;
+        m_mode->setCurrentIndex(m_mode->findData(3));       // CW
+        listenAt(i, hz);
+    });
+    connect(m_skimmer, &SkimmerPanel::spotsChanged, this, [this](const QList<CwSpot> &spots) {
+        QList<SpotLabel> labels;
+        for (const CwSpot &s : spots)
+            if (s.active || !s.call.isEmpty())
+                labels.push_back({s.hz, s.call, SkimmerPanel::color(s)});
+        for (auto *p : m_pan) p->setSpots(labels);
+    });
 
     m_streamLabel = new QLabel;
     m_catLabel = new QLabel(tr("CAT off"));
@@ -89,6 +107,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_iq, &IqClient::frameReceived, m_conditioner, &IqConditioner::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_engine, &SpectrumEngine::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_audio, &AudioEngine::process);
+    connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->skimmer(), &CwSkimmer::process);
     connect(m_conditioner, &IqConditioner::pulseRate, this, [this](int n) {
         m_pulseLabel->setText(m_wnb->isChecked() ? tr("WNB %1 pulses/s").arg(n) : QString());
     });
@@ -106,6 +125,8 @@ MainWindow::MainWindow(const QString &settingsFile)
             m_split->setSizes({10000, 10000});      // share the height equally
         }
         m_pan[row->channel]->addRow(row);
+        m_spanCenter[row->channel] = row->centerHz;
+        m_spanRate[row->channel] = row->rate;
         // Retuned to another band while listening on the PC: start at the center.
         qint64 &hz = m_listenHz[row->channel];
         if (std::abs(hz - row->centerHz) > row->rate / 2) {
@@ -218,6 +239,11 @@ QWidget *MainWindow::buildDisplayBar()
     l->addWidget(m_wnb);
     l->addWidget(m_wnbLevel);
     l->addStretch();
+    auto *skim = new QCheckBox(tr("CW skimmer"));
+    skim->setToolTip(tr("Find and decode every CW signal in the span"));
+    l->addWidget(skim);
+    connect(skim, &QCheckBox::toggled, this, [this](bool on) { m_skimmer->setVisible(on); });
+    connect(m_skimmer->toggleViewAction(), &QAction::toggled, skim, &QCheckBox::setChecked);
     connect(m_wnb, &QCheckBox::toggled, this, &MainWindow::applyConditioning);
     connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyConditioning);
     l->addWidget(full);
@@ -333,6 +359,21 @@ void MainWindow::fillDevices()
 
 bool MainWindow::followsRadio() const { return m_follow->isChecked() && m_cat.isOnline(); }
 
+int MainWindow::receiverFor(qint64 hz) const
+{
+    const int first = std::max(0, m_listen->currentData().toInt());     // the one in use, if both could
+    for (int i : {first, 1 - first})
+        if (m_pan[i]->isLive() && std::abs(hz - m_spanCenter[i]) < m_spanRate[i] / 2) return i;
+    return -1;
+}
+
+void MainWindow::tune(int channel, qint64 hz)
+{
+    if (!m_cat.tune(channel, hz))
+        statusBar()->showMessage(m_cat.state().transmitting ? tr("Not tuning while the K4 is transmitting")
+                                                            : tr("Tuning needs the CAT connection"), 4000);
+}
+
 void MainWindow::listenAt(int channel, qint64 hz)
 {
     if (m_listen->currentData().toInt() < 0 || followsRadio()) return;
@@ -415,6 +456,8 @@ void MainWindow::loadSettings()
     for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel})
         o->blockSignals(false);
     if (m_remember) m_remember->setChecked(s.value("remember", false).toBool());
+    m_skimmer->load(s);
+    m_skimmer->setVisible(s.value("skimmer", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
     loadPassword();
 }
@@ -444,6 +487,7 @@ void MainWindow::saveSettings()
     s.setValue("blanker", m_nb->isChecked());
     s.setValue("blankerLevel", m_nbLevel->value());
     s.setValue("audioDevice", m_device->currentData());
+    m_skimmer->save(s);
     if (m_remember) s.setValue("remember", m_remember->isChecked());
     s.setValue("geometry", saveGeometry());
 }

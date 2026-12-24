@@ -1,0 +1,236 @@
+#include "cw/CwModel.h"
+#include "cw/CwSkimmer.h"
+#include "cw/SuperCheckPartial.h"
+#include <QStandardPaths>
+#include <QTest>
+#include <ctime>
+#include <map>
+#include <numbers>
+#include <random>
+
+using C = std::complex<float>;
+constexpr double kTwoPi = 2 * std::numbers::pi;
+
+namespace {
+const std::map<char, const char *> kMorse{{'A', ".-"}, {'B', "-..."}, {'C', "-.-."}, {'D', "-.."}, {'E', "."},
+    {'F', "..-."}, {'G', "--."}, {'H', "...."}, {'I', ".."}, {'J', ".---"}, {'K', "-.-"}, {'L', ".-.."}, {'M', "--"},
+    {'N', "-."}, {'O', "---"}, {'P', ".--."}, {'Q', "--.-"}, {'R', ".-."}, {'S', "..."}, {'T', "-"}, {'U', "..-"},
+    {'V', "...-"}, {'W', ".--"}, {'X', "-..-"}, {'Y', "-.--"}, {'Z', "--.."}, {'0', "-----"}, {'1', ".----"},
+    {'2', "..---"}, {'3', "...--"}, {'4', "....-"}, {'5', "....."}, {'6', "-...."}, {'7', "--..."}, {'8', "---.."},
+    {'9', "----."}};
+
+// Key-down intervals in seconds, repeating the text for the whole duration.
+std::vector<std::pair<double, double>> keying(const std::string &text, double wpm, double seconds, double start)
+{
+    std::vector<std::pair<double, double>> k;
+    const double dit = 1.2 / wpm;
+    double t = start;
+    while (t < seconds) {
+        for (char c : text + ' ') {
+            if (c == ' ') { t += 4 * dit; continue; }
+            for (const char *p = kMorse.at(c); *p; ++p) {
+                const double d = *p == '-' ? 3 * dit : dit;
+                k.push_back({t, t + d});
+                t += d + dit;
+            }
+            t += 2 * dit;
+        }
+        t += 1;
+    }
+    return k;
+}
+
+void addTone(std::vector<C> &x, int rate, double hz, double amplitude, const std::vector<std::pair<double, double>> &on)
+{
+    for (auto [a, b] : on)
+        for (size_t i = size_t(a * rate); i < std::min(x.size(), size_t((b + .005) * rate)); ++i) {
+            const double t = double(i) / rate, e = std::clamp(std::min((t - a) / .005, (b + .005 - t) / .005), 0., 1.);
+            x[i] += std::polar(float(amplitude * (.5 - .5 * std::cos(std::numbers::pi * e))), float(std::fmod(kTwoPi * hz * t, kTwoPi)));
+        }
+}
+
+struct Band {
+    int kRate = 96000;
+    static constexpr qint64 kCenter = 14040000;
+    static constexpr double kNoise = 1e-3;                      // rms per component
+    // Amplitude for a key-down SNR in 500 Hz.
+    double amplitude(double snrDb) const { return kNoise * std::sqrt(2. * 500 / kRate) * std::pow(10, snrDb / 20); }
+    std::vector<C> x;
+    explicit Band(double seconds, int rate = 96000) : kRate(rate), x(size_t(seconds * kRate))
+    {
+        std::mt19937 rng(7);
+        std::normal_distribution<float> g(0, float(kNoise));
+        for (C &v : x) v = {g(rng), g(rng)};
+    }
+    QList<CwSpot> skim(const SkimmerSettings &settings) const
+    {
+        CwSkimmer s;
+        QList<CwSpot> last;
+        QObject::connect(&s, &CwSkimmer::spotsChanged, &s, [&](const QList<CwSpot> &l) { last = l; });
+        s.configure(settings);
+        constexpr size_t kBlock = 4096;
+        for (size_t at = 0; at + kBlock <= x.size(); at += kBlock) {
+            auto f = std::make_shared<IqFrame>();
+            f->rate = kRate;
+            f->centerHz = kCenter;
+            f->samples.assign(x.begin() + std::ptrdiff_t(at), x.begin() + std::ptrdiff_t(at + kBlock));
+            s.process(f);
+            while (s.busy()) QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+        }
+        return last;
+    }
+};
+}
+
+class CwTest : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase()
+    {
+        QCoreApplication::setOrganizationName("AA5SH");
+        QCoreApplication::setApplicationName("shK4-IQ");
+    }
+    void recognizesCallsigns()
+    {
+        for (const char *c : {"AA5SH", "W1AW", "N5CS", "K1A", "DL1ABC", "2E0XYZ", "E73M", "VE9APR", "F/G4ABC", "AA5SH/P", "OK1ABC/QRP"})
+            QVERIFY2(CallTracker::looksLikeCall(c), c);
+        for (const char *c : {"5NN", "599", "TEST", "TU", "73", "QRZ", "PARIS", "K", "ABC", "1ABC", "R5", ""})
+            QVERIFY2(!CallTracker::looksLikeCall(c), c);
+    }
+    void namesTheSender_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("call");
+        QTest::addColumn<bool>("cq");
+        QTest::newRow("cq") << "CQ CQ DE AA5SH AA5SH K " << "AA5SH" << true;
+        QTest::newRow("contest") << "CQ TEST K1ABC K1ABC " << "K1ABC" << true;
+        QTest::newRow("answering") << "W1AW DE N5CS UR 5NN IN TX K " << "N5CS" << false;
+        QTest::newRow("run together") << "CQ CQ DEAA5SH K " << "AA5SH" << true;
+        QTest::newRow("bad copy first") << "CQ DE E9APR CQ DE VE9APR VE9APR CQ DE VE9APR K " << "VE9APR" << true;
+        QTest::newRow("mentioned once") << "TU W1AW 73 " << "" << false;
+        QTest::newRow("cut off") << "CQ DE AA5S" << "" << false;
+    }
+    void namesTheSender()
+    {
+        QFETCH(QString, text);
+        CallTracker t;
+        for (QChar c : text) t.feed(c);
+        QTEST(t.call(), "call");
+        QTEST(t.callingCq(), "cq");
+    }
+    void checksTheCallsignList()
+    {
+        SuperCheckPartial s;
+        QVERIFY(!s.load("<html>Not found</html>"));
+        QByteArray list = "!!Order,1,1\r\n# comment\r\nAA5SH\r\n";
+        for (int i = 0; i < 1200; ++i) list += "K" + QByteArray::number(i % 10) + "A" + char('A' + i / 10 % 26) + char('A' + i / 260) + "\r\n";
+        QVERIFY(s.load(list));
+        for (const char *c : {"AA5SH", "AA5SH/P", "G/AA5SH"}) QVERIFY2(s.contains(c), c);
+        for (const char *c : {"AA5S", "N5CS/P", "", "#"}) QVERIFY2(!s.contains(c), c);
+    }
+    void decodesFromTheStartAfterAPause()
+    {
+        SkimmerSettings s;
+        s.on = true;
+        s.modelPath = CwModel::path();
+        if (!CwDecoderFactory::deepCwAvailable() || !CwModel::verify(s.modelPath)) QSKIP("needs the DeepCW model");
+        Band band(54, 48000);              // long enough for the second to be finished too
+        for (double at : {1., 28.}) {           // one CQ, a long pause, another
+            auto k = keying("CQ CQ DE AA5SH AA5SH K", 25, at + 1, at);
+            addTone(band.x, band.kRate, 5000, band.amplitude(20), k);
+        }
+        const auto spots = band.skim(s);
+        QCOMPARE(spots.size(), 1);
+        qInfo("%s", qPrintable(spots[0].text));
+        QCOMPARE(spots[0].call, "AA5SH");
+        QCOMPARE(spots[0].text.count("CQ CQ DE AA5SH AA5SH K"), 2);
+        QVERIFY(spots[0].text.contains("K CQ"));
+    }
+    void load()
+    {
+        // How much computer a busy band takes. Set CW_LOAD to the number of stations.
+        const int n = qEnvironmentVariableIntValue("CW_LOAD");
+        if (!n) QSKIP("set CW_LOAD=40 to measure");
+        SkimmerSettings s;
+        s.on = true;
+        s.maxSignals = 80;
+        s.light = qEnvironmentVariableIsSet("CW_LIGHT");
+        s.modelPath = CwModel::path();
+        const double seconds = 40;
+        Band band(seconds, 192000);
+        std::mt19937 rng(3);
+        std::vector<std::string> calls;
+        for (int i = 0; i < n; ++i) {
+            calls.push_back(std::string("K") + char('0' + i % 10) + char('A' + rng() % 26) + char('A' + rng() % 26));
+            addTone(band.x, band.kRate, -39000 + i * 72000. / n, band.amplitude(5 + rng() % 25),
+                    keying("CQ CQ DE " + calls.back() + " " + calls.back() + " K", 18 + rng() % 15, seconds, .1 * i));
+        }
+        const std::clock_t from = std::clock();
+        const auto spots = band.skim(s);
+        const double cpu = double(std::clock() - from) / CLOCKS_PER_SEC;
+        int right = 0, wrong = 0;
+        for (const auto &p : spots) {
+            if (p.call.isEmpty()) continue;
+            const int i = int(std::lround((p.hz - Band::kCenter + 39000) * n / 72000.));
+            (i >= 0 && i < n && p.call.toStdString() == calls[size_t(i)] ? right : wrong)++;
+        }
+        qInfo("%d stations: %d right, %d wrong; %.0f%% of one core", n, right, wrong, 100 * cpu / seconds);
+    }
+    void skimsACrowdedBand_data()
+    {
+        QTest::addColumn<bool>("light");
+        QTest::newRow("ggmorse") << true;
+        QTest::newRow("DeepCW") << false;
+    }
+    void skimsACrowdedBand()
+    {
+        QFETCH(bool, light);
+        SkimmerSettings s;
+        s.on = true;
+        s.light = light;
+        s.modelPath = CwModel::path();
+        if (!light && (!CwDecoderFactory::deepCwAvailable() || !CwModel::verify(s.modelPath)))
+            QSKIP("DeepCW needs ONNX Runtime and the model, which the app downloads");
+
+        struct Station { const char *call; double offset, snr, wpm; };
+        const Station stations[] = {{"AA5SH", -30000, 25, 25}, {"W1AW", -21000, 15, 18}, {"DL1ABC", -20800, 25, 28},
+                                    {"K1ABC", -9000, 45, 32}, {"JA7XYZ", 3000, 12, 22}, {"N5CS", 12000, 12, 30},
+                                    {"VE9APR", 20000, 6, 25}, {"OK2QRP", 21500, 3, 20}};
+        const double seconds = 45;
+        Band band(seconds);
+        double start = .3;
+        for (const auto &q : stations) {
+            const std::string c = q.call;
+            addTone(band.x, band.kRate, q.offset, band.amplitude(q.snr), keying("CQ CQ DE " + c + " " + c + " K", q.wpm, seconds, start));
+            start += .7;
+        }
+        // Not Morse: a carrier, FT8 (15 s periods of steady 8-tone FSK), and voice-like noise 2.4 kHz wide.
+        addTone(band.x, band.kRate, -15000, band.amplitude(40), {{0, seconds}});
+        std::mt19937 rng(11);
+        for (double t = 0; t < seconds; t += .16)
+            if (std::fmod(t, 15) < 12.6) addTone(band.x, band.kRate, 7000 + 6.25 * double(rng() % 8), band.amplitude(25), {{t, t + .155}});
+        for (int k = 0; k < 60; ++k) {
+            std::vector<std::pair<double, double>> syllables;
+            for (double t = 0; t < seconds; t += .25) if (int(t * 4) * 7 % 5 > 1) syllables.push_back({t, t + .2});
+            addTone(band.x, band.kRate, 30000 + k * 40 + double(rng() % 20), band.amplitude(15), syllables);
+        }
+
+        const auto spots = band.skim(s);
+        int right = 0, wrong = 0;
+        for (const auto &p : spots) {
+            const Station *match = nullptr;
+            for (const auto &q : stations) if (std::abs(double(p.hz - Band::kCenter) - q.offset) <= 20) match = &q;
+            qInfo("%lld %-7s %s %2d wpm %3d dB  %s", p.hz - Band::kCenter, qPrintable(p.call), p.cq ? "CQ" : "  ", p.wpm, p.snrDb, qPrintable(p.text.right(60)));
+            if (p.call.isEmpty()) continue;
+            if (!match || p.call != match->call) { ++wrong; continue; }
+            ++right;
+            QVERIFY(p.cq);
+            QVERIFY2(std::abs(p.wpm - match->wpm) <= 3, match->call);
+            QVERIFY2(std::abs(p.snrDb - match->snr) <= 4, match->call);
+        }
+        QCOMPARE(wrong, 0);
+        QVERIFY2(right >= (light ? 5 : 8), qPrintable(QString::number(right)));
+    }
+};
+QTEST_GUILESS_MAIN(CwTest)
+#include "cw_test.moc"

@@ -134,6 +134,54 @@ void PanadapterWidget::setListening(qint64 hz, std::optional<std::pair<int, int>
     }
 }
 
+void PanadapterWidget::setSpots(const QList<SpotLabel> &spots)
+{
+    if (spots == m_spots) return;
+    m_spots = spots;
+    update();
+}
+
+std::optional<qint64> PanadapterWidget::spotAt(QPointF at) const
+{
+    for (const auto &[box, hz] : m_spotBoxes) if (box.contains(at)) return hz;
+    return {};
+}
+
+void PanadapterWidget::drawSpots(QPainter &p)
+{
+    m_spotBoxes.clear();
+    const QRect trace = traceRect();
+    const QFontMetrics fm = p.fontMetrics();
+    const int line = fm.height();
+    std::vector<double> rowEnd(size_t(std::max(1, trace.height() / 2 / line)), -1e9);
+    for (const SpotLabel &s : m_spots) {
+        const double x = xAt(double(s.hz));
+        if (x < trace.left() || x > trace.right()) continue;
+        QColor faint = s.color;
+        faint.setAlpha(110);
+        if (s.text.isEmpty()) {
+            p.fillRect(QRectF(x - 1, trace.bottom() - 4, 3, 4), faint);
+            continue;
+        }
+        const double w = fm.horizontalAdvance(s.text) + 8;
+        const double left = std::clamp(x - w / 2, double(trace.left()), trace.right() - w);
+        // The first row with room; when all are full the mark still shows.
+        const auto row = std::find_if(rowEnd.begin(), rowEnd.end(), [&](double end) { return left > end + 2; });
+        if (row == rowEnd.end()) {
+            p.fillRect(QRectF(x - 1, trace.bottom() - 4, 3, 4), faint);
+            continue;
+        }
+        *row = left + w;
+        const QRectF box(left, trace.top() + 2 + double(row - rowEnd.begin()) * line, w, line);
+        p.setPen(faint);
+        p.drawLine(QPointF(x, box.bottom()), QPointF(x, trace.bottom()));
+        p.fillRect(box, QColor(12, 20, 34, 215));
+        p.setPen(s.color);
+        p.drawText(box, Qt::AlignCenter, s.text);
+        m_spotBoxes.push_back({box, s.hz});
+    }
+}
+
 void PanadapterWidget::drawMarker(QPainter &p, const Marker &m, QColor line, QColor band) const
 {
     if (!m.hz) return;
@@ -365,6 +413,8 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
 
         drawMarker(p, m_vfo, QColor(255, 90, 110), QColor(255, 255, 255, 40));
         drawMarker(p, m_listening, QColor(255, 226, 110), QColor(255, 226, 110, 45));
+        p.setFont(small);
+        drawSpots(p);
 
         p.setFont(font());
         p.setPen(QColor(225, 233, 243));
@@ -426,7 +476,7 @@ void PanadapterWidget::mouseReleaseEvent(QMouseEvent *e)
     const bool click = m_dragHz && !m_dragged && isLive()
         && QRect(traceRect().topLeft(), waterfallRect().bottomRight()).contains(e->position().toPoint());
     m_dragHz.reset();
-    if (click) emit clicked(qRound64(hzAt(e->position().x()) / 10) * 10);
+    if (click) emit clicked(spotAt(e->position()).value_or(qRound64(hzAt(e->position().x()) / 10) * 10));
 }
 
 void PanadapterWidget::mouseDoubleClickEvent(QMouseEvent *e)
@@ -434,7 +484,7 @@ void PanadapterWidget::mouseDoubleClickEvent(QMouseEvent *e)
     m_dragHz.reset();
     if (e->button() == Qt::LeftButton && m_row && isLive()
         && QRect(traceRect().topLeft(), waterfallRect().bottomRight()).contains(e->position().toPoint()))
-        emit tuneRequested(qRound64(hzAt(e->position().x()) / 10) * 10);
+        emit tuneRequested(spotAt(e->position()).value_or(qRound64(hzAt(e->position().x()) / 10) * 10));
 }
 
 void PanadapterWidget::leaveEvent(QEvent *)

@@ -5,6 +5,7 @@
 #include "net/CatClient.h"
 #include "net/IqClient.h"
 #include "ui/PanadapterWidget.h"
+#include "ui/SkimmerPanel.h"
 #include <QMainWindow>
 #include <QMediaDevices>
 #include <QSettings>
@@ -52,6 +53,8 @@ private:
     void fillDevices();
     void listenAt(int channel, qint64 hz);
     void applyAudio();
+    int receiverFor(qint64 hz) const;   // whose span holds it; -1 if neither
+    void tune(int channel, qint64 hz);
     QString certKey() const;
     void loadPassword();
     void storePassword();
@@ -70,6 +73,9 @@ private:
 
     QSplitter *m_split;
     PanadapterWidget *m_pan[2];
+    SkimmerPanel *m_skimmer;
+    qint64 m_spanCenter[2] = {0, 0};
+    int m_spanRate[2] = {0, 0};
     QLineEdit *m_host, *m_password;
     QSpinBox *m_iqPort, *m_catPort;
     QCheckBox *m_remember = nullptr, *m_useCat, *m_autoFloor;

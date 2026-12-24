@@ -53,6 +53,28 @@ private slots:
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
     }
+    void clickingACallsignUsesItsFrequency()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);
+        w.show();
+        w.addRow(row(14080000));
+        // Two close stations: the second name moves to the next line.
+        w.setSpots({{14080030, "AA5SH", Qt::white}, {14080230, "W1AW", Qt::white}, {14090000, "", Qt::white}});
+        w.grab();
+        const auto at = [&](int y) {
+            QSignalSpy s(&w, &PanadapterWidget::tuneRequested);
+            QTest::mouseDClick(&w, Qt::LeftButton, {}, {546, y});
+            return s.isEmpty() ? -1 : s[0][0].toLongLong();
+        };
+        const int line = QFontMetrics(w.font()).height();
+        QCOMPARE(at(28 + 2 + line / 3), 14080030);
+        QCOMPARE(at(28 + 2 + line + line / 3), 14080230);
+        QCOMPARE(at(200), 14080000);                    // beside the names: where the mouse is
+        w.setSpots({});
+        w.grab();
+        QCOMPARE(at(28 + 2 + line / 3), 14080000);
+    }
     void calibratesToTheSMeter()
     {
         PanadapterWidget w("MAIN", Qt::green);

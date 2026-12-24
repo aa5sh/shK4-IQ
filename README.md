@@ -55,6 +55,22 @@ Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the P
 The neural methods can mistake a real off-air voice for noise. Spectral therefore runs alongside them, and is heard
 instead wherever it finds a signal that the network is erasing. Voice loudness is matched across all methods.
 
+## CW skimmer
+
+Tick **CW skimmer** to find and decode every CW signal in both receivers' spans. Callsigns appear above their signals
+on the spectrum, and a list shows frequency, speed, signal-to-noise ratio (in 500 Hz) and the latest text.
+
+- **Cyan** calls are in the [Super Check Partial](https://www.supercheckpartial.com) database, so the copy is very
+  likely right. **Amber** calls only look like callsigns. Many real stations are not in the database.
+- Double-click a name or a row to tune there. With **Follow K4** off, one click listens there in CW.
+- **DeepCW** is a neural decoder that copies down to about the noise level in a CW filter. In our simulation 40
+  stations took about 2.5 cores of an M4. **ggmorse** took 0.3 but needs better signals.
+- **CW segments only** skips the voice and digital parts of the bands. The limit sets how many signals are decoded at
+  once, strongest first. Text appears 5 to 8 seconds after it was sent.
+
+The DeepCW model (15 MB, checked by SHA-256) and the callsign database (renewed weekly) download on first use. DeepCW
+needs ONNX Runtime when building: `brew install onnxruntime`.
+
 ## Develop without the radio
 
     python3 tools/k4sim.py                       # then connect to 127.0.0.1, password "test"

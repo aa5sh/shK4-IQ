@@ -6,6 +6,13 @@
 #include <deque>
 #include <optional>
 
+struct SpotLabel {
+    qint64 hz;
+    QString text;               // empty: a mark without a name
+    QColor color;
+    bool operator==(const SpotLabel &) const = default;
+};
+
 struct DisplaySettings {
     bool autoFloor = true;
     int floorDb = -110;         // used when autoFloor is off
@@ -24,6 +31,8 @@ public:
     void setVfo(qint64 hz, std::optional<std::pair<int, int>> passband);
     // A second marker for what the PC is listening to, when that is not the VFO.
     void setListening(qint64 hz, std::optional<std::pair<int, int>> passband);
+    // Stations named above their signals. Clicking a name uses its exact frequency.
+    void setSpots(const QList<SpotLabel> &spots);
     // Feeds one K4 S-meter reading. Comparing readings with the I/Q power inside
     // the K4's filter gives the offset from stream dB to dBm, whatever the
     // K4-IQ gain, preamp or attenuator. The scale then reads in S units.
@@ -54,6 +63,8 @@ private:
     // redraw the past correctly. Levels are packed to a byte to save memory.
     struct History { double lowEdgeHz, binHz; std::vector<quint8> level; };
 
+    void drawSpots(QPainter &p);
+    std::optional<qint64> spotAt(QPointF at) const;
     QRect traceRect() const;
     QRect waterfallRect() const;
     double hzAt(double x) const;
@@ -87,6 +98,8 @@ private:
     };
     void drawMarker(QPainter &p, const Marker &m, QColor line, QColor band) const;
     Marker m_vfo, m_listening;
+    QList<SpotLabel> m_spots;
+    std::vector<std::pair<QRectF, qint64>> m_spotBoxes;     // as last drawn
     QElapsedTimer m_sinceRow;
     std::optional<QPointF> m_cursor;
     std::optional<double> m_dragHz;

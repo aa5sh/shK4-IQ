@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.5.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,7 +33,19 @@ if(ENABLE_SPECBLEACH AND FFTW3_INCLUDE AND FFTW3F_LIBRARY)
     PRIVATE third_party/libspecbleach/src ${FFTW3_INCLUDE})
   target_link_libraries(specbleach PRIVATE ${FFTW3F_LIBRARY})
 endif()
-foreach(lib rnnoise specbleach)
+# CW decoders: ggmorse (MIT) and, if ONNX Runtime is installed, DeepCW (AGPL-3.0).
+add_library(ggmorse STATIC third_party/ggmorse/src/ggmorse.cpp third_party/ggmorse/src/resampler.cpp)
+target_include_directories(ggmorse PUBLIC third_party/ggmorse/include PRIVATE third_party/ggmorse/src)
+find_package(onnxruntime CONFIG QUIET)
+if(TARGET onnxruntime::onnxruntime)
+  add_library(deepcw STATIC third_party/deepcw/DeepCwEngine.cpp third_party/deepcw/DeepCwCommitter.cpp)
+  target_include_directories(deepcw PUBLIC third_party/deepcw)
+  target_compile_definitions(deepcw PUBLIC HAVE_ONNX)
+  target_link_libraries(deepcw PUBLIC onnxruntime::onnxruntime)
+else()
+  message(STATUS "ONNX Runtime not found; the CW skimmer will offer only ggmorse")
+endif()
+foreach(lib rnnoise specbleach ggmorse deepcw)
   if(TARGET ${lib})
     set_target_properties(${lib} PROPERTIES AUTOMOC OFF)
     target_compile_options(${lib} PRIVATE -w -O3)
@@ -54,9 +66,17 @@ add_library(k4core STATIC
   src/dsp/AudioChain.cpp src/dsp/AudioChain.h
   src/audio/AudioEngine.cpp src/audio/AudioEngine.h
   src/dsp/SpectrumAnalyzer.cpp src/dsp/SpectrumAnalyzer.h
-  src/dsp/SpectrumEngine.h)
+  src/dsp/SpectrumEngine.h
+  src/cw/CwDecoder.cpp src/cw/CwDecoder.h src/cw/CwModel.cpp src/cw/CwModel.h
+  src/cw/SignalFinder.cpp src/cw/SignalFinder.h src/cw/SkimChannel.cpp src/cw/SkimChannel.h
+  src/cw/CallTracker.cpp src/cw/CallTracker.h src/cw/CwSkimmer.cpp src/cw/CwSkimmer.h
+  src/cw/SuperCheckPartial.cpp src/cw/SuperCheckPartial.h)
+set_source_files_properties(src/cw/SkimChannel.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O3;-ffast-math>")
 target_include_directories(k4core PUBLIC src)
-target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE rnnoise)
+target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE rnnoise ggmorse)
+if(TARGET deepcw)
+  target_link_libraries(k4core PRIVATE deepcw)
+endif()
 qt_add_resources(k4core "rnnoise_weights" PREFIX "/rnnoise" BASE third_party/rnnoise
   FILES third_party/rnnoise/weights.bin)
 if(TARGET specbleach)
@@ -83,6 +103,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
+  src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h
   ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
 if(Qt6Keychain_FOUND)
@@ -115,6 +136,10 @@ if(BUILD_TESTING)
   add_executable(dsp_test tests/dsp_test.cpp)
   target_link_libraries(dsp_test PRIVATE k4core Qt6::Test)
   add_test(NAME dsp_test COMMAND dsp_test)
+
+  add_executable(cw_test tests/cw_test.cpp)
+  target_link_libraries(cw_test PRIVATE k4core Qt6::Test)
+  add_test(NAME cw_test COMMAND cw_test)
 
   add_executable(ui_test tests/ui_test.cpp src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h)
   target_link_libraries(ui_test PRIVATE k4core Qt6::Widgets Qt6::Test)
