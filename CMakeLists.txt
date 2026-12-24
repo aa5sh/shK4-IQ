@@ -79,7 +79,12 @@ if(TARGET onnxruntime::onnxruntime)
 else()
   message(STATUS "ONNX Runtime not found; the CW skimmer will offer only ggmorse")
 endif()
-foreach(lib rnnoise specbleach ggmorse deepcw)
+# FT8, FT4 (Apache-2.0) and RTTY (GPL-3.0) decoders from shDigital. The skimmer brings its own threads.
+add_library(shdigital STATIC third_party/shdigital/ShDigiDecoderCore.c third_party/shdigital/RttyDemodulator.cpp
+  third_party/shdigital/Baudot.cpp)
+target_include_directories(shdigital PUBLIC third_party/shdigital)
+target_compile_definitions(shdigital PUBLIC SHDIGI_DECODER_STATIC PRIVATE SHDIGI_DECODER_NO_THREADS)
+foreach(lib rnnoise specbleach ggmorse deepcw shdigital)
   if(TARGET ${lib})
     set_target_properties(${lib} PROPERTIES AUTOMOC OFF)
     target_compile_options(${lib} PRIVATE -w $<$<NOT:$<BOOL:${MSVC}>>:-O3>)
@@ -109,11 +114,13 @@ add_library(k4core STATIC
   src/dsp/SpectrumEngine.h
   src/cw/CwDecoder.cpp src/cw/CwDecoder.h src/cw/CwModel.cpp src/cw/CwModel.h
   src/cw/SignalFinder.cpp src/cw/SignalFinder.h src/cw/SkimChannel.cpp src/cw/SkimChannel.h
+  src/cw/SkimmerSpot.h src/cw/Fir.h src/cw/AudioChannel.cpp src/cw/AudioChannel.h
+  src/cw/RttyFinder.cpp src/cw/RttyFinder.h src/cw/DigitalSkimmer.cpp src/cw/DigitalSkimmer.h
   src/cw/CallTracker.cpp src/cw/CallTracker.h src/cw/CwSkimmer.cpp src/cw/CwSkimmer.h
   src/cw/SuperCheckPartial.cpp src/cw/SuperCheckPartial.h)
-set_source_files_properties(src/cw/SkimChannel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast,-O3;-ffast-math>")
+set_source_files_properties(src/cw/SkimChannel.cpp src/cw/AudioChannel.cpp src/cw/RttyFinder.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast,-O3;-ffast-math>")
 target_include_directories(k4core PUBLIC src)
-target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE Qt6::Sql rnnoise ggmorse)
+target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE Qt6::Sql rnnoise ggmorse shdigital)
 if(TARGET deepcw)
   target_link_libraries(k4core PRIVATE deepcw)
 endif()

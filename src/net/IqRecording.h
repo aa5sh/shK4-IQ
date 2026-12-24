@@ -81,7 +81,7 @@ private:
     qint64 m_first = 0, m_end = 0;          // of the frames and states
     double m_duration = 0;
     std::vector<std::pair<double, qint64>> m_index;
-    std::optional<quint64> m_lastSeq[2];
+    std::optional<quint64> m_lastSeq[2], m_firstNs;
 };
 
 // Plays a recording at its own speed. Lives on the I/Q worker thread.

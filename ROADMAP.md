@@ -49,7 +49,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Highlight what is needed (L):** new country, band or mode, from QLog or an exported log
 - [ ] **Who hears me (S):** Reverse Beacon reports of your own call
 - [x] **Decoded text for the station being listened to (S)**, in a line under the spectrum
-- [ ] **RTTY and FT8 decoding across the span (L)**
+- [x] **RTTY and FT8 decoding across the span (L)**, with FT4, and a skimmer that runs with its list hidden
 
 ## 5. Sharing it
 

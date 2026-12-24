@@ -40,7 +40,7 @@ SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m
     m_port = new QSpinBox;
     m_port->setRange(1024, 65535);
     m_serverStatus = new QLabel;
-    m_listedOnly = new QCheckBox(tr("From the CW skimmer, send only cyan calls (in Super Check Partial)"));
+    m_listedOnly = new QCheckBox(tr("From the CW and RTTY skimmer, send only cyan calls (in Super Check Partial)"));
     m_listedOnly->setToolTip(tr("Keeps out most wrong copies. Turn it off to send every station calling CQ.\n"
                                 "Stations that are not calling CQ are never sent."));
     auto *hint = new QLabel(tr("In QLog, connect the DX Cluster window to localhost and this port."));

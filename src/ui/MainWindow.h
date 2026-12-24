@@ -160,7 +160,7 @@ private:
     QLabel *m_alertText;
     QTimer m_alertTimer;
     SpotDialog *m_spotDialog = nullptr;
-    QList<CwSpot> m_heard;              // by the skimmer
+    QList<SkimmerSpot> m_heard;              // by the skimmer
     QTimer m_labelTimer;
     qint64 m_spanCenter[2] = {0, 0};
     int m_spanRate[2] = {0, 0};
@@ -170,7 +170,7 @@ private:
     bool m_connectAtStart = false;
     QDialog *m_setup;
     QFrame *m_display;
-    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_sub;
+    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_sub;
     QButtonGroup *m_bands;
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;

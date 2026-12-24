@@ -11,6 +11,7 @@ work below. Each component keeps its own license.
 | [libspecbleach](https://github.com/lucianodato/libspecbleach), `third_party/libspecbleach` | Luciano Dato | LGPL 2.1 or later ([LICENSE](third_party/libspecbleach/LICENSE)) |
 | [ggmorse](https://github.com/ggerganov/ggmorse), `third_party/ggmorse`, with AetherSDR's changes ([AETHERSDR-PATCHES.md](third_party/ggmorse/AETHERSDR-PATCHES.md)) | Georgi Gerganov | MIT ([LICENSE](third_party/ggmorse/LICENSE)) |
 | DeepCW decoder, `third_party/deepcw`: a C++ port of [deepcw-engine](https://github.com/e04/deepcw-engine) | e04, AetherSDR contributors, Michael Morgan | AGPL 3.0 or later ([LICENSE](third_party/deepcw/LICENSE)) |
+| FT8, FT4 and RTTY decoders from shDigital, `third_party/shdigital`. The FT8 parity-check matrix comes from [WSJT-X](https://wsjt.sourceforge.io) ([provenance](third_party/shdigital/PROVENANCE.md)) | Michael Morgan | Apache 2.0 ([LICENSE](third_party/shdigital/LICENSE)); RTTY: GPL 3.0 or later |
 | [Big CTY country file](https://www.country-files.com), `third_party/country-files`: which country a callsign belongs to | Jim Reisert AD1C | MIT ([LICENSE](third_party/country-files/LICENSE)) |
 
 GPLv3 section 13 allows combining the AGPL part with this program. For that part the AGPL applies: if a modified
@@ -52,6 +53,7 @@ Whoever passes on an app bundle with these libraries has to include their licens
 
 - Speech enhancement: Ephraim and Malah (1985), Cohen (2002), Gerkmann and Hendriks (2012)
 - Neural noise reduction in DeepFilterNet: Schröter, Escalante-B., Rosenkranz and Maier (2022, 2023)
+- FT8 and FT4: Franke, Somerville and Taylor, "The FT4 and FT8 Communication Protocols", QEX, July/August 2020
 - Impulse repair: Janssen, Veldhuis and Vries (1986)
 - Login: SCRAM-SHA-256-PLUS, RFC 5802 and RFC 7677
 

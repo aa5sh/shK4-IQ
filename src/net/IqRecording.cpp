@@ -84,7 +84,7 @@ void IqRecorder::start(const QString &path, const RadioState &state)
     m_reported = 0;
     m_state = state;
     m_file.write(kMagic);
-    put("K4IN", QJsonDocument(QJsonObject{{"made", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}})
+    put("K4IN", QJsonDocument(QJsonObject{{"made", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}})
                     .toJson(QJsonDocument::Compact));
     emit progress(0, 0);
 }
@@ -163,6 +163,7 @@ bool IqRecordingReader::open(const QString &path, QString *problem)
         return false;
     }
     m_made = {};
+    m_firstNs.reset();
     m_end = m_file.size();
     m_first = m_file.pos();
     QByteArray tag, data;
@@ -175,6 +176,12 @@ bool IqRecordingReader::open(const QString &path, QString *problem)
         *problem = QObject::tr("The recording is empty");
         return false;
     }
+    seek(0);
+    while (const Item i = next())
+        if (i.frame) {
+            m_firstNs = i.frame->timestampNs;
+            break;
+        }
     seek(0);
     return true;
 }
@@ -256,6 +263,7 @@ IqRecordingReader::Item IqRecordingReader::next()
         const auto h = *IqProtocol::parseHeader(data.constData());
         m_clock.add(h);
         auto frame = IqProtocol::makeFrame(h, data);
+        if (m_firstNs && m_made.isValid()) frame->utcMs = m_made.toMSecsSinceEpoch() + (qint64(h.timestampNs) - qint64(*m_firstNs)) / 1000000;
         auto &last = m_lastSeq[h.channel];
         if (!last || h.sequence != *last + 1) frame->discontinuity = true;
         last = h.sequence;

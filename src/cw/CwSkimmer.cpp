@@ -215,9 +215,9 @@ void CwSkimmer::retire(int rx)
 
 void CwSkimmer::publish()
 {
-    QList<CwSpot> spots;
+    QList<SkimmerSpot> spots;
     for (Track &t : m_tracks) {
-        CwSpot s;
+        SkimmerSpot s;
         s.hz = std::lround(t.hz / 10) * 10;
         s.call = t.calls.call();
         s.cq = t.calls.callingCq();
@@ -240,7 +240,7 @@ void CwSkimmer::publish()
     emit spotsChanged(spots);
     if (!m_settings.on) emit statusChanged({});
     else if (m_factory) {
-        QString s = tr("Decoding %1").arg(activeCount());
+        QString s = tr("CW: %1").arg(activeCount());
         if (m_waiting) s += tr(", %1 more waiting").arg(m_waiting);
         if (std::exchange(m_late, 0)) s += tr(". This computer cannot keep up: lower the limit");
         emit statusChanged(s);

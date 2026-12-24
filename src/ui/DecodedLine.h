@@ -13,15 +13,15 @@ public:
     {
         setObjectName("decoded" + receiver);
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        setToolTip(tr("Morse text of the station you are tuned to, from the CW skimmer. It runs 5 to 8 seconds behind."));
+        setToolTip(tr("The text of the station you are tuned to, from the skimmer. Morse runs 5 to 8 seconds behind."));
     }
-    void show(const std::optional<CwSpot> &spot, QColor callColor)
+    void show(const std::optional<SkimmerSpot> &spot, QColor callColor)
     {
         m_spot = spot;
         m_callColor = callColor;
         update();
     }
-    const std::optional<CwSpot> &spot() const { return m_spot; }
+    const std::optional<SkimmerSpot> &spot() const { return m_spot; }
     QSize sizeHint() const override { return {400, fontMetrics().height() + 12}; }
 
 protected:
@@ -55,5 +55,5 @@ protected:
 private:
     QString m_receiver;
     QColor m_color, m_callColor;
-    std::optional<CwSpot> m_spot;
+    std::optional<SkimmerSpot> m_spot;
 };

@@ -1,6 +1,8 @@
 #pragma once
 #include <QByteArray>
 #include <QMetaType>
+#include <algorithm>
+#include <cmath>
 #include <complex>
 #include <memory>
 #include <optional>
@@ -15,10 +17,28 @@ struct IqFrame {
     qint64 centerHz = 0;
     quint64 sequence = 0;
     quint64 timestampNs = 0;      // K4 monotonic clock
+    qint64 utcMs = 0;             // about when it was received, ms since the epoch; 0 = unknown
     quint32 clips = 0;
     bool discontinuity = false;   // samples do not follow the previous frame
     std::vector<std::complex<float>> samples;
     QByteArray raw;               // header and payload as received, for recording
+};
+
+// Turns the K4's clock into the time of day. Blocks can only arrive late, so the least delay seen is the truest.
+class StreamTime {
+public:
+    qint64 utcMs(quint64 stampNs, qint64 wallMs)
+    {
+        const double stamp = double(stampNs) * 1e-6, offset = double(wallMs) - stamp;
+        const double drift = m_set ? std::max(0., stamp - m_last) * 2e-4 : 0;       // clocks run apart a little
+        m_offset = m_set && std::abs(offset - m_offset) < 5000 ? std::min(offset, m_offset + drift) : offset;
+        m_last = stamp;
+        m_set = true;
+        return qint64(stamp + m_offset);
+    }
+private:
+    double m_offset = 0, m_last = 0;
+    bool m_set = false;
 };
 using IqFramePtr = std::shared_ptr<const IqFrame>;
 Q_DECLARE_METATYPE(IqFramePtr)

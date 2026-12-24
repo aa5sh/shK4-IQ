@@ -1,5 +1,6 @@
 #include "cw/CwModel.h"
 #include "cw/CwSkimmer.h"
+#include "cw/DigitalSkimmer.h"
 #include "cw/SuperCheckPartial.h"
 #include <QStandardPaths>
 #include <QTest>
@@ -62,11 +63,11 @@ struct Band {
         std::normal_distribution<float> g(0, float(kNoise));
         for (C &v : x) v = {g(rng), g(rng)};
     }
-    QList<CwSpot> skim(const SkimmerSettings &settings, const QList<qint64> &preferred = {}) const
+    QList<SkimmerSpot> skim(const SkimmerSettings &settings, const QList<qint64> &preferred = {}) const
     {
         CwSkimmer s;
-        QList<CwSpot> last;
-        QObject::connect(&s, &CwSkimmer::spotsChanged, &s, [&](const QList<CwSpot> &l) { last = l; });
+        QList<SkimmerSpot> last;
+        QObject::connect(&s, &CwSkimmer::spotsChanged, &s, [&](const QList<SkimmerSpot> &l) { last = l; });
         s.configure(settings);
         s.prefer(preferred);
         constexpr size_t kBlock = 4096;
@@ -81,6 +82,63 @@ struct Band {
         return last;
     }
 };
+
+// Continuous-phase tones, as (Hz from center, seconds).
+void addFsk(Band &band, double start, double amplitude, const std::vector<std::pair<double, double>> &pieces)
+{
+    double at = start, phase = 0;
+    size_t i = size_t(std::ceil(at * band.kRate));
+    for (auto [hz, seconds] : pieces) {
+        at += seconds;
+        for (; i < size_t(at * band.kRate) && i < band.x.size(); ++i) {
+            band.x[i] += std::polar(float(amplitude), float(phase));
+            phase = std::remainder(phase + kTwoPi * hz / band.kRate, kTwoPi);
+        }
+    }
+}
+
+std::vector<std::pair<double, double>> ft8(double hz, const char *tones)
+{
+    std::vector<std::pair<double, double>> l;
+    for (; *tones; ++tones) l.push_back({hz + 6.25 * (*tones - '0'), .16});
+    return l;
+}
+
+std::vector<std::pair<double, double>> rtty(double mark, double space, const std::string &text)
+{
+    static const std::string kLetters = " E\nA SIU\rDRJNFCKTZLWHYPQOBG_MXV";
+    std::vector<std::pair<double, double>> l;
+    const double bit = 1 / 45.45;
+    const auto code = [&](int c) {
+        l.push_back({space, bit});
+        for (int b = 0; b < 5; ++b) l.push_back({c >> b & 1 ? mark : space, bit});
+        l.push_back({mark, 1.5 * bit});
+    };
+    for (char c : text) {
+        if (c == '5') { code(27); code(16); code(31); }
+        else code(c == ' ' ? 4 : int(kLetters.find(c, 1)));
+    }
+    return l;
+}
+
+QList<SkimmerSpot> skimDigital(const Band &band, const DigitalSettings &settings, double startsAt = 0)
+{
+    DigitalSkimmer s;
+    QList<SkimmerSpot> last;
+    QObject::connect(&s, &DigitalSkimmer::spotsChanged, &s, [&](const QList<SkimmerSpot> &l) { last = l; });
+    s.configure(settings);
+    constexpr size_t kBlock = 4096;
+    for (size_t at = 0; at + kBlock <= band.x.size(); at += kBlock) {
+        auto f = std::make_shared<IqFrame>();
+        f->rate = band.kRate;
+        f->centerHz = Band::kCenter;
+        f->utcMs = 1766620800000 + qint64((startsAt + double(at) / band.kRate) * 1000);
+        f->samples.assign(band.x.begin() + std::ptrdiff_t(at), band.x.begin() + std::ptrdiff_t(at + kBlock));
+        s.process(f);
+        while (s.busy()) QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+    }
+    return last;
+}
 }
 
 class CwTest : public QObject {
@@ -223,6 +281,67 @@ private slots:
         const auto spots = band.skim(s, {Band::kCenter + 5040});
         QCOMPARE(spots.size(), 2);
         QCOMPARE(spots[1].call, "AA5SH");
+    }
+    void decodesFt8()
+    {
+        Band band(16);                              // 14.040 in the middle, 14.074 inside
+        const double dial = 34000;
+        const auto put = [&](double hz, double snr, const char *tones) {        // SNR in 2500 Hz
+            addFsk(band, .7, band.amplitude(snr + 7), ft8(dial + hz, tones));
+        };
+        put(700, 5, "3140652000000001061111312405044532463140652754626617437434710577532125313140652");       // CQ AA5SH EM10
+        put(1500, -14, "3140652000577647506151673605047320733140652720167044247412133035124700523140652");    // CQ POTA N5CS EM13
+        put(2300, -8, "3140652032247523607556257417461432613140652160475613210650066374101457723140652");     // K1ABC JA7XYZ -12
+        auto spots = skimDigital(band, {.ft8 = true});
+        QCOMPARE(spots.size(), 3);
+        QCOMPARE(spots[0].call, "AA5SH");
+        QCOMPARE(spots[0].text, "CQ AA5SH EM10");
+        QVERIFY(spots[0].cq && spots[0].active && spots[0].sure());
+        QVERIFY(spots[0].mode == SkimMode::Ft8);
+        QVERIFY(std::abs(spots[0].hz - 14074700) <= 2);
+        QCOMPARE(spots[0].tuneHz(), 14074000);
+        QVERIFY2(std::abs(spots[0].snrDb - 5) <= 4, qPrintable(QString::number(spots[0].snrDb)));
+        QCOMPARE(spots[1].call, "N5CS");
+        QVERIFY(spots[1].cq);                       // CQ POTA
+        QCOMPARE(spots[2].call, "JA7XYZ");          // the sender, not the one called
+        QVERIFY(!spots[2].cq);
+        QVERIFY(skimDigital(band, {.rtty = true}).isEmpty());
+        QVERIFY(skimDigital(band, {.ft8 = true}, 7).isEmpty());        // no whole period
+    }
+    void decodesFt8AwayFromItsUsualPlaces()
+    {
+        Band band(16, 48000);
+        addFsk(band, .5, band.amplitude(10), ft8(-9000, "3140652000000001006774623106034423003140652734564663621004325777226765323140652"));
+        QVERIFY(skimDigital(band, {.ft8 = true}).isEmpty());
+        const auto spots = skimDigital(band, {.ft8 = true, .everywhere = true});
+        QCOMPARE(spots.size(), 1);
+        QCOMPARE(spots[0].call, "W1AW");
+        QVERIFY(std::abs(spots[0].hz - 14031000) <= 2);
+        QVERIFY(std::abs(spots[0].tuneHz() - 14029500) <= 50);
+    }
+    void decodesRtty()
+    {
+        Band band(20);
+        std::string text;
+        for (int i = 0; i < 6; ++i) text += "CQ TEST AA5SH AA5SH CQ  ";
+        addFsk(band, 1, band.amplitude(3), rtty(-20000, -20170, text));
+        addFsk(band, 1, band.amplitude(12), rtty(10000, 10170, text));                 // upside down
+        // Things that are not RTTY: Morse, a carrier, two carriers 170 Hz apart, FT8.
+        addTone(band.x, band.kRate, 0, band.amplitude(20), keying("CQ CQ DE W1AW W1AW K", 25, 20, .5));
+        addTone(band.x, band.kRate, -30000, band.amplitude(20), {{0, 20}});
+        addTone(band.x, band.kRate, 20000, band.amplitude(20), {{0, 20}});
+        addTone(band.x, band.kRate, 20170, band.amplitude(20), {{0, 20}});
+        addFsk(band, 2, band.amplitude(20), ft8(30000, "3140652000000001061111312405044532463140652754626617437434710577532125313140652"));
+        const auto spots = skimDigital(band, {.rtty = true});
+        QCOMPARE(spots.size(), 2);
+        for (const auto &s : spots) {
+            QVERIFY(s.mode == SkimMode::Rtty);
+            QCOMPARE(s.call, "AA5SH");
+            QVERIFY(s.cq);
+            QVERIFY2(s.text.contains("CQ TEST AA5SH AA5SH"), qPrintable(s.text));
+        }
+        QVERIFY2(std::abs(spots[0].hz - (Band::kCenter - 20000)) <= 20, qPrintable(QString::number(spots[0].hz)));    // the mark
+        QVERIFY2(std::abs(spots[1].hz - (Band::kCenter + 10000)) <= 20, qPrintable(QString::number(spots[1].hz)));
     }
     void decodesFromTheStartAfterAPause()
     {

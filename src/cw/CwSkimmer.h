@@ -3,22 +3,13 @@
 #include "cw/CwDecoder.h"
 #include "cw/SignalFinder.h"
 #include "cw/SkimChannel.h"
+#include "cw/SkimmerSpot.h"
 #include <QList>
 #include <QObject>
 #include <QThreadPool>
 #include <deque>
 #include <list>
 #include <memory>
-
-struct CwSpot {
-    qint64 hz = 0;
-    QString call, text;         // call is empty until one has been read
-    bool cq = false, active = false;
-    int wpm = 0, snrDb = 0;     // wpm 0 = unknown; SNR in 500 Hz
-    bool known = false;         // in Super Check Partial
-    qint64 heardMs = 0;         // wall clock, ms since the epoch
-};
-Q_DECLARE_METATYPE(CwSpot)
 
 struct SkimmerSettings {
     bool on = false;
@@ -44,7 +35,7 @@ public slots:
     void prefer(const QList<qint64> &hz) { m_preferred = hz; }
     void restart() { clear(); publish(); }      // the signals now come from elsewhere
 signals:
-    void spotsChanged(const QList<CwSpot> &spots);
+    void spotsChanged(const QList<SkimmerSpot> &spots);
     void statusChanged(const QString &text);
 private:
     struct Track {

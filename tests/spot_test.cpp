@@ -176,7 +176,7 @@ private slots:
     {
         SpotServer server;
         QVERIFY2(server.start(0), qPrintable(server.error()));
-        CwSpot a, b, unnamed, gone;
+        SkimmerSpot a, b, unnamed, gone;
         a.hz = 14016040; a.call = "AA5SH"; a.cq = a.active = true; a.wpm = 25; a.snrDb = 23;
         b.hz = 1820000; b.call = "DL1ABC/P"; b.active = true; b.snrDb = -2;
         unnamed.hz = 14020000; unnamed.active = true;
@@ -363,7 +363,7 @@ private slots:
         QVERIFY(!logger.got.contains("W1AW") && !logger.got.contains("DL8LAS") && !logger.got.contains("K9BAD"));
 
         // The skimmer's own: filtered the same way, and announced also when not calling CQ.
-        CwSpot a, b;
+        SkimmerSpot a, b;
         a.hz = 10110000; a.call = "3Y0J"; a.active = a.known = true;
         b.hz = 10112000; b.call = "W1AW/0"; b.active = b.known = b.cq = true;
         center.offer({a, b});
@@ -388,7 +388,7 @@ private slots:
         center.apply(v);
         Logger logger(v.port, "AA5SH");
         QTRY_VERIFY(logger.got.contains("Hello"));
-        CwSpot cq, contact, unlisted;
+        SkimmerSpot cq, contact, unlisted;
         cq.hz = 14010000; cq.call = "K1ABC"; cq.active = cq.known = cq.cq = true;
         contact.hz = 14012000; contact.call = "W1AW"; contact.active = contact.known = true;
         unlisted.hz = 14014000; unlisted.call = "N5CS"; unlisted.active = unlisted.cq = true;
@@ -401,6 +401,19 @@ private slots:
         center.offer({cq, contact, unlisted});
         QTRY_VERIFY(logger.got.contains("W1AW") && logger.got.contains("N5CS"));
         QCOMPARE(logger.got.count("K1ABC"), 1);
+        SkimmerSpot ft8;                                // checked by its message, so it need not be listed
+        ft8.hz = 14074700; ft8.dialHz = 14074000; ft8.call = "LZ911TD"; ft8.snrDb = -12; ft8.mode = SkimMode::Ft8;
+        ft8.active = ft8.cq = true;
+        v.listedOnly = true;
+        center.apply(v);
+        center.offer({ft8});
+        QTRY_VERIFY(logger.got.contains("14074.7  LZ911TD       FT8 -12 dB CQ"));
+        v.filter.modesOff = 1 << int(SpotMode::Digital);
+        center.apply(v);
+        ft8.call = "3Z0XMAS";
+        center.offer({ft8, cq});
+        QTest::qWait(200);
+        QVERIFY(!logger.got.contains("3Z0XMAS"));
     }
     void readsParkActivators()
     {

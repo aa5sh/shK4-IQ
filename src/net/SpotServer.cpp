@@ -88,7 +88,7 @@ void SpotServer::relay(const QByteArray &line, QTcpSocket *only)
     }
 }
 
-void SpotServer::offer(const QList<CwSpot> &spots)
+void SpotServer::offer(const QList<SkimmerSpot> &spots)
 {
     m_spots = spots;
     for (auto i = m_clients.begin(); i != m_clients.end(); ++i)
@@ -99,19 +99,19 @@ void SpotServer::send(QTcpSocket *s, Client &c)
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     c.sent.removeIf([now](auto i) { return now - i->ms >= kRepeatMs; });
-    for (const CwSpot &p : m_spots) {
+    for (const SkimmerSpot &p : m_spots) {
         if (!p.active || p.call.isEmpty()) continue;
         const auto [from, to] = c.sent.equal_range(p.call);
-        if (std::any_of(from, to, [&p](const Sent &q) { return std::abs(q.hz - p.hz) < 300; })) continue;
+        if (std::any_of(from, to, [&p](const Sent &q) { return std::abs(q.hz - p.hz) < (p.slotted() ? 3500 : 300); })) continue;
         c.sent.insert(p.call, {p.hz, now});
         s->write(line(c.user, p));
     }
 }
 
-QByteArray SpotServer::line(const QString &spotter, const CwSpot &s)
+QByteArray SpotServer::line(const QString &spotter, const SkimmerSpot &s)
 {
     // The layout DX clusters and the Reverse Beacon Network use.
-    QString comment = QString("CW %1 dB").arg(s.snrDb, 2);
+    QString comment = QString("%1 %2 dB").arg(s.modeName()).arg(s.snrDb, 2);
     if (s.wpm) comment += QString(" %1 WPM").arg(s.wpm, 2);
     if (s.cq) comment += " CQ";
     return QString("DX de %1 %2  %3 %4 %5Z\r\n")

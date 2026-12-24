@@ -1,6 +1,6 @@
 # shK4-IQ
 
-A Mac and Windows panadapter, receiver and CW skimmer for the Elecraft K4. It takes live I/Q straight from the radio, through
+A Mac and Windows panadapter, receiver and skimmer for the Elecraft K4. It takes live I/Q straight from the radio, through
 [K4-IQ](https://github.com/worldwidedx/K4-IQ), and stays in step with it over CAT.
 
 ![An 80 meter evening: a voice on 3.860 MHz with noise reduction on](docs/images/voice.png)
@@ -8,7 +8,7 @@ A Mac and Windows panadapter, receiver and CW skimmer for the Elecraft K4. It ta
 - **See the band:** spectrum and waterfall for both receivers, in S units, with clicks that land exactly on a signal
 - **Hear it better:** four noise reduction methods, two noise blankers, automatic and manual notches, a CW peak filter
 - **Run the radio:** tuning, bands, mode, filter, A/B, split, RIT and XIT, kept in sync with the K4's own controls
-- **Find stations:** a skimmer that decodes all the CW in the span, DX clusters, Parks on the Air, alerts, and a feed
+- **Find stations:** a skimmer that decodes the CW, RTTY, FT8 and FT4 in the span, DX clusters, Parks on the Air, alerts, and a feed
   for your logger
 - **Record the whole span** and play it back later, tuning around as if it were live
 
@@ -42,10 +42,10 @@ Tick **Connect when the app opens** to skip this step from now on.
 gain. Then double-click a signal to tune there: a dotted green line shows where you will land. On a noisy voice, try
 **RNNoise** under **NR** with the slider at about a quarter.
 
-**5. Find CW stations.** Click **CW skimmer**. After some seconds callsigns appear above their signals. Double-click one to
+**5. Find stations.** Click **Skimmer**. After some seconds callsigns appear above their signals. Double-click one to
 tune to it.
 
-![The CW skimmer naming the stations of a simulated band](docs/images/cw-skimmer.png)
+![The skimmer naming the stations of a simulated band](docs/images/cw-skimmer.png)
 
 *The skimmer on a simulated band. Cyan calls are in the Super Check Partial database.*
 
@@ -135,20 +135,32 @@ back to where the radio was at the time, and **Back to live** reconnects.
 - The K4 sends no I/Q while transmitting. Such pauses are shortened to a second.
 - `shK4-IQ --play file.k4iq` starts with a recording. The file format is described in `src/net/IqRecording.h`.
 
-## CW skimmer
+## Skimmer
 
-Tick **CW skimmer** to find and decode every CW signal in both receivers' spans. Callsigns appear above their signals
-on the spectrum, and a list shows frequency, speed, signal-to-noise ratio (in 500 Hz) and the latest text.
+Click **Skimmer** to find and decode the CW, RTTY, FT8 and FT4 in both receivers' spans. Callsigns appear above their
+signals on the spectrum, and a list shows frequency, mode, speed, signal-to-noise ratio (in 500 Hz, for FT8 and FT4 in
+2500 Hz) and the latest text.
+
+- **List** hides the list, as does closing it. The skimmer goes on: names on the spectrum, spots for your logger and
+  alerts all still work. Click **List** to bring it back.
+- **CW**, **RTTY** and **FT8, FT4** choose what to decode, and **List only CQ** leaves the rest out of the list.
+- **Usual places only** looks for CW in the CW part of each band, and for FT8 and FT4 at their standard frequencies.
+  Without it the whole span is searched, which also finds FT8 on unusual frequencies but takes more of the processor:
+  for FT8 in 192 kHz, about half a core more on an M4.
 
 - **Cyan** calls are in the [Super Check Partial](https://www.supercheckpartial.com) database, so the copy is very
-  likely right. **Amber** calls only look like callsigns. Many real stations are not in the database.
-- Double-click a name or a row to tune there. With **Sync K4** off, one click listens there in CW.
-- **The text of the station you are tuned to** runs in a line under the spectrum, in CW, with its callsign and speed. With
+  likely right, or came by FT8 or FT4, which check themselves. **Amber** calls only look like callsigns. Many real stations are not in the database.
+- Double-click a name or a row to tune there. With **Sync K4** off, one click listens there in the right mode.
+- **The text of the station you are tuned to** runs in a line under the spectrum, in CW and RTTY, with its callsign and speed. With
   **MAIN + SUB** there is one for each. That station is decoded even when the limit is reached.
 - **DeepCW** is a neural decoder that copies down to about the noise level in a CW filter. In our simulation 40
   stations took about 2.5 cores of an M4. **ggmorse** took 0.3 but needs better signals.
-- **CW segments only** skips the voice and digital parts of the bands. The limit sets how many signals are decoded at
-  once, strongest first. Text appears 5 to 8 seconds after it was sent.
+- The limit sets how many CW signals are decoded at once, strongest first. Text appears 5 to 8 seconds after it was sent.
+- **FT8 and FT4** are read at the end of each period, every 15 and 7.5 seconds. Many stations share a few kilohertz, so
+  they show as one label such as "FT8  42" until you zoom in. Double-clicking one tunes to the dial frequency, such as
+  14.074. This computer's clock must be right within a second.
+- **RTTY** is found anywhere in the span, with the usual 45.45 baud and 170 Hz shift, either way up. The frequency shown
+  is that of the mark, as on the K4.
 
 The DeepCW model (15 MB, checked by SHA-256) and the callsign database (renewed weekly) download on first use. DeepCW
 needs ONNX Runtime when building: `brew install onnxruntime`.
@@ -157,7 +169,7 @@ needs ONNX Runtime when building: `brew install onnxruntime`.
 
 **Spots…** brings several sources together and hands them to your logger as if they were one DX cluster:
 
-- the CW skimmer, as spots from `YOURCALL-#`: only stations calling CQ, with any words before the callsign, such as
+- the skimmer, as spots from `YOURCALL-#`: only stations calling CQ, with any words before the callsign, such as
   `CQ TEST DE`, `CQ POTA DE` or just `CQ`
 - any number of telnet DX clusters, including the [Reverse Beacon Network](https://www.reversebeacon.net)
 - [Parks on the Air](https://pota.app) activators, with the park number
@@ -168,8 +180,8 @@ to `localhost:7300`. Only programs on the same computer can connect.
 - **Repeats:** spots from people are passed on once, even when several clusters carry them. Machine spots are thinned to
   one per station and frequency every 10 minutes, because the Reverse Beacon Network reports each one many times.
 - **Commands and spots you send from the logger** go to the first connected cluster in the list that takes them.
-- **Only cyan calls** applies to the skimmer: it sends just the calls in Super Check Partial, which keeps out most wrong
-  copies. Turn it off for park activators, who are often not listed.
+- **Only cyan calls** applies to the skimmer: of CW and RTTY it sends just the calls in Super Check Partial, which keeps
+  out most wrong copies. To send no FT8, turn off *Digital* under **Filter**. Turn it off for park activators, who are often not listed.
 - **Recent spots:** on connecting, the app sends `sh/dx/100` to each DX cluster to fetch the spots from before. You can
   change the command, or empty it. These are for the spectrum and the alerts, and are not sent to the logger.
 - **Drop spots after** sets how long a spot stays without being repeated, 30 minutes to begin with. Spots from before go

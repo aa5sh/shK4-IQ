@@ -63,21 +63,22 @@ void SpotCenter::apply(const SpotSettings &s)
     emit statusChanged();
 }
 
-void SpotCenter::offer(const QList<CwSpot> &spots)
+void SpotCenter::offer(const QList<SkimmerSpot> &spots)
 {
     // Only stations calling CQ: the rest are in a contact, and may be the other half of it.
-    QList<CwSpot> l = spots;
-    l.removeIf([this](const CwSpot &s) {
-        return s.call.isEmpty() || (m_settings.listedOnly && !s.known) || !m_settings.filter.passes(s.call, s.hz, SpotMode::Cw); });
-    for (const CwSpot &s : l) {
+    QList<SkimmerSpot> l = spots;
+    l.removeIf([this](const SkimmerSpot &s) {
+        return s.call.isEmpty() || (m_settings.listedOnly && !s.sure()) || !m_settings.filter.passes(s.call, s.hz, SpotFilter::modeOf(s)); });
+    for (const SkimmerSpot &s : l) {
         if (!s.active) continue;
-        const QString heard = tr("CW %1 dB, heard by your skimmer").arg(s.snrDb);
+        const QString heard = tr("%1 %2 dB, heard by your skimmer").arg(s.modeName()).arg(s.snrDb);
         // A wrong copy looks like a rare country, so only calls that are listed count as needed.
-        const Need n = s.known ? need(s.call, s.hz, SpotMode::Cw) : Need();
-        if (worthTelling(n)) alert({s.call, n.text(s.hz, SpotMode::Cw) + ". " + heard, s.hz});
-        else if (SpotFilter::matches(m_settings.wanted, s.call)) alert({s.call, heard, s.hz});
+        const SpotMode mode = SpotFilter::modeOf(s);
+        const Need n = s.sure() ? need(s.call, s.hz, mode) : Need();
+        if (worthTelling(n)) alert({s.call, n.text(s.hz, mode) + ". " + heard, s.tuneHz()});
+        else if (SpotFilter::matches(m_settings.wanted, s.call)) alert({s.call, heard, s.tuneHz()});
     }
-    l.removeIf([](const CwSpot &s) { return !s.cq; });
+    l.removeIf([](const SkimmerSpot &s) { return !s.cq; });
     m_server.offer(l);
 }
 

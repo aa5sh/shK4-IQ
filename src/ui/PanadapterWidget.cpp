@@ -1,5 +1,6 @@
 #include "ui/PanadapterWidget.h"
 #include "dsp/SnapToSignal.h"
+#include <QMap>
 #include <QGuiApplication>
 #include <array>
 #include "net/CatClient.h"
@@ -192,7 +193,17 @@ void PanadapterWidget::drawSpots(QPainter &p)
     const QFontMetrics fm = p.fontMetrics();
     const int line = fm.height();
     std::vector<double> rowEnd(size_t(std::max(1, trace.height() / 2 / line)), -1e9);
+    QList<SpotLabel> labels;
+    QMap<std::pair<QString, qint64>, int> groups;
+    const bool close = xAt(m_viewLow + 3000) - xAt(m_viewLow) < 400;
     for (const SpotLabel &s : m_spots) {
+        if (!close || s.group.isEmpty()) labels += s;
+        else ++groups[{s.group, s.tuneHz}];
+    }
+    for (auto g = groups.cbegin(); g != groups.cend(); ++g)
+        labels += {g.key().second + 1500, QString("%1  %2").arg(g.key().first).arg(*g), QColor(150, 190, 235), g.key().second, {}};
+    if (!groups.isEmpty()) std::stable_sort(labels.begin(), labels.end(), [](auto &a, auto &b) { return a.hz < b.hz; });
+    for (const SpotLabel &s : std::as_const(labels)) {
         const double x = xAt(double(s.hz));
         if (x < trace.left() || x > trace.right()) continue;
         QColor faint = s.color;
@@ -216,7 +227,7 @@ void PanadapterWidget::drawSpots(QPainter &p)
         p.fillRect(box, QColor(12, 20, 34, 215));
         p.setPen(s.color);
         p.drawText(box, Qt::AlignCenter, s.text);
-        m_spotBoxes.push_back({box, s.hz});
+        m_spotBoxes.push_back({box, s.tuneHz ? s.tuneHz : s.hz});
     }
 }
 

@@ -21,10 +21,10 @@ public:
     QString error() const { return m_server.errorString(); }
     QStringList users() const;
     // The stations heard now. Each program gets the ones that are new to it.
-    void offer(const QList<CwSpot> &spots);
+    void offer(const QList<SkimmerSpot> &spots);
     // A cluster line for every logger, or for one.
     void relay(const QByteArray &line, QTcpSocket *only = nullptr);
-    static QByteArray line(const QString &spotter, const CwSpot &s);
+    static QByteArray line(const QString &spotter, const SkimmerSpot &s);
 signals:
     void usersChanged();
     void joined(QTcpSocket *logger);
@@ -41,5 +41,5 @@ private:
     void send(QTcpSocket *s, Client &c);
     QTcpServer m_server;
     QHash<QTcpSocket *, Client> m_clients;
-    QList<CwSpot> m_spots;
+    QList<SkimmerSpot> m_spots;
 };

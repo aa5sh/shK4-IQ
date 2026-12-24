@@ -1,32 +1,9 @@
 #include "cw/SkimChannel.h"
+#include "cw/Fir.h"
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
-namespace {
-constexpr double kTwoPi = 2 * std::numbers::pi;
-std::vector<float> lowpass(int taps, double cutoff)     // cutoff as a fraction of the rate; Blackman
-{
-    std::vector<double> h(size_t(taps), 0.);
-    double sum = 0;
-    for (int i = 0; i < taps; ++i) {
-        const double t = i - (taps - 1) / 2., w = .42 - .5 * std::cos(kTwoPi * i / (taps - 1)) + .08 * std::cos(2 * kTwoPi * i / (taps - 1));
-        sum += h[size_t(i)] = w * (t == 0 ? 2 * cutoff : std::sin(kTwoPi * cutoff * t) / (std::numbers::pi * t));
-    }
-    std::vector<float> f;
-    for (double v : h) f.push_back(float(v / sum));
-    return f;
-}
-std::complex<float> dot(const std::complex<float> *x, const std::vector<float> &h)
-{
-    float re = 0, im = 0;
-    for (size_t i = 0; i < h.size(); ++i) {
-        re += x[i].real() * h[i];
-        im += x[i].imag() * h[i];
-    }
-    return {re, im};
-}
-}
+using fir::dot, fir::kTwoPi, fir::lowpass;
 
 SkimChannel::SkimChannel(int iqRate, int audioRate, double toneHz)
     : m_iqRate(iqRate), m_audioRate(audioRate), m_decimate(iqRate / audioRate), m_tone(toneHz),
@@ -39,16 +16,7 @@ SkimChannel::SkimChannel(int iqRate, int audioRate, double toneHz)
 
 void SkimChannel::process(const C *x, size_t n, double offsetHz, std::vector<float> &audio)
 {
-    size_t at = m_mixed.size();
-    m_mixed.resize(at + n);
-    std::complex<double> z = std::polar(1., m_phase);
-    const std::complex<double> turn = std::polar(1., -kTwoPi * offsetHz / m_iqRate);
-    for (size_t i = 0; i < n; ++i) {
-        const float c = float(z.real()), s = float(z.imag());
-        m_mixed[at + i] = {x[i].real() * c - x[i].imag() * s, x[i].real() * s + x[i].imag() * c};
-        z = {z.real() * turn.real() - z.imag() * turn.imag(), z.real() * turn.imag() + z.imag() * turn.real()};
-    }
-    m_phase = std::arg(z);
+    fir::mix(x, n, offsetHz / m_iqRate, m_phase, m_mixed);
 
     size_t from = 0;
     for (; from + m_coarse.size() <= m_mixed.size(); from += size_t(m_decimate))

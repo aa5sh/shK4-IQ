@@ -1,4 +1,5 @@
 #pragma once
+#include "cw/SkimmerSpot.h"
 #include "net/ClusterClient.h"
 #include <QStringList>
 
@@ -25,5 +26,6 @@ struct SpotFilter {
     static bool matchesPark(const QStringList &patterns, const QString &comment);
     // From the comment, else from where in the band it is.
     static SpotMode modeOf(const ClusterSpot &s);
+    static SpotMode modeOf(const SkimmerSpot &s) { return s.mode == SkimMode::Cw ? SpotMode::Cw : SpotMode::Digital; }
     static int continentOf(const QString &call);                // -1 = unknown
 };

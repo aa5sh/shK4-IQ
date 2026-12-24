@@ -1,5 +1,6 @@
 #include "net/IqClient.h"
 #include "net/ScramClient.h"
+#include <QDateTime>
 #include <QSslCertificate>
 #include <QSslConfiguration>
 #include <QSslSocket>
@@ -63,6 +64,7 @@ void IqClient::open()
     m_phase = Phase::Tls;
     m_header.reset();
     m_lastSeq[0].reset();
+    m_time = {};
     m_lastSeq[1].reset();
     m_bytes = 0;
 
@@ -225,6 +227,7 @@ bool IqClient::readFrame()
     m_header.reset();
 
     const auto frame = IqProtocol::makeFrame(h, raw);
+    frame->utcMs = m_time.utcMs(h.timestampNs, QDateTime::currentMSecsSinceEpoch());
     auto &last = m_lastSeq[h.channel];
     if (last && h.sequence != *last + 1) {
         frame->discontinuity = true;

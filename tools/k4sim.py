@@ -102,6 +102,65 @@ def make_cw(channel, rate):
     return out
 
 
+# FT8: Hz above the dial frequency, amplitude, tones. In order:
+# CQ AA5SH EM10, CQ W1AW FN31, K1ABC JA7XYZ -12, CQ POTA N5CS EM13, DL1ABC G4XYZ R-07, CQ VE9XYZ FN65
+FT8 = ((600, 0.002, '3140652000000001061111312405044532463140652754626617437434710577532125313140652'),
+       (850, 0.0006, '3140652000000001006774623106034423003140652734564663621004325777226765323140652'),
+       (1200, 0.0003, '3140652032247523607556257417461432613140652160475613210650066374101457723140652'),
+       (1500, 0.004, '3140652000577647506151673605047320733140652720167044247412133035124700523140652'),
+       (1900, 0.001, '3140652231056031505530366127462025573140652122321535064720432374260251213140652'),
+       (2400, 0.0004, '3140652000000001140504652506027322653140652745123756425145636004117543453140652'))
+FT8_DIAL, DIGITAL_CENTER = 14074000, 14080000
+BAUDOT = 'E\nA SIU\rDRJNFCKTZLWHYPQOBG\0MXV'         # letters, from code 1
+FIGURES = {'5': 16, '9': 24, '0': 22, '1': 23, '2': 19, '3': 1}
+# Mark frequency from center, amplitude, text
+RTTY = ((9085, .002, 'CQ TEST AA5SH AA5SH CQ  '), (15085, .0005, 'W1AW DE F5XYZ F5XYZ 599 599 K  '))
+
+
+def rtty_bits(text):
+    """(mark, length in bits), start and stop bits included."""
+    figures, codes = False, []
+    for c in text:
+        if (c in FIGURES) != figures and c != ' ':
+            figures = c in FIGURES
+            codes.append(27 if figures else 31)
+        codes.append(FIGURES[c] if c in FIGURES else BAUDOT.index(c) + 1)
+        figures = figures and c != ' '
+    for code in codes:
+        yield 0, 1
+        for i in range(5):
+            yield code >> i & 1, 1
+        yield 1, 1.5
+
+
+def make_digital(channel, rate):
+    """One FT8 period, to be played from its start. MAIN only; SUB has noise."""
+    rng = random.Random(channel)
+    n = rate * 15
+    out = array('d', bytes(16 * n))
+    for i in range(2 * n):
+        out[i] = rng.gauss(0, 2e-4)
+
+    def fsk(at, amp, pieces):
+        z = complex(amp, 0)
+        for hz, seconds in pieces:
+            turn = complex(math.cos(2 * math.pi * hz / rate), math.sin(2 * math.pi * hz / rate))
+            end = at + seconds * rate
+            for i in range(math.ceil(at), min(n, math.ceil(end))):
+                out[2 * i] += z.real
+                out[2 * i + 1] += z.imag
+                z *= turn
+            at = end
+
+    if channel == 0:
+        base = FT8_DIAL - DIGITAL_CENTER
+        for hz, amp, tones in FT8:
+            fsk(.5 * rate, amp, [(base + hz + 6.25 * int(t), .16) for t in tones])
+        for hz, amp, text in RTTY:
+            fsk(0, amp, [(hz - (0 if mark else 170), length / 45.45) for mark, length in list(rtty_bits(text)) * 12])
+    return out
+
+
 def make_signal(channel, rate, pulses=False):
     """One second of samples; whole-Hz tones make it loop seamlessly."""
     rng = random.Random(channel)
@@ -147,13 +206,17 @@ class Server:
         self.radio = Radio()
         self.busy = threading.Lock()
         width = 2 * args.bits // 8
-        self.data = [encode(make_cw(c, args.rate) if args.cw else make_signal(c, args.rate, args.pulses), args.bits)
+        self.data = [encode(make_cw(c, args.rate) if args.cw else make_digital(c, args.rate) if args.digital
+                            else make_signal(c, args.rate, args.pulses), args.bits)
                      for c in range(args.receivers)]
         if args.cw:
             self.radio.v.update({'FA': 14031000, 'FB': 14028000, 'FI': 14035000, 'FI$': 14035000, 'MD': 3, 'BW': 50, 'IS': 60})
+        if args.digital:
+            self.radio.v.update({'FA': 14074000, 'FB': 14089085, 'FI': DIGITAL_CENTER, 'FI$': DIGITAL_CENTER, 'MD': 6, 'MD$': 6})
         self.block = BLOCK * width
-        # Loop over a whole number of blocks: repeat data until it divides.
-        self.data = [d * (self.block // math.gcd(len(d), self.block)) for d in self.data]
+        # A block may run past the end of the loop.
+        self.length = len(self.data[0])
+        self.data = [d + d[:self.block] for d in self.data]
         self.salt = os.urandom(16)
         self.salted = hashlib.pbkdf2_hmac('sha256', args.password.encode(), self.salt, ROUNDS)
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -205,6 +268,8 @@ class Server:
     def stream(self, s):
         rate, width = self.args.rate, self.args.bits // 8
         start, seq = time.monotonic(), 0
+        # FT8 keeps to the clock.
+        first = int(time.time() % 15 * rate) * 2 * width if self.args.digital else 0
         while True:
             seq += 1
             delay = start + seq * BLOCK / rate - time.monotonic()
@@ -215,7 +280,7 @@ class Server:
             for c, data in enumerate(self.data):
                 if c and not (self.radio.v['SB'] and self.radio.v['#DPM'] == 2):
                     continue
-                at = (seq - 1) * self.block % len(data)
+                at = (first + (seq - 1) * self.block) % self.length
                 center = self.radio.v['FI$' if c else 'FI']
                 s.sendall(HEADER.pack(b'K4IQ', c, width, seq == 1, rate, center, seq, time.monotonic_ns(),
                                       self.block, 0) + data[at:at + self.block])
@@ -254,6 +319,7 @@ if __name__ == '__main__':
     p.add_argument('--bits', type=int, default=16, choices=(16, 24, 32))
     p.add_argument('--pulses', action='store_true', help='add power-line impulse noise')
     p.add_argument('--cw', action='store_true', help='a CW band with Morse stations; use --rate 48000, it starts slowly')
+    p.add_argument('--digital', action='store_true', help='FT8 on 14.074 and RTTY on 14.089; use --rate 48000')
     p.add_argument('--receivers', type=int, default=2, choices=(1, 2))
     args = p.parse_args()
     server = Server(args)

@@ -42,7 +42,7 @@ void WidebandBlanker::process(const IqFrame &f, const Sink &sink)
         configure(f);
     }
     const quint32 pendingClips = m_meta.clips;
-    m_meta = {f.channel, f.bits, f.rate, f.centerHz, f.sequence, f.timestampNs, f.clips + pendingClips, false, {}, {}};
+    m_meta = {f.channel, f.bits, f.rate, f.centerHz, f.sequence, f.timestampNs, f.utcMs, f.clips + pendingClips, false, {}, {}};
     m_x.insert(m_x.end(), f.samples.begin(), f.samples.end());
     m_residual.resize(m_x.size());
 

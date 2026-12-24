@@ -56,5 +56,6 @@ private:
     std::optional<IqProtocol::Header> m_header;
     QByteArray m_rawHeader;
     std::optional<quint64> m_lastSeq[2];
+    StreamTime m_time;
     quint64 m_bytes = 0, m_dropped = 0, m_clipped = 0;
 };

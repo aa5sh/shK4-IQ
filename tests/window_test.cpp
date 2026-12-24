@@ -1,5 +1,8 @@
 #include "ui/MainWindow.h"
 #include "net/CatClient.h"
+#include "ui/SkimmerPanel.h"
+#include <QTableWidget>
+#include <QCheckBox>
 #include <QSpinBox>
 #include <QAbstractButton>
 #include <QComboBox>
@@ -69,7 +72,7 @@ private slots:
         w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
         QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].mode == 3, 10000);
         QVERIFY(!main->isVisible());                        // the skimmer is off
-        button(w, "CW skimmer")->click();
+        button(w, "Skimmer")->click();
         QVERIFY(main->isVisible() && !sub->isVisible() && !main->spot());
         QVERIFY(cat->tune(0, 14044000));                    // the strongest station
         const auto reads = [](DecodedLine *l, const char *call) { return l->spot() && l->spot()->call == call; };
@@ -84,6 +87,55 @@ private slots:
         QVERIFY(!main->spot());
         for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("LSB") >= 0) c->setCurrentText("USB");
         QTRY_COMPARE(int(main->isVisible()) + int(sub->isVisible()), 1);        // one of them is not in CW now
+        w.close();
+    }
+    void skimsDigitalModesWithoutTheList()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0", "--rate", "48000", "--digital"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        {
+            QSettings s(dir.filePath("t.ini"), QSettings::IniFormat);
+            s.setValue("skimmerCw", false);
+            s.setValue("listen", 0);
+            s.setValue("volumeLevel", 0);
+        }
+        {
+            MainWindow w(dir.filePath("t.ini"));
+            w.show();
+            auto *panel = w.findChild<SkimmerPanel *>();
+            QList<SkimmerSpot> heard;
+            connect(panel, &SkimmerPanel::spotsChanged, &w, [&heard](const QList<SkimmerSpot> &l) { heard = l; });
+            const auto list = [&w]() { return button(w, "List"); };
+            w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+            QVERIFY(!panel->isVisible() && !list()->isVisible());
+            button(w, "Skimmer")->click();
+            QVERIFY(panel->isVisible() && list()->isVisible());
+            panel->close();                             // the X on the panel
+            QVERIFY(!panel->isVisible() && !list()->isChecked() && button(w, "Skimmer")->isChecked());
+            const auto count = [&heard](SkimMode m) { return std::count_if(heard.begin(), heard.end(), [m](auto &s) { return s.mode == m && !s.call.isEmpty(); }); };
+            QTRY_VERIFY_WITH_TIMEOUT(count(SkimMode::Ft8) == 6 && count(SkimMode::Rtty) == 2, 45000);
+            QVERIFY(!panel->isVisible());
+            list()->click();
+            QVERIFY(panel->isVisible());
+            auto *table = panel->findChild<QTableWidget *>();
+            QVERIFY(table->rowCount() >= 8);            // filled at once
+            // RTTY where the K4's DATA mode would have it: the second VFO is on its mark.
+            for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("MAIN + SUB") >= 0) c->setCurrentText("MAIN + SUB");
+            auto *sub = w.findChild<DecodedLine *>("decodedSUB");
+            QTRY_VERIFY(sub->isVisible() && sub->spot() && sub->spot()->call == "AA5SH");
+            for (auto *c : panel->findChildren<QCheckBox *>()) if (c->text() == "List only CQ") c->click();
+            QTRY_COMPARE(table->rowCount(), int(std::count_if(heard.begin(), heard.end(), [](auto &s) { return s.cq; })));
+            list()->click();
+            w.close();
+        }
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        QVERIFY(button(w, "Skimmer")->isChecked() && !w.findChild<SkimmerPanel *>()->isVisible());     // as it was left
         w.close();
     }
     void bandButtonsAndWheelTuneTheRadio()

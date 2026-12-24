@@ -44,7 +44,7 @@ public:
     ~SpotCenter() override;
     const SpotSettings &settings() const { return m_settings; }
     void apply(const SpotSettings &s);
-    void offer(const QList<CwSpot> &spots);
+    void offer(const QList<SkimmerSpot> &spots);
     void receive(const ClusterSpot &spot);
     void receiveLine(const ClusterClient *from, const QByteArray &line);
     QString serverStatus() const;

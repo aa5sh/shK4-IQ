@@ -11,6 +11,8 @@ struct SpotLabel {
     qint64 hz;
     QString text;               // empty: a mark without a name
     QColor color;
+    qint64 tuneHz = 0;          // where a click goes, if not to hz
+    QString group;              // labels crowded together: too close to read, they become one, such as "FT8  42"
     bool operator==(const SpotLabel &) const = default;
 };
 

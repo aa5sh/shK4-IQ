@@ -201,31 +201,34 @@ MainWindow::MainWindow(const QString &settingsFile)
     }
     setCentralWidget(central);
 
-    m_skimmer->toggleViewAction()->setText(tr("CW skimmer"));
     buildMenu();
-    connect(m_skimmer->toggleViewAction(), &QAction::toggled, m_skimmer, &SkimmerPanel::setOn);
-    connect(m_skimmer, &SkimmerPanel::tuneRequested, this, [this](qint64 hz) {
-        if (const int i = receiverFor(hz); i >= 0) tune(i, hz);
+    connect(m_skimmer, &SkimmerPanel::closed, this, [this] { m_skimList->setChecked(false); });
+    // RTTY tuned by its mark on the K4 is out of the passband of the app's own DATA mode, which is USB.
+    const auto ownHz = [](const SkimmerSpot &s) { return s.mode == SkimMode::Rtty ? s.hz - 1585 : s.tuneHz(); };
+    connect(m_skimmer, &SkimmerPanel::tuneRequested, this, [this](const SkimmerSpot &s) {
+        if (m_playing) return;                              // the click before did it
+        if (const int i = receiverFor(s.tuneHz()); i >= 0) tune(i, s.tuneHz());
     });
-    connect(m_skimmer, &SkimmerPanel::listenRequested, this, [this](qint64 hz) {
-        const int i = receiverFor(hz);
+    connect(m_skimmer, &SkimmerPanel::listenRequested, this, [this, ownHz](const SkimmerSpot &s) {
+        const qint64 hz = ownHz(s);
+        const int i = receiverFor(hz), mode = s.mode == SkimMode::Cw ? 3 : 6;
         if (m_playing && i >= 0 && tunePlayback(i, hz)) {
             listenOnlyTo(i);
-            if (i == playbackVfo() || listeningTo(i)) setPlaybackMode(i, 3, 500);
+            if (i == playbackVfo() || listeningTo(i)) setPlaybackMode(i, mode, mode == 3 ? 500 : filterWidths(mode).second);
             return;
         }
         if (i < 0 || !audioOn() || followsRadio()) return;
-        m_mode->setCurrentIndex(m_mode->findData(3));       // CW
+        m_mode->setCurrentIndex(m_mode->findData(mode));
         listenAt(i, hz);
     });
-    m_skimmer->setNeed([this](const CwSpot &s) { return m_spots.need(s.call, s.hz, SpotMode::Cw).what(s.hz, SpotMode::Cw); });
+    m_skimmer->setNeed([this](const SkimmerSpot &s) { return m_spots.need(s.call, s.hz, SpotFilter::modeOf(s)).what(s.hz, SpotFilter::modeOf(s)); });
     connect(&m_spots.log(), &LogBook::changed, this, [this] {
         m_skimmer->showNeeds(m_spots.log().isLoaded());
         labelSpots();
     });
-    connect(m_skimmer, &SkimmerPanel::spotsChanged, this, [this](const QList<CwSpot> &spots) {
+    connect(m_skimmer, &SkimmerPanel::spotsChanged, this, [this](const QList<SkimmerSpot> &spots) {
         m_heard = spots;
-        m_skim->setText(spots.isEmpty() ? tr("CW skimmer") : tr("CW skimmer  %1").arg(spots.size()));
+        m_skim->setText(spots.isEmpty() ? tr("Skimmer") : tr("Skimmer  %1").arg(spots.size()));
         if (m_spotsLive) m_spots.offer(spots);
         labelSpots();
         showDecoded();
@@ -300,6 +303,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_conditioner, &IqConditioner::frameReady, m_engine, &SpectrumEngine::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_audio, &AudioEngine::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->skimmer(), &CwSkimmer::process);
+    connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->digital(), &DigitalSkimmer::process);
     connect(m_conditioner, &IqConditioner::pulseRate, this, [this](int n) {
         m_pulseLabel->setText(m_wnb->isChecked() ? tr("WNB %1 pulses/s").arg(n) : QString());
     });
@@ -368,7 +372,6 @@ MainWindow::~MainWindow()
 {
     // The panel closes itself after the members here are gone.
     m_skimmer->disconnect(this);
-    m_skimmer->toggleViewAction()->disconnect(m_skimmer);
     m_labelTimer.stop();
     m_recorder->disconnect(this);
     QMetaObject::invokeMethod(m_iq, &IqClient::stop, Qt::BlockingQueuedConnection);
@@ -501,7 +504,10 @@ QWidget *MainWindow::buildHeader()
     play->setToolTip(tr("Open a recording and use the app on it as if it were live"));
     connect(m_record, &QPushButton::clicked, this, &MainWindow::setRecording);
     connect(play, &QPushButton::clicked, this, &MainWindow::choosePlayback);
-    m_skim = toggle(tr("CW skimmer"), tr("Find and decode every CW signal in the span"));
+    m_skim = toggle(tr("Skimmer"), tr("Find and decode the CW, RTTY, FT8 and FT4 in the span"));
+    m_skimList = toggle(tr("List"), tr("Show or hide the skimmer's list. The skimmer goes on without it."));
+    m_skimList->setChecked(true);
+    m_skimList->hide();
     auto *spots = new QPushButton(tr("Spots…"));
     spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
     m_displayButton = new QPushButton(tr("Display"));
@@ -516,7 +522,7 @@ QWidget *MainWindow::buildHeader()
     connect(controls, &QPushButton::clicked, m_controls, &QAction::setChecked);
     connect(m_controls, &QAction::toggled, controls, &QPushButton::setChecked);
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
-    top->add(FlowLayout::group({m_record, play, m_skim, spots, m_displayButton, setup, controls}, 8), true);
+    top->add(FlowLayout::group({m_record, play, m_skim, m_skimList, spots, m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
     auto *vfos = new QHBoxLayout;
@@ -601,9 +607,13 @@ QWidget *MainWindow::buildHeader()
         m_display->move(corner - QPoint(m_display->width(), 0));
         m_display->show();
     });
-    connect(m_skim, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on); });
-    connect(m_skimmer->toggleViewAction(), &QAction::toggled, m_skim, &QPushButton::setChecked);
-    connect(m_skim, &QPushButton::toggled, this, &MainWindow::showDecoded);
+    connect(m_skim, &QPushButton::toggled, this, [this](bool on) {
+        m_skimmer->setOn(on);
+        m_skimList->setVisible(on);
+        m_skimmer->setVisible(on && m_skimList->isChecked());
+        showDecoded();
+    });
+    connect(m_skimList, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on && m_skim->isChecked()); });
     connect(m_bands, &QButtonGroup::idClicked, this, &MainWindow::goToBand);
     connect(full, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
     selectVfo(0);
@@ -700,7 +710,17 @@ void MainWindow::buildMenu()
     // Not "View": macOS adds a full-screen item of its own to a menu of that name.
     QMenu *menu = menuBar()->addMenu(tr("Display"));
     menu->addAction(m_controls);
-    menu->addAction(m_skimmer->toggleViewAction());
+    const auto mirror = [this, menu](const QString &text, QKeySequence keys, QPushButton *button) {
+        QAction *a = menu->addAction(text, keys, button, &QPushButton::click);
+        a->setCheckable(true);
+        a->setChecked(button->isChecked());
+        connect(button, &QPushButton::toggled, a, &QAction::setChecked);
+        return a;
+    };
+    mirror(tr("Skimmer"), Qt::CTRL | Qt::SHIFT | Qt::Key_K, m_skim);
+    QAction *list = mirror(tr("Skimmer List"), Qt::CTRL | Qt::SHIFT | Qt::Key_L, m_skimList);
+    list->setEnabled(false);
+    connect(m_skim, &QPushButton::toggled, list, &QAction::setEnabled);
     menu->addAction(tr("Full Span"), QKeySequence(Qt::CTRL | Qt::Key_0), this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
     menu->addSeparator();
     menu->addAction(tr("Full Screen"), QKeySequence(QKeySequence::FullScreen), this,
@@ -1008,9 +1028,9 @@ void MainWindow::restartSkimmer()
     // Its messages arrive in order: once this one comes back, none about the old signals can follow.
     m_spotsLive = false;
     const int run = ++m_skimmerRun;
-    CwSkimmer *k = m_skimmer->skimmer();
-    QMetaObject::invokeMethod(k, [this, k, run] {
+    QMetaObject::invokeMethod(m_skimmer->skimmer(), [this, k = m_skimmer->skimmer(), d = m_skimmer->digital(), run] {
         k->restart();
+        d->restart();
         QMetaObject::invokeMethod(this, [this, run] { if (run == m_skimmerRun) m_spotsLive = !m_playing; });
     });
 }
@@ -1127,10 +1147,12 @@ void MainWindow::labelSpots()
     QList<SpotLabel> labels;
     std::vector<std::pair<QString, qint64>> named;
     const auto needed = [](const Need &n) { return n.newCountry ? QColor(255, 70, 130) : QColor(255, 150, 195); };
-    for (const CwSpot &s : m_heard)
+    for (const SkimmerSpot &s : m_heard)
         if (s.active || !s.call.isEmpty()) {
-            const Need n = m_spots.need(s.call, s.hz, SpotMode::Cw);
-            labels.push_back({s.hz, n ? s.call + "  " + n.mark(s.hz, SpotMode::Cw) : s.call, n ? needed(n) : SkimmerPanel::color(s)});
+            const SpotMode mode = SpotFilter::modeOf(s);
+            const Need n = m_spots.need(s.call, s.hz, mode);
+            labels.push_back({s.hz, n ? s.call + "  " + n.mark(s.hz, mode) : s.call, n ? needed(n) : SkimmerPanel::color(s), s.tuneHz(),
+                              s.slotted() && !n ? s.modeName() : QString()});
             named.push_back({s.call, s.hz});
         }
     if (m_spots.settings().onSpectrum && !m_playing)        // the clusters report today's stations
@@ -1144,7 +1166,7 @@ void MainWindow::labelSpots()
             if (m_spots.settings().neededOnly && m_spots.log().isLoaded() && !n && !wanted) continue;
             named.push_back({s.call, s.hz});
             labels.push_back({s.hz, n ? s.call + "  " + n.mark(s.hz, mode) : s.call,
-                              n ? needed(n) : wanted ? QColor(255, 201, 77) : s.pota ? QColor(130, 220, 130) : QColor(200, 165, 255)});
+                              n ? needed(n) : wanted ? QColor(255, 201, 77) : s.pota ? QColor(130, 220, 130) : QColor(200, 165, 255), 0, {}});
         }
     for (auto *p : m_pan) p->setSpots(labels);
 }
@@ -1182,18 +1204,24 @@ void MainWindow::showDecoded()
         const VfoState &v = radio().vfo[i];
         const int mode = own ? m_mode->currentData().toInt() : v.mode;
         const qint64 hz = own ? m_listenHz[i] : v.rxHz();
-        const bool on = m_skim->isChecked() && hz > 0 && (mode == 3 || mode == 7) && (audioOn() ? listeningTo(i) : i == m_activeVfo);
-        m_decoded[i]->setVisible(on);
-        if (!on) continue;
-        at.push_back(hz);
+        const bool cw = mode == 3 || mode == 7, data = mode == 6 || mode == 9;
+        const bool here = m_skim->isChecked() && hz > 0 && (cw || data) && (audioOn() ? listeningTo(i) : i == m_activeVfo);
+        if (here && cw) at.push_back(hz);
         const int width = own ? m_width->currentData().toInt() : v.bandwidthHz;
-        std::optional<CwSpot> best;             // the nearest one that can be heard
+        std::optional<SkimmerSpot> best;             // the nearest one that can be heard
         qint64 distance = std::clamp(width / 2, 50, 250) + 1;
-        for (const CwSpot &s : m_heard)
-            if (std::abs(s.hz - hz) < distance && !s.text.isEmpty()) {
-                distance = std::abs(s.hz - hz);
-                best = s;
-            }
+        if (here && data) distance = 101;
+        for (const SkimmerSpot &s : m_heard) {
+            if (!here || s.text.isEmpty() || s.mode != (cw ? SkimMode::Cw : SkimMode::Rtty)) continue;
+            // The K4 shows the mark of RTTY; as sound it is 1.5 kHz or so up.
+            const qint64 off = std::min(std::abs(s.hz - hz), cw ? qint64(1000000) : std::abs(s.hz - 1585 - hz));
+            if (off >= distance) continue;
+            distance = off;
+            best = s;
+        }
+        // Most of what is on DATA is not RTTY, so there the line waits for some.
+        m_decoded[i]->setVisible(here && (cw || best));
+        if (!here) continue;
         m_decoded[i]->show(best, best ? SkimmerPanel::color(*best) : QColor());
     }
     if (at == m_preferred) return;
@@ -1376,7 +1404,8 @@ void MainWindow::loadSettings()
     if (m_spots.settings().notify && m_spots.alertsOn()) m_notifier.requestPermission();
     m_spots.log().refreshCountries();
     if (m_spots.settings().onSpectrum) m_labelTimer.start();
-    m_skimmer->setVisible(s.value("skimmer", false).toBool());
+    m_skimList->setChecked(s.value("skimmerList", true).toBool());
+    m_skim->setChecked(s.value("skimmer", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
     loadPassword();
 }
@@ -1424,6 +1453,7 @@ void MainWindow::saveSettings()
         for (int b = 0; b < kBandCount; ++b)
             if (m_bandHz[i][b]) s.setValue(QStringLiteral("bands/%1%2").arg(i ? "B" : "A").arg(kBands[b].name), m_bandHz[i][b]);
     m_skimmer->save(s);
+    s.setValue("skimmerList", m_skimList->isChecked());
     SpotDialog::save(s, m_spots.settings());
     if (m_remember) s.setValue("remember", m_remember->isChecked());
     s.setValue("geometry", saveGeometry());
