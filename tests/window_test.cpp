@@ -32,7 +32,9 @@ private slots:
         MainWindow w(dir.filePath("small.ini"));
         w.show();
         w.findChild<QDockWidget *>("skimmer")->show();
+        button(w, "List")->show();                      // as while the skimmer runs
         QTest::qWait(50);
+        if (qEnvironmentVariableIsSet("GRAB_SMALL")) qInfo("needs %d", w.minimumSizeHint().width());
         QVERIFY2(w.minimumSizeHint().width() <= 1100, qPrintable(QString::number(w.minimumSizeHint().width())));
         auto &pan = *w.findChild<PanadapterWidget *>("MAIN");
         for (const int width : {2000, 1664, 1100}) {

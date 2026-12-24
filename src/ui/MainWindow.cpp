@@ -574,7 +574,9 @@ QWidget *MainWindow::buildHeader()
     connect(controls, &QPushButton::clicked, m_controls, &QAction::setChecked);
     connect(m_controls, &QAction::toggled, controls, &QPushButton::setChecked);
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
-    top->add(FlowLayout::group({m_record, play, m_skim, m_skimList, spots, m_heardButton, m_displayButton, setup, controls}, 8), true);
+    // Two groups, so that a small screen can have them on two lines.
+    top->add(FlowLayout::group({m_record, play, m_skim, m_skimList}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
     auto *vfos = new QHBoxLayout;

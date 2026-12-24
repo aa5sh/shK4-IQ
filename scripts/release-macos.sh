@@ -45,6 +45,10 @@ dependencies() { otool -L "$1" | sed -n 's/^[[:space:]]*\(.*\) (compatibility ve
 echo '== Build and test'
 "$ROOT/tools/build_deps.sh"
 MACOSX_DEPLOYMENT_TARGET="$TARGET" "$ROOT/tools/build_deepfilter.sh"
+# The app reads SQLite only. The other drivers need software that is not here, and
+# CMake must not look for them once they are gone.
+rm -f "$DEPS"/qt/plugins/sqldrivers/libqsql{mimer,odbc,psql}.dylib \
+  "$DEPS"/qt/lib/cmake/Qt6Sql/Qt6Q{Mimer,PSQL,ODBC}*DriverPlugin*.cmake
 cmake --fresh -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DRELEASE_LIBS=ON \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$TARGET" >/dev/null
 for feature in ONNX:ONNX_LIBRARY SPECBLEACH:FFTW3F_LIBRARY KEYCHAIN:Qt6Keychain_DIR; do
@@ -63,8 +67,6 @@ ditto --noextattr --norsrc --noqtn "$BUILD/shK4-IQ.app" "$APP"
 
 echo '== Bundle the libraries'
 LOG="$DIST/deploy.log"
-# The app reads SQLite only. The other drivers need software that is not here.
-rm -f "$DEPS"/qt/plugins/sqldrivers/libqsql{mimer,odbc,psql}.dylib
 "$DEPS/qt/bin/macdeployqt" "$APP" -always-overwrite -verbose=1 >"$LOG" 2>&1 || { cat "$LOG" >&2; exit 1; }
 if grep -q '^ *ERROR:' "$LOG"; then cat "$LOG" >&2; exit 1; fi
 

@@ -2,7 +2,6 @@
 #include "dsp/SnapToSignal.h"
 #include "dsp/WidebandBlanker.h"
 #include <QElapsedTimer>
-#include <QMediaDevices>
 #include <QTest>
 #include <numbers>
 #include <numeric>
@@ -509,7 +508,6 @@ private slots:
     }
     void tapHasBothReceiversApart()
     {
-        if (QMediaDevices::defaultAudioOutput().isNull()) QSKIP("no sound output");
         AudioEngine e;
         std::vector<Stereo> heard, plain;
         connect(&e, &AudioEngine::audioReady, this, [&](const AudioBlockPtr &b) {

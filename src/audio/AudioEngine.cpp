@@ -126,7 +126,7 @@ void AudioEngine::process(const IqFramePtr &frame)
     if (ch < 0 || ch > 1 || !m_settings.rx[size_t(ch)].on) return;
     if (!m_sink) {
         openSink();
-        if (!m_sink) return;
+        if (!m_sink && !m_tapped) return;       // recording goes on without a sound output
     }
     m_block.clear();
     m_plain.clear();
@@ -144,6 +144,7 @@ void AudioEngine::process(const IqFramePtr &frame)
     mix(m_plainEars, m_plain, m_plainMixed);
     if (m_mixed.empty()) return;            // until its partner arrives
     if (m_tapped) emit audioReady(std::make_shared<const AudioBlock>(AudioBlock{m_mixed, m_plainMixed}));
+    if (!m_sink) return;
     if ((m_statusCountdown -= int(m_mixed.size())) <= 0) {      // once a second
         m_statusCountdown = kRate;
         showStatus();
