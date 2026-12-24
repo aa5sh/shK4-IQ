@@ -31,6 +31,9 @@ struct RadioState {
     static QString sUnits(double dbm);
     // Filter edges relative to rxHz(), or nullopt until the radio reports them.
     std::optional<std::pair<int, int>> passband(int vfoIndex) const;
+    // The width and center pitch that put the filter's edges there, in steps the
+    // K4 has. In AM and FM the edge further out counts and there is no pitch.
+    std::pair<int, int> filterFor(int vfoIndex, int lowHz, int highHz) const;
     // Applies one response, without its ';'. Returns false if it is not one we use.
     bool apply(const QByteArray &response);
 };
@@ -47,6 +50,7 @@ public:
     void start(const QString &host, quint16 port);
     void stop();
     bool isOnline() const { return m_online; }
+    // What the radio reports, with changes just asked for already in place.
     const RadioState &state() const { return m_state; }
     // The filter replies as received, for diagnosing firmware differences.
     QString rawFilterReplies() const { return QString::fromLatin1(m_raw[0] + "; " + m_raw[1]); }
@@ -55,6 +59,11 @@ public:
     // The sub receiver together with its panadapter, which K4-IQ needs to stream
     // it. Off leaves only A's panadapter. Refused like tune().
     bool showSub(bool on);
+    // Refused like tune(). The K4 keeps a filter for each mode, and answers with
+    // what it really did, which then replaces what was asked for.
+    bool setMode(int vfoIndex, int mode);
+    static constexpr int kDefaultPitch = -1;
+    bool setFilter(int vfoIndex, int widthHz, int pitchHz);     // 0 leaves that one alone
 
 signals:
     void onlineChanged(bool online, const QString &message);
@@ -64,6 +73,8 @@ private:
     void open();
     void poll();
     void onReadyRead();
+    void flush();
+    void overlay();
     void setOnline(bool online, const QString &message);
 
     QTcpSocket m_socket;
@@ -72,7 +83,13 @@ private:
     QByteArray m_buffer, m_raw[2];
     QString m_host;
     quint16 m_port = 0;
-    RadioState m_state;
+    RadioState m_reported, m_state;
+    struct Wish {                       // sent, or about to be, and not yet confirmed
+        int mode = 0, width = 0, pitch = 0;
+        bool sendMode = false, sendWidth = false, sendPitch = false;
+        QElapsedTimer age;
+    } m_wish[2];
+    QTimer m_flush;                     // gathers what a drag or a wheel asks for
     int m_tick = 0;
     bool m_online = false, m_awaiting = false, m_running = false;
 };

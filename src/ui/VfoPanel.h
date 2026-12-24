@@ -16,12 +16,16 @@ public:
     void nudge(qint64 deltaHz);
     qint64 shownHz() const { return m_target ? m_target : m_v.hz; }
     QRectF digitRect(int power) const;  // of the 10^power Hz digit, 0..7
+    QRectF modeRect() const { return m_modeChip; }      // as last drawn
+    QRectF filterRect() const { return m_filterChip; }
     QSize sizeHint() const override { return {380, 112}; }
     QSize minimumSizeHint() const override { return {300, 112}; }
 
 signals:
     void tuneRequested(qint64 hz);
     void activated();
+    void modeMenuRequested(QPoint global);
+    void filterMenuRequested(QPoint global);
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -43,6 +47,7 @@ private:
     qint64 m_target = 0;
     QTimer m_send, m_settle, m_needle;
     bool m_unsent = false, m_active = false, m_metered = false;
+    QRectF m_modeChip, m_filterChip;
     int m_hover = -1, m_wheel = 0;
     double m_meter = 0;                 // shown position, 0..1
 };

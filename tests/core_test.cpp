@@ -191,6 +191,53 @@ private slots:
         QTRY_COMPARE(cat.state().vfo[0].hz, 14101230);
         QVERIFY(!cat.tune(0, 60000000));
     }
+    void catSetsModeAndFilter()
+    {
+        Sim sim({"--receivers", "1"});
+        CatClient cat;
+        QVERIFY(!cat.setMode(0, 3));
+        QVERIFY(!cat.setFilter(0, 2000, 1500));
+        cat.start("127.0.0.1", sim.cat);
+        QTRY_VERIFY_WITH_TIMEOUT(cat.state().passband(1).has_value(), 5000);
+
+        // Shown at once, and still so when the radio has answered and the wish has lapsed.
+        QVERIFY(cat.setFilter(0, 2000, 1400));
+        QCOMPARE(cat.state().vfo[0].bandwidthHz, 2000);
+        QTest::qWait(1500);
+        QCOMPARE(*cat.state().passband(0), std::pair(400, 2400));
+
+        // Each mode has its own filter, and the other VFO is left alone.
+        QVERIFY(cat.setMode(0, 3));
+        QCOMPARE(cat.state().vfo[0].mode, 3);
+        QTRY_COMPARE(cat.state().vfo[0].bandwidthHz, 500);
+        QVERIFY(cat.setMode(0, 2));
+        QTRY_COMPARE(*cat.state().passband(0), std::pair(400, 2400));
+        QCOMPARE(cat.state().vfo[1].bandwidthHz, 500);
+        QVERIFY(cat.setFilter(0, 0, CatClient::kDefaultPitch));
+        QTRY_COMPARE(cat.state().vfo[0].pitchHz, 1500);
+
+        // What the radio refuses goes back to what it has.
+        QVERIFY(cat.setFilter(0, 20000, 0));
+        QCOMPARE(cat.state().vfo[0].bandwidthHz, 20000);
+        QTRY_COMPARE_WITH_TIMEOUT(cat.state().vfo[0].bandwidthHz, 2000, 3000);
+        QVERIFY(!cat.setMode(0, 8));
+    }
+    void filterEdgesBecomeWidthAndPitch()
+    {
+        RadioState s;
+        s.cwPitchHz = 600;
+        s.vfo[0].hz = 14000000;
+        for (int mode : {1, 2, 3, 6, 7, 9}) {
+            VfoState &v = s.vfo[0];
+            v.mode = mode;
+            v.bandwidthHz = 400;
+            v.pitchHz = 700;
+            const auto p = *s.passband(0);
+            QCOMPARE(s.filterFor(0, p.first, p.second), std::pair(400, 700));
+        }
+        s.vfo[0].mode = 5;
+        QCOMPARE(s.filterFor(0, -3000, 4000).first, 8000);
+    }
 };
 QTEST_GUILESS_MAIN(CoreTest)
 #include "core_test.moc"

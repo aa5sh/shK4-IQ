@@ -63,6 +63,38 @@ private slots:
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
     }
+    void filterEdgesDrag()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);
+        w.show();
+        w.addRow(row(14080000));
+        w.setVfo(14080000, std::pair{0, 9600});                 // 50 pixels, from x = 546
+        QSignalSpy filter(&w, &PanadapterWidget::filterDragged);
+        const auto drag = [&](int from, int to, int y) {
+            filter.clear();
+            QTest::mousePress(&w, Qt::LeftButton, {}, {from, y});
+            QTest::mouseMove(&w, {to, y});
+            QTest::mouseRelease(&w, Qt::LeftButton, {}, {to, y});
+            const auto got = filter.isEmpty() ? std::pair(0, 0) : std::pair(filter.last()[0].toInt(), filter.last()[1].toInt());
+            w.showFullSpan();
+            return got;
+        };
+        QCOMPARE(drag(596, 606, 100), std::pair(0, 0));         // not until it is allowed
+        w.setFilterHandles(true, false);
+        QCOMPARE(drag(596, 606, 100), std::pair(0, 11520));
+        QCOMPARE(drag(546, 536, 100), std::pair(-1920, 9600));
+        QCOMPARE(drag(546, 700, 100), std::pair(9550, 9600));   // the edges never cross
+        QCOMPARE(drag(570, 580, 100), std::pair(0, 0));         // the middle still pans
+        int top = 0;
+        while (top < 100 && drag(570, 580, top) == std::pair(0, 0)) ++top;
+        QCOMPARE(drag(570, 580, top), std::pair(1920, 11520));  // the top shifts
+        w.setFilterHandles(true, true);
+        w.setVfo(14080000, std::pair{-4800, 4800});
+        QCOMPARE(drag(571, 581, 100), std::pair(-6720, 6720));
+        w.setVfo(14080000, std::pair{-250, 250});               // too small to take hold of
+        QCOMPARE(drag(547, 560, 100), std::pair(0, 0));
+    }
     void clusterSetupNeedsACallsign()
     {
         SpotCenter center;

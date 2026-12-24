@@ -44,8 +44,11 @@ click **Setup…** and enter the radio's address and that password. The radio ac
 
 Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain down, since the PC audio arrives a little later.
 
-- **Follow K4** uses the radio's VFO, RIT, mode and filter. Untick it to click anywhere in the spectrum and listen
-  there, with the mode and width chosen in the app, without retuning the radio.
+- **Sync K4** uses the radio's VFO, RIT, mode and filter, and works both ways: change the mode, filter width or shift
+  here and the K4 follows, or change them on the K4 and the app follows. Turn it off to click anywhere in the spectrum
+  and listen there, with a mode and width of the app's own, without touching the radio.
+- The mode and width shown on each VFO are menus as well. On the spectrum, drag an edge of the filter to widen or narrow
+  it, or its top to shift it. Zoom in first if the filter is only a few pixels wide.
 - **NB** cuts clicks, sparks and power-line noise out of the I/Q before filtering. The status bar shows how much is
   being muted. Turn the level down if strong signals start to sound rough.
 - **WNB** is the stronger blanker. It finds pulses across the whole span even under strong
@@ -87,7 +90,7 @@ on the spectrum, and a list shows frequency, speed, signal-to-noise ratio (in 50
 
 - **Cyan** calls are in the [Super Check Partial](https://www.supercheckpartial.com) database, so the copy is very
   likely right. **Amber** calls only look like callsigns. Many real stations are not in the database.
-- Double-click a name or a row to tune there. With **Follow K4** off, one click listens there in CW.
+- Double-click a name or a row to tune there. With **Sync K4** off, one click listens there in CW.
 - **DeepCW** is a neural decoder that copies down to about the noise level in a CW filter. In our simulation 40
   stations took about 2.5 cores of an M4. **ggmorse** took 0.3 but needs better signals.
 - **CW segments only** skips the voice and digital parts of the bands. The limit sets how many signals are decoded at

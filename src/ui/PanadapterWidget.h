@@ -34,6 +34,9 @@ public:
     void addRow(const SpectrumRowPtr &row);
     void setDisplay(const DisplaySettings &s);
     void setVfo(qint64 hz, std::optional<std::pair<int, int>> passband);
+    // Lets the VFO's filter be dragged by its edges, and by its top to shift it.
+    // Symmetric: both edges move together and there is no shifting.
+    void setFilterHandles(bool on, bool symmetric);
     // A second marker for what the PC is listening to, when that is not the VFO.
     void setListening(qint64 hz, std::optional<std::pair<int, int>> passband);
     // The user's notches, the automatic ones and the CW peak filter (0: off).
@@ -55,6 +58,7 @@ public:
     QSize minimumSizeHint() const override { return {480, 180}; }
 
 signals:
+    void filterDragged(int lowHz, int highHz);  // relative to the VFO, like its passband
     void tuneRequested(qint64 hz);      // double-click
     void stepRequested(int steps);      // wheel
     void clicked(qint64 hz);            // press and release without dragging
@@ -82,6 +86,8 @@ private:
     void drawTones(QPainter &p) const;
     qint64 signalAt(double x) const;
     bool onSpectrum(QPointF at) const;
+    enum class Grip { None, Low, High, Whole };
+    Grip gripAt(QPointF at) const;
     std::optional<qint64> spotAt(QPointF at) const;
     QRect traceRect() const;
     QRect waterfallRect() const;
@@ -126,6 +132,8 @@ private:
     std::optional<QPointF> m_cursor;
     std::optional<double> m_dragHz;
     QPointF m_pressed;
-    bool m_dragged = false;
+    bool m_dragged = false, m_handles = false, m_symmetric = false;
+    Grip m_grip = Grip::None;
+    std::pair<int, int> m_gripped;      // the filter as it was when taken hold of
     int m_wheel = 0;                    // part of a step
 };

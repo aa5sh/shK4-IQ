@@ -128,7 +128,14 @@ void VfoPanel::mouseMoveEvent(QMouseEvent *e)
     update();
 }
 
-void VfoPanel::mousePressEvent(QMouseEvent *) { emit activated(); }
+void VfoPanel::mousePressEvent(QMouseEvent *e)
+{
+    emit activated();
+    if (e->button() != Qt::LeftButton) return;
+    const auto below = [this](const QRectF &r) { return mapToGlobal(r.bottomLeft().toPoint() + QPoint(0, 2)); };
+    if (m_modeChip.contains(e->position())) emit modeMenuRequested(below(m_modeChip));
+    else if (m_filterChip.contains(e->position())) emit filterMenuRequested(below(m_filterChip));
+}
 
 void VfoPanel::leaveEvent(QEvent *)
 {
@@ -153,20 +160,22 @@ void VfoPanel::paintEvent(QPaintEvent *)
     p.setPen(m_color);
     p.drawText(QRectF(kLeft, 8, 80, 20), Qt::AlignVCenter, m_name);
     double x = kLeft + QFontMetricsF(bold).horizontalAdvance(m_name) + 10;
-    auto chip = [&](const QString &text, QColor color) {
+    auto chip = [&](const QString &text, QColor color) -> QRectF {
         const double w = QFontMetricsF(small).horizontalAdvance(text) + 14;
-        if (x + w > width() - 60) return;
+        if (x + w > width() - 60) return {};
         p.setPen(Qt::NoPen);
         p.setBrush(kChip);
         p.drawRoundedRect(QRectF(x, 8, w, 20), 5, 5);
         p.setPen(color);
         p.drawText(QRectF(x, 8, w, 20), Qt::AlignCenter, text);
         x += w + 6;
+        return {x - w - 6, 8, w, 20};
     };
+    m_modeChip = m_filterChip = {};
     p.setFont(small);
     if (m_v.hz) {
-        chip(RadioState::modeName(m_v.mode), kText);
-        if (m_v.bandwidthHz) chip(tr("%1 Hz").arg(m_v.bandwidthHz), kText);
+        m_modeChip = chip(RadioState::modeName(m_v.mode) + QStringLiteral(" ▾"), kText);
+        if (m_v.bandwidthHz) m_filterChip = chip(tr("%1 Hz").arg(m_v.bandwidthHz) + QStringLiteral(" ▾"), kText);
         if (m_v.rit) chip(tr("RIT %1%2").arg(m_v.ritHz >= 0 ? "+" : "").arg(m_v.ritHz), QColor(250, 199, 117));
         if (m_v.stepHz) chip(m_v.stepHz < 1000 ? tr("Step %1 Hz").arg(m_v.stepHz) : tr("Step %1 kHz").arg(m_v.stepHz / 1000), kDim);
     }

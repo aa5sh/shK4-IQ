@@ -52,9 +52,15 @@ private:
     void closePlayback(bool reconnect);
     void leaveRecordedTuning();
     bool tunePlayback(int channel, qint64 hz);
-    void setPlaybackMode(int mode, int width);
+    void setPlaybackMode(int channel, int mode, int width);
+    // Of the radio's VFO, or of the recording's. They say why when it is refused.
+    void changeMode(int channel, int mode);
+    void changeFilter(int channel, int width, int pitch);       // as CatClient::setFilter
+    void modeMenu(int channel, QPoint at);
+    void filterMenu(int channel, QPoint at);
+    bool tellRadio(bool accepted);
     void updatePlayback();
-    void showPlaybackMode();
+    void showMode();                    // of the VFO the menus act on
     std::vector<Notch>::iterator notchNear(qint64 hz, double tolerance);
     void toggleNotch(qint64 hz);
     void notchMenu(qint64 hz, double tolerance, QPoint at);
@@ -104,7 +110,7 @@ private:
     SpectrumEngine *m_engine;   // lives on m_worker
     AudioEngine *m_audio;       // lives on m_worker
     QMediaDevices m_devices;
-    CatClient m_cat;
+    CatClient m_cat{this};
     IqPlayer *m_player;         // lives on m_worker
     QThread m_disk;
     IqRecorder *m_recorder;     // lives on m_disk
@@ -162,6 +168,7 @@ private:
     QWidget *m_bandRow, *m_audioStrip;
     QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume, *m_nbLevel, *m_wnbLevel;
     QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
-    QPushButton *m_follow, *m_nb, *m_wnb, *m_mute;
+    QSpinBox *m_shift;
+    QPushButton *m_sync, *m_nb, *m_wnb, *m_mute;
     QLabel *m_dot, *m_status, *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel, *m_pulseLabel;
 };

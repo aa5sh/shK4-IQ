@@ -27,6 +27,7 @@ class Radio:
         self.v = {'FA': 14074000, 'FB': 14030000, 'FI': 14080000, 'FI$': 14040000, 'MD': 2, 'MD$': 3,
                   'BW': 270, 'BW$': 50, 'IS': 150, 'IS$': 60, 'CW': 60, 'SB': 1, '#DPM': 2, 'VT': 12, 'VT$': 13, 'TQ': 0,
                   'RT': 0, 'RT$': 0, 'RO': 0, 'RO$': 0}
+        self.filters = {}               # (vfo, mode): (BW, IS), as the K4 keeps them
 
     def answer(self, cmd):
         m = re.fullmatch(r'(#?[A-Z]+\$?)(\d*)', cmd)
@@ -39,7 +40,17 @@ class Radio:
             return cmd + '?;'
         with self.lock:
             if arg:
-                self.v[name] = int(arg)
+                value, vfo = int(arg), '$' if name.endswith('$') else ''
+                mode = self.v['MD' + vfo]
+                default = {1: (270, 150), 2: (270, 150), 3: (50, 60), 7: (50, 60), 4: (1200, 150), 5: (600, 150)}
+                if name == 'MD' + vfo and value != mode:
+                    self.filters[vfo, mode] = self.v['BW' + vfo], self.v['IS' + vfo]
+                    self.v['BW' + vfo], self.v['IS' + vfo] = self.filters.get((vfo, value), default.get(value, (300, 150)))
+                if name == 'IS' + vfo and value >= 9000:
+                    value = default.get(mode, (300, 150))[1]
+                if name == 'BW' + vfo and not 5 <= value <= 1500:
+                    return f"{name}{self.v[name]:04d};"
+                self.v[name] = value
                 return ''
             width = {'FA': 11, 'FB': 11, 'FI': 11, 'BW': 4, 'IS': 4, 'CW': 2, 'VT': 2}.get(name.rstrip('$'), 1)
             return f'{name}{self.v[name]:0{width}d};'

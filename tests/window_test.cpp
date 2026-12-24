@@ -1,4 +1,6 @@
 #include "ui/MainWindow.h"
+#include "net/CatClient.h"
+#include <QSpinBox>
 #include <QAbstractButton>
 #include <QComboBox>
 #include <QDir>
@@ -95,6 +97,47 @@ private slots:
             QTest::qWait(1500);
             QCOMPARE(a.shownHz(), 7204970);
             QCOMPARE(b.shownHz(), 21025000);
+
+            // Sync K4: the menus, the VFO and the filter's edges all set the radio's filter.
+            QComboBox *mode = nullptr, *width = nullptr;
+            for (auto *c : w.findChildren<QComboBox *>()) {
+                if (c->findText("LSB") >= 0) mode = c;
+                if (c->toolTip().startsWith("Filter width")) width = c;
+            }
+            QSpinBox *shift = nullptr;
+            for (auto *s : w.findChildren<QSpinBox *>()) if (s->prefix() == "Shift ") shift = s;
+            auto *cat = w.findChild<CatClient *>();
+            QVERIFY(mode && width && shift && cat && button(w, "Sync K4")->isChecked());
+            for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("Audio off") >= 0) c->setCurrentText("MAIN");
+            const auto settled = [cat](int hz, int pitch) {      // what the radio says once asking is over
+                QTest::qWait(1300);
+                return cat->state().vfo[0].bandwidthHz == hz && cat->state().vfo[0].pitchHz == pitch;
+            };
+            width->setCurrentText("2400 Hz");
+            shift->setValue(1400);
+            QVERIFY(settled(2400, 1400));
+            QCOMPARE(width->currentText(), "2400 Hz");
+            emit pan.filterDragged(300, 2300);
+            QVERIFY(settled(2000, 1300));
+            QCOMPARE(width->currentText(), "2000 Hz");  // not one of the menu's own
+            QCOMPARE(shift->value(), 1300);
+            mode->setCurrentText("CW");
+            QTRY_COMPARE(width->currentText(), "500 Hz");
+            QCOMPARE(cat->state().vfo[0].mode, 3);
+            QCOMPARE(cat->state().vfo[1].mode, 3);
+            mode->setCurrentText("AM");
+            QTRY_COMPARE(width->currentText(), "6000 Hz");
+            QVERIFY(!shift->isEnabled());
+            mode->setCurrentText("USB");
+            QTRY_COMPARE(width->currentText(), "2000 Hz");
+            // Off: the menus are this app's alone.
+            button(w, "Sync K4")->click();
+            QVERIFY(!shift->isVisible());
+            mode->setCurrentText("LSB");
+            QTest::qWait(400);
+            QCOMPARE(cat->state().vfo[0].mode, 2);
+            button(w, "Sync K4")->click();
+            QCOMPARE(mode->currentText(), "USB");
 
             auto *sub = button(w, "SUB");
             auto &second = *w.findChild<PanadapterWidget *>("SUB");

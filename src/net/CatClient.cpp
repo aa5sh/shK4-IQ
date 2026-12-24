@@ -1,5 +1,6 @@
 #include "net/CatClient.h"
 #include <algorithm>
+#include <cmath>
 
 QString RadioState::modeName(int mode)
 {
@@ -32,6 +33,17 @@ std::optional<std::pair<int, int>> RadioState::passband(int i) const
     const bool cw = v.mode == 3 || v.mode == 7;
     if (!v.pitchHz || (cw && !cwPitchHz)) return {};
     return std::pair{middle - half, middle + half};
+}
+
+std::pair<int, int> RadioState::filterFor(int i, int low, int high) const
+{
+    const VfoState &v = vfo[i];
+    const bool cw = v.mode == 3 || v.mode == 7;
+    const auto step = [](int hz, int by) { return int(std::lround(double(hz) / by)) * by; };
+    if (v.mode == 4 || v.mode == 5) return {std::clamp(step(2 * std::max(-low, high), 100), 1000, 15000), 0};
+    const int width = std::clamp(step(high - low, cw ? 10 : 50), 50, 5000), middle = (low + high) / 2;
+    const int pitch = v.mode == 3 ? cwPitchHz + middle : v.mode == 7 ? cwPitchHz - middle : v.mode == 1 || v.mode == 9 ? -middle : middle;
+    return {width, std::clamp(step(pitch, 10), std::max(50, cw ? 0 : width / 2), 3000)};
 }
 
 bool RadioState::apply(const QByteArray &r)
@@ -75,6 +87,9 @@ bool RadioState::apply(const QByteArray &r)
 CatClient::CatClient(QObject *parent) : QObject(parent)
 {
     m_poll.setInterval(100);
+    m_flush.setSingleShot(true);
+    m_flush.setInterval(50);
+    connect(&m_flush, &QTimer::timeout, this, &CatClient::flush);
     m_retry.setSingleShot(true);
     m_retry.setInterval(3000);
     connect(&m_poll, &QTimer::timeout, this, &CatClient::poll);
@@ -116,7 +131,6 @@ void CatClient::stop()
     m_poll.stop();
     m_retry.stop();
     m_socket.abort();
-    m_state = {};
     setOnline(false, tr("CAT off"));
 }
 
@@ -157,13 +171,14 @@ void CatClient::onReadyRead()
     while ((end = m_buffer.indexOf(';')) >= 0) {
         const QByteArray r = m_buffer.left(end);
         m_buffer.remove(0, end + 1);
-        if (!m_state.apply(r)) continue;
+        if (!m_reported.apply(r)) continue;
         if (r.startsWith("IS")) m_raw[r.startsWith("IS$")] = r;
         m_sinceReply.start();
         if (r.startsWith("TQ")) m_awaiting = false;
         if (!m_online) setOnline(true, tr("CAT connected"));
     }
     if (m_buffer.size() > 4096) m_buffer.clear();
+    overlay();
     if (!(m_state == before)) emit stateChanged(m_state);
 }
 
@@ -172,6 +187,74 @@ bool CatClient::tune(int i, qint64 hz)
     if (!m_online || m_state.transmitting || hz < 100000 || hz > 54000000) return false;
     m_socket.write((i ? "FB" : "FA") + QByteArray::number(hz).rightJustified(11, '0') + ';');
     return true;
+}
+
+bool CatClient::setMode(int i, int mode)
+{
+    if (!m_online || m_state.transmitting || mode < 1 || mode > 9 || mode == 8) return false;
+    m_wish[i] = {};                     // a filter asked for was meant for the old mode
+    m_wish[i].mode = mode;
+    m_wish[i].sendMode = true;
+    m_wish[i].age.start();
+    flush();
+    return true;
+}
+
+bool CatClient::setFilter(int i, int width, int pitch)
+{
+    if (!m_online || m_state.transmitting) return false;
+    Wish &w = m_wish[i];
+    if (width > 0) {
+        w.width = width;
+        w.sendWidth = true;
+    }
+    if (pitch) {
+        w.pitch = pitch;
+        w.sendPitch = true;
+    }
+    w.age.start();
+    if (!m_flush.isActive()) m_flush.start();
+    overlay();
+    emit stateChanged(m_state);
+    return true;
+}
+
+void CatClient::flush()
+{
+    for (int i = 0; i < 2; ++i) {
+        Wish &w = m_wish[i];
+        if (!w.sendMode && !w.sendWidth && !w.sendPitch) continue;
+        const QByteArray vfo = i ? "$" : "";
+        const auto four = [](int hz) { return QByteArray::number(hz / 10).rightJustified(4, '0') + ';'; };
+        QByteArray q;
+        if (w.sendMode) q += "MD" + vfo + QByteArray::number(w.mode) + ';';
+        if (w.sendWidth) q += "BW" + vfo + four(w.width);       // first: it may move the center
+        if (w.sendPitch) q += "IS" + vfo + (w.pitch == kDefaultPitch ? QByteArray("9999;") : four(w.pitch));
+        q += "MD" + vfo + ";BW" + vfo + ";IS" + vfo + ';';
+        w.sendMode = w.sendWidth = w.sendPitch = false;
+        m_socket.write(q);
+    }
+    const RadioState before = m_state;
+    overlay();
+    if (!(m_state == before)) emit stateChanged(m_state);
+}
+
+void CatClient::overlay()
+{
+    m_state = m_reported;
+    for (int i = 0; i < 2; ++i) {
+        Wish &w = m_wish[i];
+        VfoState &v = m_state.vfo[i];
+        // Answers to earlier questions are still arriving. After a second, whatever it says is so.
+        const bool late = w.age.isValid() && w.age.elapsed() > 1000;
+        const auto settle = [late](int &want, int &is, bool unsent) {
+            if (want > 0 && !unsent && (late || want == is)) want = 0;
+            if (want > 0) is = want;
+        };
+        settle(w.mode, v.mode, w.sendMode);
+        settle(w.width, v.bandwidthHz, w.sendWidth);
+        settle(w.pitch, v.pitchHz, w.sendPitch);
+    }
 }
 
 bool CatClient::showSub(bool on)
@@ -184,7 +267,11 @@ bool CatClient::showSub(bool on)
 void CatClient::setOnline(bool online, const QString &message)
 {
     m_online = online;
-    if (!online) m_state = {};
+    if (!online) {
+        m_reported = m_state = {};
+        for (Wish &w : m_wish) w = {};
+        m_flush.stop();
+    }
     emit onlineChanged(online, message);
     if (!online) emit stateChanged(m_state);
 }

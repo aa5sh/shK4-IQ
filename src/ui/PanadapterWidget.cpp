@@ -456,6 +456,17 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
 
         drawTones(p);
         drawMarker(p, m_vfo, QColor(255, 90, 110), QColor(255, 255, 255, 40));
+        if (m_handles && m_vfo.hz && m_vfo.passband) {
+            const double a = xAt(double(m_vfo.hz + m_vfo.passband->first)), b = xAt(double(m_vfo.hz + m_vfo.passband->second));
+            if (b - a >= 10) {
+                p.save();
+                p.setClipRect(trace);
+                p.fillRect(QRectF(a, trace.top(), b - a, 3), QColor(255, 255, 255, 150));
+                p.fillRect(QRectF(a - 1, trace.top(), 2, 14), QColor(255, 255, 255, 200));
+                p.fillRect(QRectF(b - 1, trace.top(), 2, 14), QColor(255, 255, 255, 200));
+                p.restore();
+            }
+        }
         drawMarker(p, m_listening, QColor(255, 226, 110), QColor(255, 226, 110, 45));
         p.setFont(small);
         drawSpots(p);
@@ -586,19 +597,53 @@ void PanadapterWidget::wheelEvent(QWheelEvent *e)
     }
 }
 
+void PanadapterWidget::setFilterHandles(bool on, bool symmetric)
+{
+    m_handles = on;
+    m_symmetric = symmetric;
+}
+
+PanadapterWidget::Grip PanadapterWidget::gripAt(QPointF at) const
+{
+    if (!m_handles || !m_vfo.hz || !m_vfo.passband || !m_row || !isLive() || !onSpectrum(at)) return Grip::None;
+    const double a = xAt(double(m_vfo.hz + m_vfo.passband->first)), b = xAt(double(m_vfo.hz + m_vfo.passband->second));
+    if (b - a < 10) return Grip::None;          // zoomed too far out to do it with any care
+    const double inside = std::min(4., (b - a) / 4);
+    if (at.x() >= a - 5 && at.x() <= a + inside) return Grip::Low;
+    if (at.x() >= b - inside && at.x() <= b + 5) return Grip::High;
+    if (!m_symmetric && at.x() > a && at.x() < b && at.y() < traceRect().top() + 12) return Grip::Whole;
+    return Grip::None;
+}
+
 void PanadapterWidget::mousePressEvent(QMouseEvent *e)
 {
     if (e->button() != Qt::LeftButton || !m_row) return;
     m_dragHz = hzAt(e->position().x());
     m_pressed = e->position();
     m_dragged = false;
+    m_grip = e->modifiers() & Qt::ShiftModifier ? Grip::None : gripAt(e->position());
+    if (m_grip != Grip::None) m_gripped = *m_vfo.passband;
 }
 
 void PanadapterWidget::mouseMoveEvent(QMouseEvent *e)
 {
     m_cursor = e->position();
+    if (!m_dragHz) {
+        const Grip g = gripAt(e->position());
+        if (g == Grip::None) unsetCursor();
+        else setCursor(g == Grip::Whole ? Qt::OpenHandCursor : Qt::SizeHorCursor);
+    }
     if (m_dragHz && std::abs(e->position().x() - m_pressed.x()) > 3) m_dragged = true;
-    if (m_dragHz && m_dragged) setView(m_viewLow + *m_dragHz - hzAt(e->position().x()), m_viewSpan);
+    if (m_dragHz && m_dragged && m_grip != Grip::None) {
+        const int by = qRound(hzAt(e->position().x()) - *m_dragHz);
+        auto [low, high] = m_gripped;
+        if (m_grip != Grip::High) low += by;
+        if (m_grip != Grip::Low) high += by;
+        if (m_grip == Grip::Low) low = std::min(low, m_symmetric ? -50 : high - 50);
+        if (m_grip == Grip::High) high = std::max(high, m_symmetric ? 50 : low + 50);
+        if (m_symmetric) (m_grip == Grip::Low ? high : low) = m_grip == Grip::Low ? -low : -high;
+        emit filterDragged(low, high);
+    } else if (m_dragHz && m_dragged) setView(m_viewLow + *m_dragHz - hzAt(e->position().x()), m_viewSpan);
     update();
 }
 
