@@ -79,6 +79,8 @@ bool RadioState::apply(const QByteArray &r)
         v.stepHz = 1;
         for (int i = 0; i < power; ++i) v.stepHz *= 10;
     }
+    else if (cmd == "FT") split = value != 0;
+    else if (cmd == "XT") xit = value != 0;
     else if (cmd == "TQ") transmitting = value != 0;
     else return false;
     return true;
@@ -154,9 +156,9 @@ void CatClient::poll()
     if (m_awaiting && m_sincePoll.elapsed() < 1000) return;
     QByteArray q = "FA;FB;";
     if (m_tick++ % 5 == 0)
-        q += "SB;#DPM;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;";
-    q += "RT;RO;SMH;";
-    if (m_state.subOn) q += "RT$;RO$;SMH$;";
+        q += "SB;#DPM;FT;XT;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;";
+    q += "RT;RT$;RO;RO$;SMH;";
+    if (m_state.subOn) q += "SMH$;";
     q += "TQ;";                 // its reply marks the end of the batch
     m_socket.write(q);
     m_awaiting = true;
@@ -189,13 +191,41 @@ bool CatClient::tune(int i, qint64 hz)
     return true;
 }
 
+bool CatClient::send(const QByteArray &commands)
+{
+    if (!m_online || m_state.transmitting) return false;
+    m_socket.write(commands);
+    return true;
+}
+
+bool CatClient::setSplit(bool on) { return send(on ? "FT1;FT;" : "FT0;FT;"); }
+bool CatClient::setXit(bool on) { return send(on ? "XT1;XT;" : "XT0;XT;"); }
+bool CatClient::setRit(int i, bool on) { return send(QByteArray(i ? "RT$" : "RT") + (on ? "1;" : "0;") + (i ? "RT$;" : "RT;")); }
+bool CatClient::swapVfos() { return send("AB5;FA;FB;MD;MD$;BW;BW$;IS;IS$;"); }
+bool CatClient::copyAToB() { return send("AB3;FA;FB;MD;MD$;BW;BW$;IS;IS$;"); }
+
+bool CatClient::setOffset(int i, int hz)
+{
+    if (!m_online || m_state.transmitting || std::abs(hz) > 9999) return false;
+    Wish &w = m_wish[i];
+    w.offset = hz;
+    w.sendOffset = true;
+    w.age.start();
+    if (!m_flush.isActive()) m_flush.start();
+    overlay();
+    emit stateChanged(m_state);
+    return true;
+}
+
 bool CatClient::setMode(int i, int mode)
 {
     if (!m_online || m_state.transmitting || mode < 1 || mode > 9 || mode == 8) return false;
-    m_wish[i] = {};                     // a filter asked for was meant for the old mode
-    m_wish[i].mode = mode;
-    m_wish[i].sendMode = true;
-    m_wish[i].age.start();
+    Wish &w = m_wish[i];
+    w.width = w.pitch = 0;              // meant for the old mode
+    w.sendWidth = w.sendPitch = false;
+    w.mode = mode;
+    w.sendMode = true;
+    w.age.start();
     flush();
     return true;
 }
@@ -223,8 +253,13 @@ void CatClient::flush()
 {
     for (int i = 0; i < 2; ++i) {
         Wish &w = m_wish[i];
-        if (!w.sendMode && !w.sendWidth && !w.sendPitch) continue;
         const QByteArray vfo = i ? "$" : "";
+        if (w.sendOffset) {
+            const int hz = w.offset.value_or(0);
+            m_socket.write("RO" + vfo + (hz < 0 ? '-' : '+') + QByteArray::number(std::abs(hz)).rightJustified(4, '0') + ";RO" + vfo + ';');
+            w.sendOffset = false;
+        }
+        if (!w.sendMode && !w.sendWidth && !w.sendPitch) continue;
         const auto four = [](int hz) { return QByteArray::number(hz / 10).rightJustified(4, '0') + ';'; };
         QByteArray q;
         if (w.sendMode) q += "MD" + vfo + QByteArray::number(w.mode) + ';';
@@ -251,6 +286,8 @@ void CatClient::overlay()
             if (want > 0 && !unsent && (late || want == is)) want = 0;
             if (want > 0) is = want;
         };
+        if (w.offset && !w.sendOffset && (late || *w.offset == v.ritHz)) w.offset.reset();
+        if (w.offset) v.ritHz = *w.offset;
         settle(w.mode, v.mode, w.sendMode);
         settle(w.width, v.bandwidthHz, w.sendWidth);
         settle(w.pitch, v.pitchHz, w.sendPitch);

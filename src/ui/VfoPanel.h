@@ -10,6 +10,9 @@ public:
     VfoPanel(const QString &name, QColor color, QWidget *parent = nullptr);
     // metered: the receiver is on and not transmitting, so its S-meter means something.
     void setState(const VfoState &v, bool metered);
+    // This VFO sets the transmit frequency although the other might be expected
+    // to (split), or moved by its offset (XIT).
+    void setTransmit(bool split, bool xit);
     void setActive(bool on);            // the one the band buttons act on
     void cancelTuning();                // the radio refused
     // Turns the VFO by this much, adding up faster than the radio can answer.
@@ -46,7 +49,7 @@ private:
     // add to this and not to the last report.
     qint64 m_target = 0;
     QTimer m_send, m_settle, m_needle;
-    bool m_unsent = false, m_active = false, m_metered = false;
+    bool m_unsent = false, m_active = false, m_metered = false, m_split = false, m_xit = false;
     QRectF m_modeChip, m_filterChip;
     int m_hover = -1, m_wheel = 0;
     double m_meter = 0;                 // shown position, 0..1

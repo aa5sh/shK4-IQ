@@ -139,6 +139,36 @@ private slots:
             button(w, "Sync K4")->click();
             QCOMPARE(mode->currentText(), "USB");
 
+            // Split, RIT and XIT: lit when the radio has them. A is at 7204970, B at 21025000.
+            auto *offset = [&] { for (auto *s : w.findChildren<QSpinBox *>()) if (s->minimum() == -9999) return s; return (QSpinBox *)nullptr; }();
+            QVERIFY(offset && offset->isEnabled());
+            QTest::mouseClick(&a, Qt::LeftButton, {}, {5, 60});
+            button(w, "Split")->click();
+            QVERIFY(!button(w, "Split")->isChecked());
+            QTRY_VERIFY(button(w, "Split")->isChecked());
+            QCOMPARE(cat->state().txHz(), 21025000);
+            offset->setValue(-250);
+            button(w, "RIT")->click();
+            QTRY_VERIFY(button(w, "RIT")->isChecked());
+            QTRY_COMPARE(cat->state().vfo[0].rxHz(), 7204720);
+            QTest::mouseClick(&b, Qt::LeftButton, {}, {5, 60});     // B has its own
+            QCOMPARE(offset->value(), 0);
+            QVERIFY(!button(w, "RIT")->isChecked());
+            QTest::mouseClick(&a, Qt::LeftButton, {}, {5, 60});
+            QCOMPARE(offset->value(), -250);
+            button(w, "Clear")->click();
+            QTest::qWait(1300);
+            QCOMPARE(offset->value(), 0);
+            button(w, "RIT")->click();
+            button(w, "Split")->click();
+            QTRY_VERIFY(!button(w, "Split")->isChecked() && !button(w, "RIT")->isChecked());
+            button(w, "A/B")->click();
+            QTRY_COMPARE(a.shownHz(), 21025000);
+            QCOMPARE(b.shownHz(), 7204970);
+            button(w, "A/B")->click();
+            QTRY_COMPARE(a.shownHz(), 7204970);
+            QTest::mouseClick(&b, Qt::LeftButton, {}, {5, 60});
+
             auto *sub = button(w, "SUB");
             auto &second = *w.findChild<PanadapterWidget *>("SUB");
             QTRY_VERIFY(sub->isChecked() && second.isVisible());

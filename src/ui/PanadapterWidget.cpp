@@ -232,6 +232,13 @@ void PanadapterWidget::drawMarker(QPainter &p, const Marker &m, QColor line, QCo
     p.restore();
 }
 
+void PanadapterWidget::setTransmit(qint64 hz)
+{
+    if (hz == m_txHz) return;
+    m_txHz = hz;
+    update();
+}
+
 void PanadapterWidget::setIdleText(const QString &text)
 {
     if (text == m_idleText) return;
@@ -470,6 +477,15 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         drawMarker(p, m_listening, QColor(255, 226, 110), QColor(255, 226, 110, 45));
         p.setFont(small);
         drawSpots(p);
+        if (const double x = xAt(double(m_txHz)); m_txHz && x > trace.left() && x < trace.right()) {
+            const QColor red(255, 90, 110);
+            p.setPen(QPen(red, 1.5, Qt::DashLine));
+            p.drawLine(QPointF(x, trace.top()), QPointF(x, fall.bottom()));
+            const QRectF tag(std::min(x + 2, trace.right() - 24.), trace.bottom() - 17, 24, 15);
+            p.fillRect(tag, red);
+            p.setPen(Qt::white);
+            p.drawText(tag, Qt::AlignCenter, tr("TX"));
+        }
 
         p.setFont(font());
         p.setPen(QColor(225, 233, 243));

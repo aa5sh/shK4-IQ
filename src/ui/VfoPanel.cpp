@@ -43,6 +43,14 @@ void VfoPanel::setState(const VfoState &v, bool metered)
     update();
 }
 
+void VfoPanel::setTransmit(bool split, bool xit)
+{
+    if (split == m_split && xit == m_xit) return;
+    m_split = split;
+    m_xit = xit;
+    update();
+}
+
 void VfoPanel::setActive(bool on)
 {
     m_active = on;
@@ -176,6 +184,8 @@ void VfoPanel::paintEvent(QPaintEvent *)
     if (m_v.hz) {
         m_modeChip = chip(RadioState::modeName(m_v.mode) + QStringLiteral(" ▾"), kText);
         if (m_v.bandwidthHz) m_filterChip = chip(tr("%1 Hz").arg(m_v.bandwidthHz) + QStringLiteral(" ▾"), kText);
+        if (m_split) chip(tr("TX"), QColor(255, 120, 130));
+        if (m_xit) chip(tr("XIT %1%2").arg(m_v.ritHz >= 0 ? "+" : "").arg(m_v.ritHz), QColor(255, 120, 130));
         if (m_v.rit) chip(tr("RIT %1%2").arg(m_v.ritHz >= 0 ? "+" : "").arg(m_v.ritHz), QColor(250, 199, 117));
         if (m_v.stepHz) chip(m_v.stepHz < 1000 ? tr("Step %1 Hz").arg(m_v.stepHz) : tr("Step %1 kHz").arg(m_v.stepHz / 1000), kDim);
     }

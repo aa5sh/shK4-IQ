@@ -26,16 +26,21 @@ class Radio:
         self.lock = threading.Lock()
         self.v = {'FA': 14074000, 'FB': 14030000, 'FI': 14080000, 'FI$': 14040000, 'MD': 2, 'MD$': 3,
                   'BW': 270, 'BW$': 50, 'IS': 150, 'IS$': 60, 'CW': 60, 'SB': 1, '#DPM': 2, 'VT': 12, 'VT$': 13, 'TQ': 0,
-                  'RT': 0, 'RT$': 0, 'RO': 0, 'RO$': 0}
+                  'RT': 0, 'RT$': 0, 'RO': 0, 'RO$': 0, 'FT': 0, 'XT': 0}
         self.filters = {}               # (vfo, mode): (BW, IS), as the K4 keeps them
 
     def answer(self, cmd):
-        m = re.fullmatch(r'(#?[A-Z]+\$?)(\d*)', cmd)
+        m = re.fullmatch(r'(#?[A-Z]+\$?)([+-]?\d*)', cmd)
         if not m:
             return cmd + '?;'
         name, arg = m.groups()
         if name in ('SMH', 'SMH$'):
             return f'{name}{-73 + random.randint(-3, 3):+04d};'
+        if name == 'AB' and arg in ('3', '5'):
+            with self.lock:
+                for a, b in (('FA', 'FB'), ('MD', 'MD$'), ('BW', 'BW$'), ('IS', 'IS$')):
+                    self.v[a], self.v[b] = self.v[b] if arg == '5' else self.v[a], self.v[a]
+            return ''
         if name not in self.v:
             return cmd + '?;'
         with self.lock:
@@ -52,6 +57,8 @@ class Radio:
                     return f"{name}{self.v[name]:04d};"
                 self.v[name] = value
                 return ''
+            if name in ('RO', 'RO$'):
+                return f'{name}{self.v[name]:+05d};'
             width = {'FA': 11, 'FB': 11, 'FI': 11, 'BW': 4, 'IS': 4, 'CW': 2, 'VT': 2}.get(name.rstrip('$'), 1)
             return f'{name}{self.v[name]:0{width}d};'
 

@@ -480,7 +480,7 @@ QWidget *MainWindow::buildHeader()
     for (int i = 0; i < 2; ++i) {
         m_vfo[i] = new VfoPanel(i ? tr("B  SUB") : tr("A  MAIN"), kColors[i]);
         vfos->addWidget(m_vfo[i], 1);
-        connect(m_vfo[i], &VfoPanel::activated, this, [this, i] { selectVfo(i); showMode(); });
+        connect(m_vfo[i], &VfoPanel::activated, this, [this, i] { selectVfo(i); showMode(); showOffsets(); });
         connect(m_vfo[i], &VfoPanel::modeMenuRequested, this, [this, i](QPoint at) { modeMenu(i, at); });
         connect(m_vfo[i], &VfoPanel::filterMenuRequested, this, [this, i](QPoint at) { filterMenu(i, at); });
         connect(m_vfo[i], &VfoPanel::tuneRequested, this, [this, i](qint64 hz) {
@@ -501,6 +501,40 @@ QWidget *MainWindow::buildHeader()
         bands->addWidget(b);
     }
     bands->addStretch();
+    m_vfoTools = new QWidget;
+    {
+        auto *l = new QHBoxLayout(m_vfoTools);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setSpacing(6);
+        auto *swap = new QPushButton(tr("A/B")), *copy = new QPushButton(tr("A→B"));
+        swap->setToolTip(tr("Swap the VFOs, with their mode and filter"));
+        copy->setToolTip(tr("Copy VFO A to B, with its mode and filter"));
+        m_splitButton = toggle(tr("Split"), tr("Receive on A and transmit on B"));
+        m_rit = toggle(tr("RIT"), tr("Move the chosen VFO's receiver by the offset, without moving the transmitter"));
+        m_xit = toggle(tr("XIT"), tr("Move the transmitter by the offset, without moving the receiver.\n"
+                                     "The K4 uses the offset of the VFO it transmits on: B in split, otherwise A."));
+        m_offset = new QSpinBox;
+        m_offset->setRange(-9999, 9999);
+        m_offset->setSingleStep(10);
+        m_offset->setSuffix(tr(" Hz"));
+        m_offset->setKeyboardTracking(false);
+        m_offset->setToolTip(tr("RIT and XIT offset of the chosen VFO"));
+        m_clearOffset = new QPushButton(tr("Clear"));
+        m_clearOffset->setToolTip(tr("Set the offset to zero"));
+        for (QWidget *c : std::initializer_list<QWidget *>{swap, copy, m_splitButton}) l->addWidget(c);
+        l->addSpacing(8);
+        for (QWidget *c : std::initializer_list<QWidget *>{m_rit, m_xit, m_offset, m_clearOffset}) l->addWidget(c);
+        l->addSpacing(8);
+        // The buttons light when the radio has done it.
+        connect(swap, &QPushButton::clicked, this, [this] { tellRadio(m_cat.swapVfos()); });
+        connect(copy, &QPushButton::clicked, this, [this] { tellRadio(m_cat.copyAToB()); });
+        connect(m_splitButton, &QPushButton::clicked, this, [this](bool on) { tellRadio(m_cat.setSplit(on)); showOffsets(); });
+        connect(m_rit, &QPushButton::clicked, this, [this](bool on) { tellRadio(m_cat.setRit(m_activeVfo, on)); showOffsets(); });
+        connect(m_xit, &QPushButton::clicked, this, [this](bool on) { tellRadio(m_cat.setXit(on)); showOffsets(); });
+        connect(m_offset, &QSpinBox::valueChanged, this, [this](int hz) { tellRadio(m_cat.setOffset(m_activeVfo, hz)); showOffsets(); });
+        connect(m_clearOffset, &QPushButton::clicked, this, [this] { tellRadio(m_cat.setOffset(m_activeVfo, 0)); });
+    }
+    bands->addWidget(m_vfoTools);
     m_sub = toggle(tr("SUB"), tr("Turn the K4's sub receiver on or off, together with its panadapter"));
     bands->addWidget(m_sub);
     connect(m_sub, &QPushButton::clicked, this, [this](bool on) {
@@ -882,6 +916,19 @@ void MainWindow::filterMenu(int i, QPoint at)
         menu.addAction(tr("Center the Filter"), this, [this, i] { changeFilter(i, 0, CatClient::kDefaultPitch); });
     }
     menu.exec(at);
+}
+
+void MainWindow::showOffsets()
+{
+    const RadioState &s = radio();
+    const VfoState &v = s.vfo[m_activeVfo];
+    m_vfoTools->setEnabled(!m_playing && m_cat.isOnline());
+    m_splitButton->setChecked(s.split);
+    m_rit->setChecked(v.rit);
+    m_xit->setChecked(s.xit);
+    m_clearOffset->setEnabled(v.ritHz);
+    const QSignalBlocker quiet(m_offset);
+    if (m_offset->value() != v.ritHz) m_offset->setValue(v.ritHz);
 }
 
 void MainWindow::showMode()
@@ -1359,7 +1406,13 @@ void MainWindow::onRadioState(const RadioState &s)
         m_pan[i]->setFilterHandles((m_playing || m_cat.isOnline()) && !s.transmitting, v.mode == 4 || v.mode == 5);
         if (v.dbm && !s.transmitting && (i == 0 || s.subOn) && (!m_playing || m_asRecorded)) m_pan[i]->calibrate(*v.dbm);
     }
+    for (int i = 0; i < 2; ++i) {
+        const bool here = !m_playing && i == s.txVfo();
+        m_vfo[i]->setTransmit(here && s.split, here && s.xit);
+        m_pan[i]->setTransmit(!m_playing && (s.split || s.xit) ? s.txHz() : 0);
+    }
     selectVfo(m_activeVfo);
+    showOffsets();
     m_sub->setChecked(s.subShown());
     // Always there, so that nothing moves when it lights.
     m_txLabel->setStyleSheet(s.transmitting ? "background:#c62839;color:white;font-weight:bold;border-radius:6px;padding:4px 10px"

@@ -47,6 +47,9 @@ Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain dow
 - **Sync K4** uses the radio's VFO, RIT, mode and filter, and works both ways: change the mode, filter width or shift
   here and the K4 follows, or change them on the K4 and the app follows. Turn it off to click anywhere in the spectrum
   and listen there, with a mode and width of the app's own, without touching the radio.
+- **A/B** swaps the VFOs and **A→B** copies A to B, both with mode and filter. **Split** receives on A and transmits on
+  B. **RIT** and the offset act on the chosen VFO. **XIT** uses the offset of the VFO the K4 transmits on. In split or
+  with XIT, a dashed red **TX** line marks the transmit frequency on the spectrum.
 - The mode and width shown on each VFO are menus as well. On the spectrum, drag an edge of the filter to widen or narrow
   it, or its top to shift it. Zoom in first if the filter is only a few pixels wide.
 - **NB** cuts clicks, sparks and power-line noise out of the I/Q before filtering. The status bar shows how much is

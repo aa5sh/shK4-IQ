@@ -12,7 +12,7 @@ struct VfoState {
     int pitchHz = 0;                    // K4 IS value: audio center of the filter
     std::optional<int> dbm;             // SMH
     bool rit = false;
-    int ritHz = 0;
+    int ritHz = 0;                      // XIT uses the transmitting VFO's as well
     int stepHz = 0;                     // of the tuning knob; 0 until reported
     qint64 rxHz() const { return hz + (rit ? ritHz : 0); }
     bool operator==(const VfoState &) const = default;
@@ -24,6 +24,9 @@ struct RadioState {
     int panadapters = -1;               // #DPM: 0 = A only, 1 = B only, 2 = both, -1 = not reported
     bool subShown() const { return subOn && (panadapters == 2 || panadapters < 0); }
     bool transmitting = false;
+    bool split = false, xit = false;
+    int txVfo() const { return split ? 1 : 0; }
+    qint64 txHz() const { const VfoState &v = vfo[txVfo()]; return v.hz ? v.hz + (xit ? v.ritHz : 0) : 0; }
     bool operator==(const RadioState &) const = default;
 
     static QString modeName(int mode);
@@ -59,6 +62,14 @@ public:
     // The sub receiver together with its panadapter, which K4-IQ needs to stream
     // it. Off leaves only A's panadapter. Refused like tune().
     bool showSub(bool on);
+    // All refused like tune(), and seen in state() once the radio has done them.
+    bool setSplit(bool on);
+    bool setRit(int vfoIndex, bool on);
+    bool setXit(bool on);
+    bool swapVfos();                    // with mode, filter and the rest
+    bool copyAToB();                    // likewise
+    // Of RIT and XIT, up to 9999 Hz either way. Shown at once.
+    bool setOffset(int vfoIndex, int hz);
     // Refused like tune(). The K4 keeps a filter for each mode, and answers with
     // what it really did, which then replaces what was asked for.
     bool setMode(int vfoIndex, int mode);
@@ -74,6 +85,7 @@ private:
     void poll();
     void onReadyRead();
     void flush();
+    bool send(const QByteArray &commands);
     void overlay();
     void setOnline(bool online, const QString &message);
 
@@ -86,7 +98,8 @@ private:
     RadioState m_reported, m_state;
     struct Wish {                       // sent, or about to be, and not yet confirmed
         int mode = 0, width = 0, pitch = 0;
-        bool sendMode = false, sendWidth = false, sendPitch = false;
+        std::optional<int> offset;
+        bool sendOffset = false, sendMode = false, sendWidth = false, sendPitch = false;
         QElapsedTimer age;
     } m_wish[2];
     QTimer m_flush;                     // gathers what a drag or a wheel asks for

@@ -222,6 +222,47 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(cat.state().vfo[0].bandwidthHz, 2000, 3000);
         QVERIFY(!cat.setMode(0, 8));
     }
+    void catSplitsAndOffsets()
+    {
+        Sim sim({"--receivers", "1"});
+        CatClient cat;
+        QVERIFY(!cat.setSplit(true) && !cat.setOffset(0, 100) && !cat.swapVfos());
+        cat.start("127.0.0.1", sim.cat);
+        QTRY_VERIFY_WITH_TIMEOUT(cat.state().passband(1).has_value(), 5000);
+        const RadioState &s = cat.state();
+        QCOMPARE(s.txHz(), 14074000);
+        QVERIFY(cat.setSplit(true));
+        QTRY_VERIFY(s.split);
+        QCOMPARE(s.txHz(), 14030000);
+
+        // RIT moves the receiver, XIT the transmitter, each by its own VFO's offset.
+        QVERIFY(cat.setOffset(0, -120) && cat.setOffset(1, 1500));
+        QCOMPARE(s.vfo[0].ritHz, -120);
+        QTest::qWait(1300);
+        QCOMPARE(s.vfo[0].ritHz, -120);
+        QCOMPARE(s.vfo[1].ritHz, 1500);
+        QCOMPARE(s.vfo[0].rxHz(), 14074000);
+        QVERIFY(cat.setRit(0, true) && cat.setXit(true));
+        QTRY_VERIFY(s.vfo[0].rit && s.xit);
+        QVERIFY(!s.vfo[1].rit);
+        QCOMPARE(s.vfo[0].rxHz(), 14073880);
+        QCOMPARE(s.txHz(), 14031500);
+        QVERIFY(cat.setOffset(1, 0));
+        QTest::qWait(1300);
+        QCOMPARE(s.txHz(), 14030000);
+        QVERIFY(!cat.setOffset(0, 10000));
+
+        QVERIFY(cat.swapVfos());
+        QTRY_COMPARE(s.vfo[0].hz, 14030000);
+        QTRY_COMPARE(s.vfo[1].mode, 2);
+        QCOMPARE(s.vfo[0].mode, 3);
+        QCOMPARE(s.vfo[1].hz, 14074000);
+        QVERIFY(cat.copyAToB());
+        QTRY_COMPARE(s.vfo[1].hz, 14030000);
+        QTRY_COMPARE(s.vfo[1].bandwidthHz, 500);
+        QVERIFY(cat.setSplit(false));
+        QTRY_VERIFY(!s.split);
+    }
     void filterEdgesBecomeWidthAndPitch()
     {
         RadioState s;

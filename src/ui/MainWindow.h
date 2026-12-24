@@ -60,6 +60,7 @@ private:
     void filterMenu(int channel, QPoint at);
     bool tellRadio(bool accepted);
     void updatePlayback();
+    void showOffsets();                 // split, RIT and XIT
     void showMode();                    // of the VFO the menus act on
     std::vector<Notch>::iterator notchNear(qint64 hz, double tolerance);
     void toggleNotch(qint64 hz);
@@ -168,7 +169,9 @@ private:
     QWidget *m_bandRow, *m_audioStrip;
     QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume, *m_nbLevel, *m_wnbLevel;
     QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
-    QSpinBox *m_shift;
+    QSpinBox *m_shift, *m_offset;
+    QWidget *m_vfoTools;
+    QPushButton *m_splitButton, *m_rit, *m_xit, *m_clearOffset;
     QPushButton *m_sync, *m_nb, *m_wnb, *m_mute;
     QLabel *m_dot, *m_status, *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel, *m_pulseLabel;
 };
