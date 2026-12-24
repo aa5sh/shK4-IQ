@@ -53,8 +53,9 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 ## 5. Sharing it
 
-- [ ] **Ready-to-run Mac app (M):** libraries and their licenses bundled, then signed and notarized with
+- [x] **Ready-to-run Mac app (M):** libraries and their licenses bundled, then signed and notarized with
       AA5SH's Apple Developer account
+- [ ] **Support for macOS before 27 (M)**, with Qt and the other libraries built for older versions than Homebrew's
 - [ ] **Automatic builds and tests on GitHub (M)**, then Windows and Linux
 - [ ] **Screenshots and a quick start in the README (S)**, before making the repository public
 

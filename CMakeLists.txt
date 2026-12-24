@@ -95,8 +95,9 @@ endif()
 set(DEEPFILTER_DIR ${PROJECT_SOURCE_DIR}/deps/deepfilter)
 if(EXISTS ${DEEPFILTER_DIR}/libdeepfilter.a)
   target_link_libraries(k4core PRIVATE ${DEEPFILTER_DIR}/libdeepfilter.a)
-  target_compile_definitions(k4core PRIVATE HAVE_DEEPFILTER
-    DEEPFILTER_MODEL="${DEEPFILTER_DIR}/DeepFilterNet3_onnx.tar.gz")
+  target_compile_definitions(k4core PRIVATE HAVE_DEEPFILTER)
+  # Beside the tests; the app carries its own.
+  configure_file(${DEEPFILTER_DIR}/DeepFilterNet3_onnx.tar.gz ${PROJECT_BINARY_DIR} COPYONLY)
   set(DEEPFILTER_RESOURCE ${DEEPFILTER_DIR}/DeepFilterNet3_onnx.tar.gz)
   set_source_files_properties(${DEEPFILTER_RESOURCE} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 else()
@@ -135,7 +136,8 @@ if(BUILD_TESTING)
   # One CTest entry per case, so "ctest -j8" runs the slow network cases together.
   foreach(case scramMatchesRfc7677 scramRejectsWeakParameters decodesAllWidths
       toneLandsOnFrequencyAndLevel parsesCat streamsBothReceivers wrongPasswordStopsAndDoesNotRetry
-      changedCertificateIsRefused secondClientWaitsThenTakesOver catPollsAndTunes)
+      changedCertificateIsRefused secondClientWaitsThenTakesOver catPollsAndTunes
+      catSetsModeAndFilter catSplitsAndOffsets filterEdgesBecomeWidthAndPitch)
     add_test(NAME ${case} COMMAND core_test ${case})
     set_tests_properties(${case} PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "QWARN")
   endforeach()

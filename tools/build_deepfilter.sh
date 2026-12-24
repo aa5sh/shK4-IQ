@@ -28,11 +28,22 @@ cargo update -q -p time --precise 0.3.41
 # The project's thin LTO leaves duplicate standard library symbols in a static
 # library, which the linker then rejects.
 export CARGO_PROFILE_RELEASE_LTO=off
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 cargo rustc --release -p deep_filter --lib --no-default-features --features capi --crate-type staticlib
+# The licenses of the Rust libraries inside it, for apps that are passed on.
+REGISTRY="${CARGO_HOME:-$HOME/.cargo}/registry/src"
+cargo tree -q -p deep_filter --no-default-features --features capi -e normal --prefix none --format '{p}|{l}' |
+    sed 's/ (\*)//; s/ (proc-macro)//' | sort -u | while IFS='|' read -r crate license; do
+        name="${crate%% v*}"; version="${crate#* v}"; version="${version%% *}"
+        echo "==== $name $version: ${license:-see below}"
+        for f in "$REGISTRY"/*/"$name-$version"/{LICENSE,LICENCE,COPYING,license,NOTICE}*; do
+            if [ -f "$f" ]; then echo "-- $(basename "$f")"; cat "$f"; echo; fi
+        done
+    done > "$SRC/target/LICENSES-rust.txt"
 
 mkdir -p "$OUT"
 cp target/release/libdf.a "$OUT/libdeepfilter.a"
-cp models/DeepFilterNet3_onnx.tar.gz LICENSE LICENSE-APACHE LICENSE-MIT "$OUT/"
+cp models/DeepFilterNet3_onnx.tar.gz LICENSE LICENSE-APACHE LICENSE-MIT target/LICENSES-rust.txt "$OUT/"
 [ "$(uname)" = Darwin ] && strip -S "$OUT/libdeepfilter.a" 2>/dev/null
 echo "$COMMIT" > "$OUT/COMMIT"
 du -h "$OUT"/*

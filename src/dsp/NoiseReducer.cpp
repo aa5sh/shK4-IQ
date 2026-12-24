@@ -195,7 +195,7 @@ public:
     {
         const QString name = "DeepFilterNet3_onnx.tar.gz";
         const QString app = QCoreApplication::applicationDirPath();
-        for (const QString &path : {app + "/../Resources/" + name, app + "/" + name, QString(DEEPFILTER_MODEL)}) {
+        for (const QString &path : {app + "/../Resources/" + name, app + "/" + name}) {
             if (!QFile::exists(path)) continue;     // the library aborts on a missing file
             m_state = df_create(QFile::encodeName(path).constData(), 100, nullptr);
             break;

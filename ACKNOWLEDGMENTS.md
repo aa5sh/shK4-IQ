@@ -20,7 +20,10 @@ includes AetherSDR's dry-mix addition, described in
 [AETHERSDR-PATCHES.md](third_party/rnnoise/AETHERSDR-PATCHES.md). For this project the RNNoise weights were converted
 from C source to RNNoise's binary format (`weights.bin`) without changing their values.
 
-## Used when building, not included
+## Used when building
+
+Not in this repository. The ready-made Mac app contains them, with their license texts and those of the libraries they
+need in turn, in `Contents/Resources/Notices`.
 
 | Component | License |
 | --- | --- |
@@ -30,7 +33,7 @@ from C source to RNNoise's binary format (`weights.bin`) without changing their 
 | [ONNX Runtime](https://onnxruntime.ai), optional, for DeepCW | MIT |
 | [QtKeychain](https://github.com/frankosterfeld/qtkeychain), optional | BSD |
 
-An app bundle that contains these libraries must include their license texts as well.
+Whoever passes on an app bundle with these libraries has to include their license texts and offer the source code.
 
 ## Downloaded by the app
 

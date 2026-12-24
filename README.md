@@ -19,6 +19,16 @@ DeepFilterNet is optional and built separately, from source, in a minute or two:
     tools/build_deepfilter.sh
     cmake -S . -B build && cmake --build build
 
+### Make a Mac app to pass on
+
+    brew install onnxruntime
+    SIGN_IDENTITY='Developer ID Application: Name (TEAMID)' NOTARY_PROFILE='profile-name' ./scripts/release-macos.sh
+
+This builds and tests a release, bundles every library with its license, signs the app, has Apple notarize it and leaves
+a disk image in `dist/`. Add `--no-notarize` for a trial that sends nothing to Apple. The result needs an Apple silicon
+Mac, if built on one, with the macOS version that Homebrew's libraries were built for or later: at present 27.2. The
+license is the GPL, so whoever gets the app must be able to get its source code too.
+
 ## Use
 
 On the K4, set a password under **Fn → IQ → Setup → Access / Password**, then tap **Enable stream**. In the app,
