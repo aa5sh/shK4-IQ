@@ -36,6 +36,7 @@ void SpotCenter::apply(const SpotSettings &s)
 {
     const bool clusters = s.nodes != m_settings.nodes || s.login != m_settings.login || s.ask != m_settings.ask;
     m_settings = s;
+    m_own.setCall(s.login);
     if (!s.serve) {
         m_server.stop();
     } else if (!m_server.isRunning() || m_server.port() != s.port) {
@@ -91,7 +92,8 @@ void SpotCenter::receive(const ClusterSpot &s)
         m_recent.removeIf([this, now](auto i) { return now - i->heardMs > keepMs(*i); });
         m_alerted.removeIf([now](auto i) { return now - i.value() > kAlertAgain; });
     }
-    // First of all, so that a report left out does not count as heard already.
+    if (m_own.add(s, now)) emit reportsChanged();
+    // Before anything else, so that a report left out does not count as heard already.
     if (!m_settings.filter.passes(s)) {
         ++m_heldBack;
         return;
@@ -128,6 +130,17 @@ void SpotCenter::receive(const ClusterSpot &s)
     }
     m_seen.insert(key(khz), now);
     m_server.relay(s.line);
+}
+
+QList<OwnReport> SpotCenter::ownReports() const
+{
+    return m_own.list(QDateTime::currentMSecsSinceEpoch());
+}
+
+void SpotCenter::clearReports()
+{
+    m_own.clear(QDateTime::currentMSecsSinceEpoch());
+    emit reportsChanged();
 }
 
 qint64 SpotCenter::keepMs(const ClusterSpot &s) const

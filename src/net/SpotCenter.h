@@ -1,6 +1,7 @@
 #pragma once
 #include "log/LogBook.h"
 #include "net/ClusterClient.h"
+#include "net/OwnReports.h"
 #include "net/PotaClient.h"
 #include "net/SpotFilter.h"
 #include "net/SpotServer.h"
@@ -56,12 +57,17 @@ public:
     bool isWanted(const ClusterSpot &s) const;
     // What it would add to the log, of what the settings ask for.
     Need need(const QString &call, qint64 hz, SpotMode mode) const;
+    // Who heard this station in the last hour. The filter does not apply.
+    QList<OwnReport> ownReports() const;
+    const QString &ownCall() const { return m_own.call(); }
+    void clearReports();
     LogBook &log() { return m_log; }
     bool alertsOn() const { return !m_settings.wanted.isEmpty() || (!m_settings.logFile.isEmpty() && m_settings.tell); }
     int passed() const { return m_passed; }     // since the start
     int heldBack() const { return m_heldBack; }
 signals:
     void statusChanged();
+    void reportsChanged();
     // At most every half hour for one station and band.
     void wantedHeard(const WantedSpot &spot);
 private:
@@ -76,6 +82,7 @@ private:
     std::vector<std::unique_ptr<ClusterClient>> m_clients;
     PotaClient m_pota;
     LogBook m_log;
+    OwnReports m_own;
     QHash<QByteArray, qint64> m_seen;           // when each was passed on, to drop repeats
     QHash<QString, ClusterSpot> m_recent;
     QHash<QString, qint64> m_alerted;

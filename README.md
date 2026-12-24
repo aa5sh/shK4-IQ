@@ -8,8 +8,8 @@ A Mac and Windows panadapter, receiver and skimmer for the Elecraft K4. It takes
 - **See the band:** spectrum and waterfall for both receivers, in S units, with clicks that land exactly on a signal
 - **Hear it better:** four noise reduction methods, two noise blankers, automatic and manual notches, a CW peak filter
 - **Run the radio:** tuning, bands, mode, filter, A/B, split, RIT and XIT, kept in sync with the K4's own controls
-- **Find stations:** a skimmer that decodes the CW, RTTY, FT8 and FT4 in the span, DX clusters, Parks on the Air, alerts, and a feed
-  for your logger
+- **Find stations:** a skimmer that decodes the CW, RTTY, FT8 and FT4 in the span, DX clusters, Parks on the Air, alerts, a
+  feed for your logger, and a list of who hears you
 - **Record the whole span** and play it back later, tuning around as if it were live
 
 This is an independent project, not affiliated with Elecraft. What is planned is in the [roadmap](ROADMAP.md).
@@ -194,6 +194,10 @@ to `localhost:7300`. Only programs on the same computer can connect.
 - **Filter** tab: choose bands, modes and the continents spots are reported from, and leave out callsigns or spotters.
   `*` stands for any characters and `?` for one. `W1AW` also covers `W1AW/4`, `W1AW/KH6` and so on. *Only from spotters*
   with the prefixes of your area shows what can be heard near you.
+- **Heard by** in the main window lists the Reverse Beacon stations and people that reported *your* callsign in the last
+  hour, with signal strength, speed and country, and the best report from each continent. Call CQ and send your callsign
+  twice; reports take a few seconds. It needs a Reverse Beacon source ticked here (CW, or FT8 for that) and ignores the
+  filter. To compare antennas, press **Start over** after switching and call again.
 - **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there.
   While the app is in the background macOS shows a notification with the same offer. That needs a signed app and your
   permission. On Windows, click the notification to bring the app up.

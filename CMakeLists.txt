@@ -99,7 +99,7 @@ add_library(k4core STATIC
   src/net/CatClient.cpp src/net/CatClient.h
   src/net/IqRecording.cpp src/net/IqRecording.h
   src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
-  src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h
+  src/net/OwnReports.cpp src/net/OwnReports.h src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h
   src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
   src/log/Countries.cpp src/log/Countries.h src/log/LogBook.cpp src/log/LogBook.h
   src/dsp/Fft.h
@@ -173,7 +173,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
-  src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
+  src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
   src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/FlowLayout.h
   ${NOTIFIER} ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
@@ -231,7 +231,7 @@ if(BUILD_TESTING)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
   add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h
-    src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h
+    src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)
   target_link_libraries(window_test PRIVATE k4core Qt6::Widgets Qt6::Test)
   target_compile_definitions(window_test PRIVATE

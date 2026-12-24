@@ -102,6 +102,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_skimmer = new SkimmerPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_skimmer);
     m_skimmer->hide();
+    m_heardBy = new HeardByPanel(&m_spots, this);
+    addDockWidget(Qt::RightDockWidgetArea, m_heardBy);
+    m_heardBy->hide();
     auto *central = new QWidget;
     auto *column = new QVBoxLayout(central);
     column->setContentsMargins(0, 0, 0, 0);
@@ -202,6 +205,13 @@ MainWindow::MainWindow(const QString &settingsFile)
     setCentralWidget(central);
 
     buildMenu();
+    connect(m_heardBy, &HeardByPanel::closed, this, [this] { m_heardButton->setChecked(false); });
+    const auto count = [this] {
+        const auto n = m_spots.ownReports().size();
+        m_heardButton->setText(n ? tr("Heard by  %1").arg(n) : tr("Heard by"));
+    };
+    connect(&m_spots, &SpotCenter::reportsChanged, this, count);
+    connect(m_heardBy, &HeardByPanel::aged, this, count);
     connect(m_skimmer, &SkimmerPanel::closed, this, [this] { m_skimList->setChecked(false); });
     // RTTY tuned by its mark on the K4 is out of the passband of the app's own DATA mode, which is USB.
     const auto ownHz = [](const SkimmerSpot &s) { return s.mode == SkimMode::Rtty ? s.hz - 1585 : s.tuneHz(); };
@@ -510,6 +520,7 @@ QWidget *MainWindow::buildHeader()
     m_skimList->hide();
     auto *spots = new QPushButton(tr("Spots…"));
     spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
+    m_heardButton = toggle(tr("Heard by"), tr("Who hears you: the Reverse Beacon stations and people that reported your callsign in the last hour"));
     m_displayButton = new QPushButton(tr("Display"));
     m_displayButton->setToolTip(tr("Spectrum and waterfall settings"));
     auto *setup = new QPushButton(tr("Setup…"));
@@ -522,7 +533,7 @@ QWidget *MainWindow::buildHeader()
     connect(controls, &QPushButton::clicked, m_controls, &QAction::setChecked);
     connect(m_controls, &QAction::toggled, controls, &QPushButton::setChecked);
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
-    top->add(FlowLayout::group({m_record, play, m_skim, m_skimList, spots, m_displayButton, setup, controls}, 8), true);
+    top->add(FlowLayout::group({m_record, play, m_skim, m_skimList, spots, m_heardButton, m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
     auto *vfos = new QHBoxLayout;
@@ -614,6 +625,7 @@ QWidget *MainWindow::buildHeader()
         showDecoded();
     });
     connect(m_skimList, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on && m_skim->isChecked()); });
+    connect(m_heardButton, &QPushButton::toggled, m_heardBy, &QDockWidget::setVisible);
     connect(m_bands, &QButtonGroup::idClicked, this, &MainWindow::goToBand);
     connect(full, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
     selectVfo(0);
@@ -721,6 +733,7 @@ void MainWindow::buildMenu()
     QAction *list = mirror(tr("Skimmer List"), Qt::CTRL | Qt::SHIFT | Qt::Key_L, m_skimList);
     list->setEnabled(false);
     connect(m_skim, &QPushButton::toggled, list, &QAction::setEnabled);
+    mirror(tr("Heard By"), Qt::CTRL | Qt::SHIFT | Qt::Key_H, m_heardButton);
     menu->addAction(tr("Full Span"), QKeySequence(Qt::CTRL | Qt::Key_0), this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
     menu->addSeparator();
     menu->addAction(tr("Full Screen"), QKeySequence(QKeySequence::FullScreen), this,
@@ -1405,6 +1418,7 @@ void MainWindow::loadSettings()
     m_spots.log().refreshCountries();
     if (m_spots.settings().onSpectrum) m_labelTimer.start();
     m_skimList->setChecked(s.value("skimmerList", true).toBool());
+    m_heardButton->setChecked(s.value("heardBy", false).toBool());
     m_skim->setChecked(s.value("skimmer", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
     loadPassword();
@@ -1454,6 +1468,7 @@ void MainWindow::saveSettings()
             if (m_bandHz[i][b]) s.setValue(QStringLiteral("bands/%1%2").arg(i ? "B" : "A").arg(kBands[b].name), m_bandHz[i][b]);
     m_skimmer->save(s);
     s.setValue("skimmerList", m_skimList->isChecked());
+    s.setValue("heardBy", m_heardButton->isChecked());
     SpotDialog::save(s, m_spots.settings());
     if (m_remember) s.setValue("remember", m_remember->isChecked());
     s.setValue("geometry", saveGeometry());

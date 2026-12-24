@@ -7,6 +7,7 @@
 #include "net/IqRecording.h"
 #include "ui/Notifier.h"
 #include "ui/PanadapterWidget.h"
+#include "ui/HeardByPanel.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
 #include "net/Bands.h"
@@ -153,6 +154,7 @@ private:
     QSplitter *m_split;
     PanadapterWidget *m_pan[2];
     SkimmerPanel *m_skimmer;
+    HeardByPanel *m_heardBy;
     SpotCenter m_spots{this};
     QList<WantedSpot> m_alerts;        // newest first, until seen
     QWidget *m_alertBar;
@@ -170,7 +172,7 @@ private:
     bool m_connectAtStart = false;
     QDialog *m_setup;
     QFrame *m_display;
-    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_sub;
+    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_heardButton, *m_sub;
     QButtonGroup *m_bands;
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;

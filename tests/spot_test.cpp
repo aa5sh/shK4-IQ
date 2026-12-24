@@ -1,4 +1,5 @@
 #include "net/SpotCenter.h"
+#include "net/Bands.h"
 #include <QFile>
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -414,6 +415,76 @@ private slots:
         center.offer({ft8, cq});
         QTest::qWait(200);
         QVERIFY(!logger.got.contains("3Z0XMAS"));
+    }
+    void listsWhoHearsMe()
+    {
+        FakeCluster cluster("login: ");
+        SpotCenter center;
+        QSignalSpy changed(&center, &SpotCenter::reportsChanged);
+        SpotSettings v;
+        v.login = "AA5SH-2";
+        v.nodes = {{true, "test", cluster.address(), {}}};
+        v.filter.continentsOff = 1 << 1 | 1 << 2;           // hides spotters elsewhere, but not who hears me
+        v.filter.modesOff = 1 << int(SpotMode::Digital);
+        center.apply(v);
+        QTRY_VERIFY(cluster.got.contains("AA5SH-2"));
+        const auto say = [&](const char *spotter, double khz, const char *call, const char *comment) {
+            cluster.peer->write(QString("DX de %1 %2  %3 %4 %5Z\r\n").arg(QString(spotter) + ':', -10).arg(khz, 8, 'f', 1).arg(call, -13)
+                                    .arg(comment, -30).arg(QDateTime::currentDateTimeUtc().toString("HHmm")).toLatin1());
+        };
+        say("W3LPL-#", 14025.1, "AA5SH", "CW    23 dB  25 WPM  CQ");
+        say("DL8LAS-#", 14025.0, "AA5SH", "CW     7 dB  25 WPM  CQ");
+        say("DL8LAS-1-#", 14025.0, "AA5SH", "CW    12 dB  25 WPM  CQ");
+        say("JA1ABC-#", 14074.9, "AA5SH", "FT8  -14 dB  CQ");
+        say("PY2XYZ", 14025.0, "AA5SH/P", "599 tnx QSO");
+        say("W3LPL-#", 14030.0, "AA5SHX", "CW    40 dB  25 WPM  CQ");      // somebody else
+        say("W3LPL-#", 7025.0, "AA5SH", "CW    31 dB  24 WPM  CQ");
+        QTRY_COMPARE(center.ownReports().size(), 6);
+        const auto l = center.ownReports();
+        QCOMPARE(l[0].spotter, "W3LPL");
+        QCOMPARE(*l[0].snrDb, 31);
+        QCOMPARE(l[0].wpm, 24);
+        QCOMPARE(l[0].mode, "CW");
+        QCOMPARE(kBands[l[0].band].name, "40");
+        QCOMPARE(l[2].spotter, "DL8LAS-1");
+        QCOMPARE(*l[4].snrDb, -14);
+        QCOMPARE(l[4].mode, "FT8");
+        QVERIFY(l[5].spotter == "PY2XYZ" && !l[5].snrDb && l[5].mode == "CW");
+        const auto best = OwnReports::best(l);
+        QCOMPARE(best.size(), 3);                           // NA, EU and AS
+        QCOMPARE(SpotFilter::kContinents[best[1].continent], "EU");
+        QCOMPARE(*best[1].snrDb, 12);
+        QCOMPARE(center.log().countryOf(l[2].spotter.section('-', 0, 0)), "Fed. Rep. of Germany");
+
+        say("W3LPL-#", 14025.1, "AA5SH", "CW    18 dB  25 WPM  CQ");       // the latest counts
+        QTRY_COMPARE(center.ownReports()[1].snrDb.value_or(0), 18);
+        QCOMPARE(center.ownReports().size(), 6);
+        center.clearReports();
+        QVERIFY(center.ownReports().isEmpty());
+        say("K3LR-#", 14025.1, "AA5SH", "CW    20 dB  25 WPM  CQ");
+        QTRY_COMPARE(center.ownReports().size(), 1);
+        v.login = "W1AW";
+        center.apply(v);
+        QVERIFY(center.ownReports().isEmpty());
+        QVERIFY(!changed.isEmpty());
+    }
+    void ownReportsAge()
+    {
+        OwnReports r;
+        r.setCall("aa5sh");
+        ClusterSpot s;
+        s.call = "AA5SH"; s.spotter = "W3LPL-#"; s.hz = 14025000; s.comment = "CW 10 dB";
+        s.history = true;
+        const qint64 now = 1'800'000'000'000;
+        s.heardMs = now - 30 * 60000;
+        QVERIFY(r.add(s, now));
+        s.heardMs = now - 40 * 60000;
+        QVERIFY(!r.add(s, now));                            // older than what is known
+        QCOMPARE(r.list(now).size(), 1);
+        QVERIFY(r.list(now + 31 * 60000).isEmpty());
+        r.clear(now);
+        s.heardMs = now - 60000;
+        QVERIFY(!r.add(s, now));                            // from before starting over
     }
     void readsParkActivators()
     {
