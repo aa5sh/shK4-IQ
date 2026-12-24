@@ -288,8 +288,15 @@ private slots:
             QVERIFY(m.gain() < 1.05f);
         }
     }
-    void neuralMethodsKeepWhatSpectralHears()
+    void neuralMethodsKeepWhatIsClearlyThere_data()
     {
+        QTest::addColumn<float>("amplitude");
+        QTest::newRow("strong") << .1f;
+        QTest::newRow("3 dB under the noise") << .005f;
+    }
+    void neuralMethodsKeepWhatIsClearlyThere()
+    {
+        QFETCH(float, amplitude);
         // The networks erase a keyed tone, as they do some real voices.
         for (NrMethod m : {NrMethod::RnNoise, NrMethod::DeepFilter}) {
             if (!NoiseReducer::available(m)) continue;
@@ -301,18 +308,20 @@ private slots:
             const auto on = [](int i) { return i % 24000 < 7200; };
             std::vector<float> x(48000 * 6);
             for (int i = 0; i < int(x.size()); ++i)
-                x[size_t(i)] = g(rng) + (on(i) ? .1f * float(std::sin(kTwoPi * 700 * i / 48000)) : 0);
+                x[size_t(i)] = g(rng) + (on(i) ? amplitude * float(std::sin(kTwoPi * 700 * i / 48000)) : 0);
             const auto in = x;
             nr->process(x.data(), int(x.size()));
             const int late = nr->latency();
-            double tin = 0, tout = 0, nin = 0, nout = 0;
+            C tone;
+            int count = 0;
+            double nin = 0, nout = 0;
             for (int i = 48000 * 3; i + late < int(x.size()); ++i) {
                 const int p = i % 24000;
                 const double a = in[size_t(i)], b = x[size_t(i + late)];
-                if (p > 1500 && p < 6000) { tin += a * a; tout += b * b; }
+                if (p > 3000 && p < 6000) { tone += float(b) * std::polar(1.f, float(-kTwoPi * 700 * (i % 48000) / 48000)); ++count; }
                 if (p > 16000 && p < 22000) { nin += a * a; nout += b * b; }
             }
-            QVERIFY2(10 * std::log10(tout / tin) > -3, NoiseReducer::label(m));
+            QVERIFY2(20 * std::log10(2 * std::abs(tone) / float(count) / amplitude) > -3, NoiseReducer::label(m));
             QVERIFY2(10 * std::log10(nout / nin) < -10, NoiseReducer::label(m));
         }
     }

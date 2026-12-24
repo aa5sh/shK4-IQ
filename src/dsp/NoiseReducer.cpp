@@ -234,53 +234,147 @@ template <class T> std::unique_ptr<NoiseReducer> validOrNull()
 }
 
 // The neural methods sometimes take a real, off-air voice for noise and remove
-// whole words. The spectral method runs alongside; where it clearly hears a
-// signal that the network is erasing, its version is heard instead.
+// words, or parts of them. This compares what went in and what came out in
+// narrow bands. Where the input stands clear of the noise but the network has
+// erased it, the input is heard instead, less the noise expected in it.
 class GuardedReducer final : public NoiseReducer {
+    static constexpr int N = 1024, kHop = N / 4, kBins = N / 2 + 1, kLearn = 24;
+    using C = std::complex<float>;
 public:
     explicit GuardedReducer(std::unique_ptr<NoiseReducer> inner)
-        : m_inner(std::move(inner)), m_check(NoiseReducer::create(NrMethod::Spectral)),
-          m_latency(std::max(m_inner->latency(), m_check->latency())),
-          m_dryLine(size_t(m_latency)), m_innerLine(size_t(m_latency - m_inner->latency())),
-          m_checkLine(size_t(m_latency - m_check->latency())) {}
-    int latency() const override { return m_latency; }
-    void setStrength(float s) override { m_inner->setStrength(s); m_check->setStrength(s); }
+        : m_inner(std::move(inner)), m_line(size_t(m_inner->latency()))
+    {
+        for (int i = 0; i < N; ++i) m_window[size_t(i)] = float(std::sin(std::numbers::pi * i / N));
+        m_presence.fill(.5f);
+        // 140 Hz wide at first, a sixth of the frequency further up.
+        for (int k = 1; k < kBins; k += std::max(3, k / 6)) m_edges.push_back(k);
+        m_edges.push_back(kBins);
+        m_bands.resize(m_edges.size() - 1);
+    }
+    int latency() const override { return m_inner->latency() + N; }
+    void setStrength(float s) override { m_inner->setStrength(s); }
     void process(float *x, int n) override
     {
         m_dry.assign(x, x + n);
-        m_safe = m_dry;
         m_inner->process(x, n);
-        m_check->process(m_safe.data(), n);
         for (int i = 0; i < n; ++i) {
-            const float dry = m_dryLine.next(m_dry[size_t(i)]);
-            const float net = m_innerLine.next(x[i]), safe = m_checkLine.next(m_safe[size_t(i)]);
-            const auto follow = [](float &p, float v) { p += (v * v - p) / (.015f * 48000); };
-            follow(m_pDry, dry);
-            follow(m_pNet, net);
-            follow(m_pSafe, safe);
-            const bool erased = m_pSafe > .5f * m_pDry && m_pNet < .4f * m_pSafe;
-            m_mix += erased ? (1 - m_mix) / (.005f * 48000) : -m_mix / (.1f * 48000);
-            x[i] = net + m_mix * (safe - net);
+            float dry = m_dry[size_t(i)];
+            std::swap(dry, m_line[m_at]);
+            m_at = (m_at + 1) % m_line.size();
+            // Dry and reduced share one transform, as real and imaginary part.
+            m_in[size_t(N - kHop + m_fill)] = {dry, x[i]};
+            x[i] = m_out[size_t(m_fill)];
+            if (++m_fill == kHop) {
+                m_fill = 0;
+                frame();
+            }
         }
     }
 private:
-    struct Line {
-        explicit Line(size_t n) : buffer(n) {}
-        float next(float v)
-        {
-            if (buffer.empty()) return v;
-            std::swap(v, buffer[at]);
-            at = (at + 1) % buffer.size();
-            return v;
+    struct Band { float dry = 0, net = 0, noise = 0, mix = 0, low = 1e9f, lowNext = 1e9f; };
+    // Tuned on off-air recordings: voice kept against noise let through.
+    static constexpr float kSpeechClear = 2.5f, kNoiseClear = 5;    // over the noise, in power
+    static constexpr float kErased = .4f;       // of the voice's power left
+    static constexpr float kSmooth = .4f;       // 5 ms frames
+    static constexpr float kRise = .1f;         // per frame
+    static constexpr float kLowest = 4;         // mean noise over its quietest moment
+
+    void frame()
+    {
+        for (int i = 0; i < N; ++i) m_z[size_t(i)] = m_in[size_t(i)] * m_window[size_t(i)];
+        std::copy(m_in.begin() + kHop, m_in.end(), m_in.begin());
+        // Digital silence, at the start or outside the span, says nothing about the noise.
+        const bool silent = std::all_of(m_in.begin(), m_in.end() - kHop, [](C v) { return v.real() == 0; });
+        if (silent) {
+            m_frames = 0;
+            m_evidence = 0;
+            for (Band &v : m_bands) v = {};
         }
-        std::vector<float> buffer;
-        size_t at = 0;
-    };
-    std::unique_ptr<NoiseReducer> m_inner, m_check;
-    int m_latency;
-    Line m_dryLine, m_innerLine, m_checkLine;
-    std::vector<float> m_dry, m_safe;
-    float m_pDry = 0, m_pNet = 0, m_pSafe = 0, m_mix = 0;
+        m_fft.forward(m_z.data());
+        for (int k = 0; k < kBins; ++k) {
+            const size_t i = size_t(k);
+            const C a = m_z[i], b = std::conj(m_z[size_t((N - k) % N)]);
+            m_d[i] = .5f * (a + b);
+            m_n[i] = C(0, -.5f) * (a - b);
+            track(i, std::norm(m_d[i]) + 1e-9f);
+        }
+        const bool learning = m_frames < kLearn;
+        ++m_frames;
+        float evidence = 0;
+        for (size_t b = 0; b < m_bands.size(); ++b) {
+            Band &v = m_bands[b];
+            float dry = 0, net = 0, noise = 0;
+            for (size_t k = size_t(m_edges[b]); k < size_t(m_edges[b + 1]); ++k) {
+                dry += std::norm(m_d[k]);
+                net += std::norm(m_n[k]);
+                noise += m_noise[k];
+            }
+            v.dry += kSmooth * (dry - v.dry);
+            v.net += kSmooth * (net - v.net);
+            // The quietest moment of the last 1 to 2 s bounds the estimate, which
+            // creeps up under continuous speech.
+            if (learning) v.low = v.lowNext = 1e9f;
+            else if (m_frames % 188 == 0) {
+                v.low = v.lowNext;
+                v.lowNext = v.dry;
+            }
+            v.lowNext = std::min(v.lowNext, v.dry);
+            v.low = std::min(v.low, v.dry);
+            v.noise = std::min(noise, kLowest * v.low);
+            evidence += std::clamp(std::log(v.dry / (v.noise + 1e-9f)), 0.f, 2.f);
+        }
+        // Speech stands out in several bands at once; a chance peak of the noise in one.
+        m_evidence += .15f * (evidence / float(m_bands.size()) - m_evidence);
+        const float speech = std::clamp((m_evidence - .7f) / .6f, 0.f, 1.f);
+        const float threshold = kNoiseClear + speech * (kSpeechClear - kNoiseClear);
+        for (size_t b = 0; b < m_bands.size(); ++b) {
+            Band &v = m_bands[b];
+            const float voice = std::max(v.dry - v.noise, 0.f);
+            const float clear = std::clamp(v.dry / (threshold * v.noise + 1e-9f) - 1, 0.f, 1.f);
+            const float erased = std::clamp(2 - 2 * v.net / (kErased * voice + 1e-9f), 0.f, 1.f);
+            const float want = learning ? 0 : clear * erased;
+            // Rising over 50 ms leaves static crashes to the network.
+            v.mix = want > v.mix ? std::min(want, v.mix + kRise) : std::max(want, v.mix * .8f);
+            const float wiener = std::sqrt(voice / (v.dry + 1e-9f));
+            for (size_t k = size_t(m_edges[b]); k < size_t(m_edges[b + 1]); ++k)
+                m_n[k] += v.mix * (wiener * m_d[k] - m_n[k]);
+        }
+        // Real output: rebuild the upper half, conjugated for the inverse.
+        for (int k = 0; k < kBins; ++k) m_z[size_t(k)] = std::conj(m_n[size_t(k)]);
+        for (int k = kBins; k < N; ++k) m_z[size_t(k)] = m_n[size_t(N - k)];
+        m_fft.forward(m_z.data());
+        for (int i = 0; i < N; ++i) m_sum[size_t(i)] += m_z[size_t(i)].real() * m_window[size_t(i)] * (.5f / N);
+        std::copy_n(m_sum.begin(), kHop, m_out.begin());
+        std::copy(m_sum.begin() + kHop, m_sum.end(), m_sum.begin());
+        std::fill(m_sum.end() - kHop, m_sum.end(), 0.f);
+    }
+    // The noise under the signal, as in SpectralReducer.
+    void track(size_t i, float p)
+    {
+        float &noise = m_noise[i];
+        if (m_frames < kLearn) {
+            noise += (p - noise) / float(m_frames + 1);
+            return;
+        }
+        constexpr float xi1 = 31.6f;
+        float h = 1 / (1 + (1 + xi1) * std::exp(-std::min(p / noise, 80.f) * xi1 / (1 + xi1)));
+        m_presence[i] += .05f * (h - m_presence[i]);
+        if (m_presence[i] > .99f) h = std::min(h, .99f);
+        noise += .1f * (1 - h) * (p - noise);
+    }
+    std::unique_ptr<NoiseReducer> m_inner;
+    std::vector<float> m_line, m_dry;
+    std::vector<int> m_edges;
+    std::vector<Band> m_bands;
+    size_t m_at = 0;
+    Fft m_fft{N};
+    std::array<float, N> m_window{}, m_sum{};
+    std::array<C, N> m_in{}, m_z{};
+    std::array<C, kBins> m_d{}, m_n{};
+    std::array<float, kHop> m_out{};
+    std::array<float, kBins> m_noise{}, m_presence{};
+    float m_evidence = 0;
+    int m_fill = 0, m_frames = 0;
 };
 
 std::unique_ptr<NoiseReducer> guarded(std::unique_ptr<NoiseReducer> nr)

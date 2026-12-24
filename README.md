@@ -57,7 +57,7 @@ Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain dow
 | --- | --- | --- |
 | Spectral (LSA) | Voice and CW | Written for this app: log-spectral amplitude estimator |
 | RNNoise | Voice | Neural. Removes CW, so the app bypasses it in CW |
-| DeepFilter | Voice | Larger neural network, the clearest on synthesized speech in our measurements. About 7% of a CPU core. Bypassed in CW. See Build |
+| DeepFilter | Voice | Larger neural network with the quietest pauses. Best on strong stations: it loses the most of a weak voice. About 7% of a CPU core. Bypassed in CW. See Build |
 | SpecBleach | Voice and CW | Gentler. Built only if FFTW is installed (`brew install fftw`) |
 
 The neural methods can mistake a real off-air voice for noise. Spectral therefore runs alongside them, and is heard

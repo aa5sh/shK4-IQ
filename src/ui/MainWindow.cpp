@@ -494,7 +494,7 @@ QWidget *MainWindow::buildAudioStrip()
     m_nr->setToolTip(tr("Noise reduction method"));
     for (NrMethod m : allNrMethods)
         if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
-    m_strength = slider(0, 100, 50, tr("Noise reduction strength"));
+    m_strength = slider(0, 100, 25, tr("Noise reduction strength"));
     for (auto *s : {m_nbLevel, m_wnbLevel}) s->setFixedWidth(60);
     m_follow = toggle(tr("Follow K4"), tr("Listen where the K4 is tuned, with its mode and filter.\n"
                                           "Off: click the spectrum to listen anywhere in it without retuning the radio."));
@@ -981,7 +981,7 @@ void MainWindow::loadSettings()
     m_width->blockSignals(true);
     if (const int k = m_width->findData(s.value("width")); k >= 0) m_width->setCurrentIndex(k);
     m_nr->setCurrentIndex(std::max(0, m_nr->findData(s.value("nrMethod", 0))));
-    m_strength->setValue(s.value("nrStrength", 50).toInt());
+    m_strength->setValue(s.value("nrStrength", 25).toInt());
     // 0.2 had less headroom: carry its setting over at the same loudness.
     m_volume->setValue(s.value("volumeLevel", qRound(s.value("volume", 40).toInt() * .632)).toInt());
     m_nb->setChecked(s.value("blanker", false).toBool());
