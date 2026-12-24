@@ -62,6 +62,7 @@ void AudioEngine::configure(const AudioSettings &s)
     if (switched) m_buffer.clear();
     if (reopen || switched) stop();
     m_chain.setTuning(s.tuning);
+    m_chain.setTones(s.tones);
     m_chain.setNoiseBlanker(s.blanker, s.blankerLevel);
     m_statusCountdown = 0;
     const bool cw = s.tuning.mode == 3 || s.tuning.mode == 7;
@@ -79,6 +80,7 @@ void AudioEngine::stop()
     m_primed = false;
     m_gain = 0;
     m_status.clear();
+    reportTones({}, 0);
 }
 
 void AudioEngine::openSink()
@@ -119,6 +121,8 @@ void AudioEngine::process(const IqFramePtr &frame)
     }
     m_block.clear();
     const bool inside = m_chain.process(*frame, m_block);
+    const auto carriers = m_chain.tones().carriers();
+    reportTones(QList<qint64>(carriers.begin(), carriers.end()), inside ? m_chain.tones().peakHz() : 0);
     if ((m_statusCountdown -= int(m_block.size())) <= 0) {      // once a second
         m_statusCountdown = kRate;
         QString text = !inside ? tr("Audio: tuned outside the received span")
@@ -154,6 +158,16 @@ void AudioEngine::pump()
     }
     // Ran dry (transmitting, or a network stall): rebuild the reserve first.
     if (m_buffer.size() == 0 && queued() == 0) m_primed = false;
+}
+
+void AudioEngine::reportTones(const QList<qint64> &carriers, qint64 peakHz)
+{
+    bool same = carriers.size() == m_carriers.size() && !peakHz == !m_peakHz && std::abs(peakHz - m_peakHz) < 5;
+    for (qsizetype i = 0; same && i < carriers.size(); ++i) same = std::abs(carriers[i] - m_carriers[i]) < 5;
+    if (same) return;
+    m_carriers = carriers;
+    m_peakHz = peakHz;
+    emit tonesChanged(m_settings.channel, carriers, peakHz);
 }
 
 void AudioEngine::setStatus(const QString &text)

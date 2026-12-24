@@ -13,6 +13,7 @@ struct AudioSettings {
     float strength = .5f;
     bool blanker = false;
     float blankerLevel = .5f;
+    ToneSettings tones;
     float volume = .5f;
     QAudioDevice device;        // null = system default
 };
@@ -46,11 +47,14 @@ public slots:
     void stop();
 signals:
     void statusChanged(const QString &text);
+    // Carriers being notched automatically and the CW peak, 0 for none.
+    void tonesChanged(int channel, const QList<qint64> &carriers, qint64 peakHz);
 private:
     void openSink();
     void pump();
     int queued() const;         // samples waiting inside the sink
     void setStatus(const QString &text);
+    void reportTones(const QList<qint64> &carriers, qint64 peakHz);
 
     AudioSettings m_settings;
     AudioChain m_chain;
@@ -63,5 +67,7 @@ private:
     bool m_primed = false, m_bypassed = false;
     float m_gain = 0;           // smoothed volume
     QString m_status;
+    QList<qint64> m_carriers;
+    qint64 m_peakHz = 0;
     int m_statusCountdown = 0;
 };

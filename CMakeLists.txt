@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.9.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.10.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,7 +62,7 @@ add_library(k4core STATIC
   src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
   src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
   src/dsp/Fft.h
-  src/dsp/Demodulator.cpp src/dsp/Demodulator.h
+  src/dsp/Demodulator.cpp src/dsp/ToneFilters.cpp src/dsp/Demodulator.h
   src/dsp/NoiseBlanker.cpp src/dsp/NoiseBlanker.h
   src/dsp/WidebandBlanker.cpp src/dsp/WidebandBlanker.h src/dsp/IqConditioner.h
   src/dsp/NoiseReducer.cpp src/dsp/NoiseReducer.h

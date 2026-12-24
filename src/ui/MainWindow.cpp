@@ -87,6 +87,8 @@ MainWindow::MainWindow(const QString &settingsFile)
     for (int i = 0; i < 2; ++i) {
         m_pan[i] = new PanadapterWidget(i ? "SUB" : "MAIN", kColors[i]);
         m_split->addWidget(m_pan[i]);
+        connect(m_pan[i], &PanadapterWidget::notchClicked, this, &MainWindow::toggleNotch);
+        connect(m_pan[i], &PanadapterWidget::menuRequested, this, &MainWindow::notchMenu);
         connect(m_pan[i], &PanadapterWidget::tuneRequested, this, [this, i](qint64 hz) { tune(i, hz); });
         connect(m_pan[i], &PanadapterWidget::stepRequested, this, [this, i](int steps) {
             const VfoState &v = radio().vfo[i];
@@ -161,6 +163,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         QMessageBox::warning(this, tr("Playback"), message);
     });
     connect(m_player, &IqPlayer::positionChanged, this, [this](double at) {
+        m_playedMs = int(at * 1000);
         const auto text = [](double s) { return QStringLiteral("%1:%2").arg(int(s) / 60).arg(int(s) % 60, 2, 10, QChar('0')); };
         m_time->setText(tr("%1 / %2").arg(text(at), text(m_duration)));
         if (m_position->isSliderDown()) return;
@@ -197,6 +200,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_conditioner, &IqConditioner::pulseRate, this, [this](int n) {
         m_pulseLabel->setText(m_wnb->isChecked() ? tr("WNB %1 pulses/s").arg(n) : QString());
     });
+    connect(m_audio, &AudioEngine::tonesChanged, this, [this](int channel, const QList<qint64> &carriers, qint64 peakHz) {
+        for (int i = 0; i < 2; ++i) m_pan[i]->setTones(i == channel ? carriers : QList<qint64>{}, i == channel ? peakHz : 0);
+    });
     connect(m_audio, &AudioEngine::statusChanged, m_audioLabel, &QLabel::setText);
     connect(&m_devices, &QMediaDevices::audioOutputsChanged, this, [this] {
         fillDevices();
@@ -214,8 +220,8 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_spanCenter[row->channel] = row->centerHz;
         m_spanRate[row->channel] = row->rate;
         if (m_playing) {
-            // Recorded without CAT: start in the middle.
-            if (m_asRecorded && !m_recorded.vfo[row->channel].hz) leaveRecordedTuning();
+            // Recorded without CAT: start in the middle. Not at once: a live row may still be under way.
+            if (m_asRecorded && m_playedMs > 300 && !m_recorded.vfo[row->channel].hz) leaveRecordedTuning();
             return;
         }
         // Retuned to another band while listening on the PC: start at the center.
@@ -490,12 +496,16 @@ QWidget *MainWindow::buildAudioStrip()
     m_wnb = toggle(tr("WNB"), tr("Wideband noise blanker: finds pulses across the whole span, even under strong signals,\n"
                                  "and repairs them before both the spectrum and the audio."));
     m_wnbLevel = slider(0, 100, 50, tr("Wideband blanker level"));
+    m_autoNotch = toggle(tr("Notch"), tr("Automatic notch: removes steady carriers and whistles in SSB and AM.\n"
+                                         "To notch something yourself, right-click or Shift-click it on the spectrum."));
+    m_peak = toggle(tr("Peak"), tr("CW peak filter: lifts the station you are tuned to out of the noise and follows its pitch."));
     m_nr = new QComboBox;
     m_nr->setToolTip(tr("Noise reduction method"));
     for (NrMethod m : allNrMethods)
         if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
     m_strength = slider(0, 100, 25, tr("Noise reduction strength"));
-    for (auto *s : {m_nbLevel, m_wnbLevel}) s->setFixedWidth(60);
+    for (auto *s : {m_nbLevel, m_wnbLevel, m_strength}) s->setFixedWidth(60);
+    m_volume->setFixedWidth(70);
     m_follow = toggle(tr("Follow K4"), tr("Listen where the K4 is tuned, with its mode and filter.\n"
                                           "Off: click the spectrum to listen anywhere in it without retuning the radio."));
     m_mode = new QComboBox;
@@ -504,6 +514,9 @@ QWidget *MainWindow::buildAudioStrip()
     for (QWidget *c : std::initializer_list<QWidget *>{m_listen, m_volume, m_mute}) l->addWidget(c);
     l->addSpacing(10);
     for (QWidget *c : std::initializer_list<QWidget *>{m_nb, m_nbLevel, m_wnb, m_wnbLevel}) l->addWidget(c);
+    l->addSpacing(10);
+    l->addWidget(m_autoNotch);
+    l->addWidget(m_peak);
     l->addSpacing(10);
     l->addWidget(new QLabel(tr("NR")));
     l->addWidget(m_nr);
@@ -520,7 +533,7 @@ QWidget *MainWindow::buildAudioStrip()
         else applyAudio();
     });
     for (auto *c : {m_listen, m_nr}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
-    for (auto *b : {m_nb, m_mute}) connect(b, &QPushButton::toggled, this, &MainWindow::applyAudio);
+    for (auto *b : {m_nb, m_mute, m_autoNotch, m_peak}) connect(b, &QPushButton::toggled, this, &MainWindow::applyAudio);
     for (auto *s : {m_nbLevel, m_strength, m_volume}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyAudio);
     connect(m_wnb, &QPushButton::toggled, this, &MainWindow::applyConditioning);
     connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyConditioning);
@@ -651,6 +664,7 @@ void MainWindow::playFile(const QString &path)
     m_paused = false;
     m_asRecorded = true;
     m_recorded = m_played = {};
+    m_playedMs = 0;
     for (int i = 0; i < 2; ++i) m_spanCenter[i] = m_spanRate[i] = 0;
     restartSkimmer();
     for (auto *p : m_pan) p->clear();
@@ -919,6 +933,7 @@ void MainWindow::applyAudio()
     a.strength = float(m_strength->value()) / 100;
     a.blanker = m_nb->isChecked();
     a.blankerLevel = float(m_nbLevel->value()) / 100;
+    a.tones = {m_notches, m_autoNotch->isChecked(), m_peak->isChecked()};
     a.volume = m_mute->isChecked() ? 0 : float(m_volume->value()) / 100;
     for (const QAudioDevice &d : QMediaDevices::audioOutputs())
         if (d.id() == m_device->currentData().toByteArray()) a.device = d;
@@ -947,6 +962,9 @@ void MainWindow::applyAudio()
             t.highHz = upper ? 150 + w : lower ? -150 : w / 2;
         }
     }
+    const int mode = a.channel < 0 ? 0 : a.tuning.mode;
+    m_autoNotch->setEnabled(a.channel < 0 || mode == 1 || mode == 2 || mode == 5);
+    m_peak->setEnabled(a.channel < 0 || mode == 3 || mode == 7);
     for (int i = 0; i < 2; ++i) {
         const bool here = i == a.channel && !follow;
         m_pan[i]->setListening(here ? a.tuning.tuneHz : 0, std::pair{a.tuning.lowHz, a.tuning.highHz});
@@ -954,9 +972,59 @@ void MainWindow::applyAudio()
     QMetaObject::invokeMethod(m_audio, [e = m_audio, a] { e->configure(a); });
 }
 
+std::vector<Notch>::iterator MainWindow::notchNear(qint64 hz, double tolerance)
+{
+    return std::find_if(m_notches.begin(), m_notches.end(), [&](const Notch &n) {
+        return double(std::abs(n.hz - hz)) <= std::max(tolerance, n.widthHz / 2.); });
+}
+
+void MainWindow::toggleNotch(qint64 hz)
+{
+    if (const auto n = notchNear(hz, 60); n != m_notches.end()) m_notches.erase(n);
+    else m_notches.push_back({hz});
+    notchesChanged();
+}
+
+void MainWindow::notchMenu(qint64 hz, double tolerance, QPoint at)
+{
+    QMenu menu(this);
+    const auto here = notchNear(hz, tolerance);
+    const auto mhz = [](qint64 v) { return QString::number(double(v) / 1e6, 'f', 5); };
+    if (here == m_notches.end()) {
+        menu.addAction(tr("Notch %1 MHz").arg(mhz(hz)), this, [this, hz] { m_notches.push_back({hz}); notchesChanged(); });
+    } else {
+        const Notch n = *here;
+        menu.addSection(tr("Notch at %1 MHz").arg(mhz(n.hz)));
+        for (int width : {50, 100, 200, 400}) {
+            QAction *a = menu.addAction(tr("%1 Hz wide").arg(width), this, [this, n, width] {
+                std::replace(m_notches.begin(), m_notches.end(), n, Notch{n.hz, width});
+                notchesChanged();
+            });
+            a->setCheckable(true);
+            a->setChecked(width == n.widthHz);
+        }
+        menu.addAction(tr("Remove"), this, [this, n] { std::erase(m_notches, n); notchesChanged(); });
+    }
+    if (!m_notches.empty()) {
+        menu.addSeparator();
+        menu.addAction(tr("Remove All Notches"), this, [this] { m_notches.clear(); notchesChanged(); });
+    }
+    menu.exec(at);
+}
+
+void MainWindow::notchesChanged()
+{
+    for (auto *p : m_pan) p->setNotches(m_notches);
+    applyAudio();
+}
+
 void MainWindow::loadSettings()
 {
     auto &s = *m_settings;
+    for (const QString &n : s.value("notches").toStringList())
+        if (const qint64 hz = n.section(':', 0, 0).toLongLong(); hz > 0)
+            m_notches.push_back({hz, std::clamp(n.section(':', 1).toInt(), 20, 1000)});
+    for (auto *p : m_pan) p->setNotches(m_notches);
     m_host->setText(s.value("host").toString());
     m_iqPort->setValue(s.value("iqPort", IqProtocol::kDefaultPort).toInt());
     m_catPort->setValue(s.value("catPort", CatClient::kDefaultPort).toInt());
@@ -973,7 +1041,7 @@ void MainWindow::loadSettings()
     m_wnb->setChecked(s.value("widebandBlanker", false).toBool());
     m_wnbLevel->setValue(s.value("widebandBlankerLevel", 50).toInt());
     // Signals would apply half-loaded settings.
-    for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel})
+    for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel, m_autoNotch, m_peak})
         o->blockSignals(true);
     m_follow->setChecked(s.value("followRadio", true).toBool());
     m_mode->setCurrentIndex(std::max(0, m_mode->findData(s.value("mode", 2))));
@@ -985,9 +1053,11 @@ void MainWindow::loadSettings()
     // 0.2 had less headroom: carry its setting over at the same loudness.
     m_volume->setValue(s.value("volumeLevel", qRound(s.value("volume", 40).toInt() * .632)).toInt());
     m_nb->setChecked(s.value("blanker", false).toBool());
+    m_autoNotch->setChecked(s.value("autoNotch", false).toBool());
+    m_peak->setChecked(s.value("cwPeak", false).toBool());
     m_nbLevel->setValue(s.value("blankerLevel", 50).toInt());
     m_listen->setCurrentIndex(std::max(0, m_listen->findData(s.value("listen", -1))));
-    for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel})
+    for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel, m_autoNotch, m_peak})
         o->blockSignals(false);
     if (m_remember) m_remember->setChecked(s.value("remember", false).toBool());
     m_autoConnect->setChecked(s.value("autoConnect", false).toBool());
@@ -1032,6 +1102,11 @@ void MainWindow::saveSettings()
     s.setValue("nrStrength", m_strength->value());
     s.setValue("volumeLevel", m_volume->value());
     s.setValue("blanker", m_nb->isChecked());
+    s.setValue("autoNotch", m_autoNotch->isChecked());
+    s.setValue("cwPeak", m_peak->isChecked());
+    QStringList notches;
+    for (const Notch &n : m_notches) notches << QStringLiteral("%1:%2").arg(n.hz).arg(n.widthHz);
+    s.setValue("notches", notches);
     s.setValue("blankerLevel", m_nbLevel->value());
     s.setValue("audioDevice", m_device->currentData());
     for (int i = 0; i < 2; ++i)

@@ -55,6 +55,10 @@ private:
     void setPlaybackMode(int mode, int width);
     void updatePlayback();
     void showPlaybackMode();
+    std::vector<Notch>::iterator notchNear(qint64 hz, double tolerance);
+    void toggleNotch(qint64 hz);
+    void notchMenu(qint64 hz, double tolerance, QPoint at);
+    void notchesChanged();
     int playbackVfo() const;            // the one the mode menu is about
     void setRecording(bool on);
     void restartSkimmer();
@@ -107,6 +111,9 @@ private:
     RadioState m_recorded, m_played;
     VfoState m_ownTuning[2];
     bool m_asRecorded = true;
+    int m_playedMs = 0;
+    std::vector<Notch> m_notches;
+    QPushButton *m_autoNotch, *m_peak;
     QVariant m_liveMode, m_liveWidth;   // of the menus, to go back to
     QPushButton *m_asRecordedButton;
     bool m_playing = false;     // a recording is open, even if paused

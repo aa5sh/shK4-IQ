@@ -1,5 +1,6 @@
 #pragma once
 #include "dsp/SpectrumAnalyzer.h"
+#include "dsp/ToneFilters.h"
 #include <QElapsedTimer>
 #include <QImage>
 #include <QWidget>
@@ -35,6 +36,9 @@ public:
     void setVfo(qint64 hz, std::optional<std::pair<int, int>> passband);
     // A second marker for what the PC is listening to, when that is not the VFO.
     void setListening(qint64 hz, std::optional<std::pair<int, int>> passband);
+    // The user's notches, the automatic ones and the CW peak filter (0: off).
+    void setNotches(const std::vector<Notch> &notches);
+    void setTones(const QList<qint64> &carriers, qint64 peakHz);
     // Stations named above their signals. Clicking a name uses its exact frequency.
     void setSpots(const QList<SpotLabel> &spots);
     // Feeds one K4 S-meter reading. Comparing readings with the I/Q power inside
@@ -54,6 +58,8 @@ signals:
     void tuneRequested(qint64 hz);      // double-click
     void stepRequested(int steps);      // wheel
     void clicked(qint64 hz);            // press and release without dragging
+    void notchClicked(qint64 hz);       // the same with Shift, on the strongest signal nearby
+    void menuRequested(qint64 hz, double tolerance, QPoint global);     // likewise
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -65,6 +71,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *) override;
     void mouseDoubleClickEvent(QMouseEvent *) override;
     void leaveEvent(QEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
 
 private:
     // Waterfall history is kept in frequency terms, so zooming and retuning
@@ -72,6 +79,9 @@ private:
     struct History { double lowEdgeHz, binHz; std::vector<quint8> level; };
 
     void drawSpots(QPainter &p);
+    void drawTones(QPainter &p) const;
+    qint64 signalAt(double x) const;
+    bool onSpectrum(QPointF at) const;
     std::optional<qint64> spotAt(QPointF at) const;
     QRect traceRect() const;
     QRect waterfallRect() const;
@@ -107,6 +117,9 @@ private:
     };
     void drawMarker(QPainter &p, const Marker &m, QColor line, QColor band) const;
     Marker m_vfo, m_listening;
+    std::vector<Notch> m_notches;
+    QList<qint64> m_carriers;
+    qint64 m_peakHz = 0;
     QList<SpotLabel> m_spots;
     std::vector<std::pair<QRectF, qint64>> m_spotBoxes;     // as last drawn
     QElapsedTimer m_sinceRow;

@@ -1,5 +1,6 @@
 #pragma once
 #include "dsp/Fft.h"
+#include "dsp/ToneFilters.h"
 #include "net/IqProtocol.h"
 
 // What to listen to. Mode uses the K4's MD numbering; filter edges are
@@ -17,6 +18,7 @@ class Demodulator {
 public:
     static constexpr int kRate = 48000;
     void setTuning(const Tuning &t);
+    ToneFilters &tones() { return m_tones; }
     // Appends frame.samples.size() * 48000 / frame.rate samples. Returns false,
     // and appends silence, if tuneHz is outside the received span.
     bool process(const IqFrame &frame, std::vector<float> &audio);
@@ -30,6 +32,7 @@ private:
     float detect(C z);
 
     Tuning m_tuning;
+    ToneFilters m_tones;
     bool m_filterStale = true;
     int m_step = 0;
     std::vector<float> m_decimator;

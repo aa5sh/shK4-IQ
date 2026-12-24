@@ -15,6 +15,7 @@ void Demodulator::setTuning(const Tuning &t)
 {
     if (t.lowHz != m_tuning.lowHz || t.highHz != m_tuning.highHz) m_filterStale = true;
     m_tuning = t;
+    m_tones.setChannel(t.tuneHz, t.mode, t.lowHz, t.highHz);
 }
 
 void Demodulator::buildDecimator(int step)
@@ -131,8 +132,10 @@ bool Demodulator::process(const IqFrame &f, std::vector<float> &audio)
     }
     std::copy(m_input.end() - std::ptrdiff_t(keep), m_input.end(), m_input.begin());
 
+    m_tones.listen(m_base.data(), int(count));
     for (size_t at = 0; at < count; at += kChunk)
         filter(m_base.data() + at, int(std::min(count - at, size_t(kChunk))));
+    m_tones.apply(m_base.data(), int(count));
     for (const C &z : m_base) audio.push_back(detect(z));
     return true;
 }

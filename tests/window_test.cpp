@@ -70,6 +70,13 @@ private slots:
             auto &pan = *w.findChild<PanadapterWidget *>("MAIN");
             QTRY_VERIFY(pan.isLive());
             const QPointF q = QRectF(pan.rect()).center();
+            // Shift-click sets a notch, there again removes it, and it is kept between runs.
+            QTest::mouseClick(&pan, Qt::LeftButton, Qt::ShiftModifier, q.toPoint());
+            QTest::mouseClick(&pan, Qt::LeftButton, Qt::ShiftModifier, q.toPoint());
+            QTest::mouseClick(&pan, Qt::LeftButton, Qt::ShiftModifier, q.toPoint() + QPoint(200, 0));
+            w.close();
+            QCOMPARE(QSettings(dir.filePath("t.ini"), QSettings::IniFormat).value("notches").toStringList().size(), 1);
+            w.show();
             for (int i = 0; i < 3; ++i) {
                 QWheelEvent e(q, pan.mapToGlobal(q), {}, {0, -120}, {}, {}, Qt::NoScrollPhase, false);
                 QApplication::sendEvent(&pan, &e);

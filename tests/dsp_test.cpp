@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QTest>
 #include <numbers>
+#include <numeric>
 #include <random>
 
 using C = std::complex<float>;
@@ -21,19 +22,22 @@ static double level(const std::vector<float> &x, double hz, size_t skip = 9600)
     return 20 * std::log10(2 * std::abs(s) / w + 1e-12);
 }
 
-template <class F> static std::vector<float> demodulate(int rate, const Tuning &t, F signal)
+template <class F> static std::vector<float> demodulate(int rate, const Tuning &t, F signal, const ToneSettings &tones = {},
+                                                        int seconds = 1, ToneFilters *after = nullptr)
 {
     Demodulator d;
     d.setTuning(t);
+    d.tones().set(tones);
     std::vector<float> audio;
     const int block = 4096;
-    for (int n = 0; n < rate; n += block) {
+    for (int n = 0; n < rate * seconds; n += block) {
         IqFrame f;
         f.rate = rate;
         f.centerHz = 14080000;
         for (int i = 0; i < block; ++i) f.samples.push_back(C(signal(double(n + i) / rate)));
         d.process(f, audio);
     }
+    if (after) *after = d.tones();
     return audio;
 }
 static std::complex<double> tone(double amp, double hz, double t) { return std::polar(amp, kTwoPi * hz * t); }
@@ -83,6 +87,63 @@ private slots:
         });
         QVERIFY2(level(fm, 1000) > -15, qPrintable(QString::number(level(fm, 1000))));
         QVERIFY(level(fm, 2000) < level(fm, 1000) - 35);
+    }
+    void manualNotchStaysOnItsFrequency()
+    {
+        // Carriers 1000 and 1300 Hz up; the notch is on the first, whatever the VFO does.
+        const auto s = [](double t) { return tone(.1, 11000, t) + tone(.1, 11300, t); };
+        const ToneSettings n{{{14091000, 100}}};
+        for (qint64 vfo : {14090000, 14089800}) {
+            const auto a = demodulate(96000, {vfo, 2, 150, 2850, 600}, s, n, 2);
+            const double up = double(14091000 - vfo);
+            QVERIFY2(level(a, up) < -60, qPrintable(QString::number(level(a, up))));
+            QVERIFY2(std::abs(level(a, up + 300) + 14) < 1, qPrintable(QString::number(level(a, up + 300))));
+        }
+        const auto off = demodulate(96000, {14090000, 2, 150, 2850, 600}, [](double t) { return tone(.1, 11030, t); }, n, 2);
+        QVERIFY2(level(off, 1030) < -34, qPrintable(QString::number(level(off, 1030))));      // flat bottom
+    }
+    void autoNotchTakesCarriersOnly()
+    {
+        std::mt19937 rng(3);
+        std::normal_distribution<double> g(0, .01);
+        // Two carriers, one strong, and a tone keyed like speech: 300 ms on, 200 ms off.
+        const auto s = [&](double t) {
+            return tone(.3, 10700.4, t) + tone(.01, 11904, t) + (std::fmod(t, .5) < .3 ? tone(.1, 11300, t) : 0.)
+                 + std::complex<double>(g(rng), g(rng));
+        };
+        ToneFilters after;
+        const auto a = demodulate(96000, {14090000, 2, 150, 2850, 600}, s, {{}, true}, 5, &after);
+        QCOMPARE(after.carriers(), (std::vector<qint64>{14090700, 14091904}));
+        const size_t skip = 48000 * 3;
+        QVERIFY2(level(a, 700.4, skip) < -4.4 - 40, qPrintable(QString::number(level(a, 700.4, skip))));
+        QVERIFY2(level(a, 1904, skip) < -34 - 15, qPrintable(QString::number(level(a, 1904, skip))));
+        QVERIFY2(std::abs(level(a, 1300, skip) + 14 + 4.4) < 1.5, qPrintable(QString::number(level(a, 1300, skip))));
+        // AM keeps its own carrier and loses a whistle; CW is left alone.
+        demodulate(96000, {14090000, 5, -4000, 4000, 600}, [&](double t) { return tone(.1, 10000, t) + tone(.03, 11500, t)
+            + std::complex<double>(g(rng), g(rng)); }, {{}, true}, 3, &after);
+        QCOMPARE(after.carriers(), std::vector<qint64>{14091500});
+        demodulate(96000, {14090000, 3, -250, 250, 600}, s, {{}, true}, 3, &after);
+        QVERIFY(after.carriers().empty());
+    }
+    void peakFollowsCw()
+    {
+        std::mt19937 rng(4);
+        std::normal_distribution<double> g(0, .2);
+        const auto noise = [&](double) { return std::complex<double>(g(rng), g(rng)); };
+        // 25 WPM dits, 60 Hz off the VFO, 7 dB over the noise in 500 Hz.
+        const auto s = [&](double t) { return (std::fmod(t, .096) < .048 ? tone(.05, 10060, t) : 0.) + noise(t); };
+        ToneFilters after;
+        const Tuning cw{14090000, 3, -250, 250, 600};
+        const ToneSettings peak{{}, false, true};
+        const auto on = demodulate(96000, cw, s, peak, 6, &after), off = demodulate(96000, cw, s, {}, 6);
+        QVERIFY2(std::abs(after.peakHz() - 14090060) <= 6, qPrintable(QString::number(after.peakHz())));
+        QVERIFY(std::abs(level(on, 660, 96000) - level(off, 660, 96000)) < 1);
+        const auto power = [](const std::vector<float> &x) {
+            return 10 * std::log10(std::inner_product(x.begin() + 96000, x.end(), x.begin() + 96000, 0.) / double(x.size() - 96000));
+        };
+        const double less = power(demodulate(96000, cw, noise, {}, 6)) - power(demodulate(96000, cw, noise, peak, 6));
+        qInfo("CW peak: %.1f dB less noise", less);
+        QVERIFY(less > 5);
     }
     void outsideSpanIsSilent()
     {

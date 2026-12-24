@@ -454,6 +454,7 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         p.drawPolyline(line);
         p.setRenderHint(QPainter::Antialiasing, false);
 
+        drawTones(p);
         drawMarker(p, m_vfo, QColor(255, 90, 110), QColor(255, 255, 255, 40));
         drawMarker(p, m_listening, QColor(255, 226, 110), QColor(255, 226, 110, 45));
         p.setFont(small);
@@ -482,6 +483,70 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         p.setPen(QColor(225, 233, 243));
         p.drawText(trace, Qt::AlignCenter, m_idleText);
     }
+}
+
+void PanadapterWidget::setNotches(const std::vector<Notch> &notches)
+{
+    m_notches = notches;
+    update();
+}
+
+void PanadapterWidget::setTones(const QList<qint64> &carriers, qint64 peakHz)
+{
+    m_carriers = carriers;
+    m_peakHz = peakHz;
+    update();
+}
+
+void PanadapterWidget::drawTones(QPainter &p) const
+{
+    const QRect trace = traceRect();
+    const QColor orange(255, 160, 60);
+    p.save();
+    p.setClipRect(QRect(trace.topLeft(), waterfallRect().bottomRight()));
+    for (const Notch &n : m_notches) {
+        const double x = xAt(double(n.hz)), half = std::max(1.5, (xAt(double(n.hz + n.widthHz)) - x) / 2);
+        QColor band = orange;
+        band.setAlpha(110);
+        p.fillRect(QRectF(x - half, trace.top(), 2 * half, waterfallRect().bottom() - trace.top()), band);
+        p.fillRect(QRectF(x - std::max(half, 4.), trace.top(), 2 * std::max(half, 4.), 4), orange);
+    }
+    p.setPen(QPen(orange, 1, Qt::DashLine));
+    for (qint64 hz : m_carriers) p.drawLine(QPointF(xAt(double(hz)), trace.top()), QPointF(xAt(double(hz)), trace.bottom()));
+    if (m_peakHz) {
+        const double x = xAt(double(m_peakHz)), y = trace.bottom();
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(90, 230, 255));
+        p.drawPolygon(QPolygonF{{x, y - 9}, {x - 6, y}, {x + 6, y}});
+    }
+    p.restore();
+}
+
+bool PanadapterWidget::onSpectrum(QPointF at) const
+{
+    return QRect(traceRect().topLeft(), waterfallRect().bottomRight()).contains(at.toPoint());
+}
+
+// The top of the strongest signal within a few pixels.
+qint64 PanadapterWidget::signalAt(double x) const
+{
+    const double edge = m_row->lowEdgeHz(), bin = m_row->binHz();
+    const int n = int(m_average.size());
+    if (n < 3) return qRound64(hzAt(x));
+    const int lo = std::clamp(int((hzAt(x - 5) - edge) / bin), 1, n - 2), hi = std::clamp(int((hzAt(x + 5) - edge) / bin), lo, n - 2);
+    const auto top = std::max_element(m_average.begin() + lo, m_average.begin() + hi + 1);
+    if (*top < *std::min_element(m_average.begin() + lo, m_average.begin() + hi + 1) + 6) return qRound64(hzAt(x));
+    const float a = top[-1], b = top[0], c = top[1], bend = a - 2 * b + c;
+    const double shift = bend < 0 ? std::clamp(.5f * (a - c) / bend, -.5f, .5f) : 0;
+    return qRound64(edge + (double(top - m_average.begin()) + .5 + shift) * bin);
+}
+
+void PanadapterWidget::contextMenuEvent(QContextMenuEvent *e)
+{
+    m_dragHz.reset();
+    if (m_row && isLive() && onSpectrum(e->pos()))
+        emit menuRequested(signalAt(e->pos().x()), 6 * m_viewSpan / std::max(1, traceRect().width()), e->globalPos());
 }
 
 void PanadapterWidget::zoom(double x, double factor)
@@ -540,16 +605,17 @@ void PanadapterWidget::mouseMoveEvent(QMouseEvent *e)
 void PanadapterWidget::mouseReleaseEvent(QMouseEvent *e)
 {
     const bool click = m_dragHz && !m_dragged && isLive()
-        && QRect(traceRect().topLeft(), waterfallRect().bottomRight()).contains(e->position().toPoint());
+        && onSpectrum(e->position());
     m_dragHz.reset();
-    if (click) emit clicked(spotAt(e->position()).value_or(qRound64(hzAt(e->position().x()) / 10) * 10));
+    if (click && e->modifiers() & Qt::ShiftModifier) emit notchClicked(signalAt(e->position().x()));
+    else if (click) emit clicked(spotAt(e->position()).value_or(qRound64(hzAt(e->position().x()) / 10) * 10));
 }
 
 void PanadapterWidget::mouseDoubleClickEvent(QMouseEvent *e)
 {
     m_dragHz.reset();
-    if (e->button() == Qt::LeftButton && m_row && isLive()
-        && QRect(traceRect().topLeft(), waterfallRect().bottomRight()).contains(e->position().toPoint()))
+    if (e->button() == Qt::LeftButton && m_row && isLive() && !(e->modifiers() & Qt::ShiftModifier)
+        && onSpectrum(e->position()))
         emit tuneRequested(spotAt(e->position()).value_or(qRound64(hzAt(e->position().x()) / 10) * 10));
 }
 

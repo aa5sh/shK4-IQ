@@ -14,6 +14,8 @@
 class AudioChain {
 public:
     void setTuning(const Tuning &t) { m_demod.setTuning(t); }
+    void setTones(const ToneSettings &s) { m_demod.tones().set(s); }
+    const ToneFilters &tones() { return m_demod.tones(); }
     // A method that is slow to load takes over once it is ready. Until then the
     // previous one carries on.
     void setNoiseReduction(NrMethod method, float strength);

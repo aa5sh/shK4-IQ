@@ -34,8 +34,8 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 - [ ] **Record button (M):** audio before and after noise reduction, for tuning it on real signals
 - [x] **I/Q recording and playback (M):** go back over a band opening, or test the skimmer on it
-- [ ] **Notch filters (M):** automatic for carriers, and manual ones placed on the spectrum
-- [ ] **CW peak filter (S)**, following the received pitch
+- [x] **Notch filters (M):** automatic for carriers, and manual ones placed on the spectrum
+- [x] **CW peak filter (S)**, following the received pitch
 - [ ] **MAIN and SUB together (M)**, one in each ear
 - [ ] **Remembered settings for each mode (S):** for example DeepFilter for voice, Spectral for CW
 
@@ -58,4 +58,5 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 ## Still to confirm on the air
 
 - WNB on real impulse noise
+- Automatic notch on a real carrier or tuner-upper
 - DeepFilter on weak live voices

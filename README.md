@@ -51,6 +51,10 @@ Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain dow
 - **WNB** is the stronger blanker. It finds pulses across the whole span even under strong
   signals, and rebuilds the damaged samples instead of muting them. It also clears pulse streaks from the waterfall.
   With WNB on, NB is rarely needed.
+- **Notch** finds steady carriers and whistles in SSB and AM within two seconds and removes them.
+- **Manual notches:** right-click or Shift-click a signal on the spectrum. Right-click a notch to change its width or
+  remove it. They stay on their radio frequency when you tune, and are kept until you remove them.
+- **Peak** lifts a CW station out of the noise and follows its pitch, within 250 Hz of where you are tuned.
 - **NR** methods can be switched while listening:
 
 | Method | Good for | Notes |
@@ -60,8 +64,8 @@ Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain dow
 | DeepFilter | Voice | Larger neural network with the quietest pauses. Best on strong stations: it loses the most of a weak voice. About 7% of a CPU core. Bypassed in CW. See Build |
 | SpecBleach | Voice and CW | Gentler. Built only if FFTW is installed (`brew install fftw`) |
 
-The neural methods can mistake a real off-air voice for noise. Spectral therefore runs alongside them, and is heard
-instead wherever it finds a signal that the network is erasing. Voice loudness is matched across all methods.
+The neural methods can mistake a real off-air voice for noise. A safeguard watches them in narrow bands and restores
+what clearly stands above the noise. Voice loudness is matched across all methods.
 
 ## Record and play back
 
