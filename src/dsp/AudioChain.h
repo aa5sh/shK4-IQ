@@ -3,6 +3,7 @@
 #include "dsp/NoiseBlanker.h"
 #include "dsp/NoiseReducer.h"
 #include <deque>
+#include <future>
 
 // I/Q frames in, listening-level 48 kHz mono out.
 //
@@ -12,18 +13,24 @@
 class AudioChain {
 public:
     void setTuning(const Tuning &t) { m_demod.setTuning(t); }
+    // A method that is slow to load takes over once it is ready. Until then the
+    // previous one carries on.
     void setNoiseReduction(NrMethod method, float strength);
+    NrMethod activeMethod() const { return m_method; }
     void setNoiseBlanker(bool on, float level);
     // Fraction of the I/Q being muted; 0 when the blanker is off.
     float blanked() const { return m_blank ? m_blanker.activity() : 0; }
     bool process(const IqFrame &frame, std::vector<float> &out);
 private:
     float agc(float x);
+    void install(NrMethod method, std::unique_ptr<NoiseReducer> nr);
     NoiseBlanker m_blanker;
     bool m_blank = false;
     IqFrame m_work;
     Demodulator m_demod;
-    NrMethod m_method = NrMethod::Off;
+    NrMethod m_method = NrMethod::Off, m_wanted = NrMethod::Off;
+    float m_strength = .5f;
+    std::future<std::unique_ptr<NoiseReducer>> m_loading;   // always DeepFilter
     std::unique_ptr<NoiseReducer> m_nr;
     std::vector<float> m_audio, m_scale;
     std::deque<float> m_gain;               // AGC gain delayed by the reducer's latency

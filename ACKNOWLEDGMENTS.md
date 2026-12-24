@@ -21,6 +21,7 @@ from C source to RNNoise's binary format (`weights.bin`) without changing their 
 | --- | --- |
 | [Qt 6](https://www.qt.io) | LGPL 3 / GPL |
 | [FFTW 3](https://www.fftw.org), optional, for SpecBleach | GPL 2 or later |
+| [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet), optional: library and DeepFilterNet3 model by Hendrik Schröter. Its Rust dependencies have their own permissive licenses | MIT or Apache 2.0 |
 | [QtKeychain](https://github.com/frankosterfeld/qtkeychain), optional | BSD |
 
 An app bundle that contains these libraries must include their license texts as well.
@@ -34,6 +35,7 @@ An app bundle that contains these libraries must include their license texts as 
 ## Published methods implemented here
 
 - Speech enhancement: Ephraim and Malah (1985), Cohen (2002), Gerkmann and Hendriks (2012)
+- Neural noise reduction in DeepFilterNet: Schröter, Escalante-B., Rosenkranz and Maier (2022, 2023)
 - Impulse repair: Janssen, Veldhuis and Vries (1986)
 - Login: SCRAM-SHA-256-PLUS, RFC 5802 and RFC 7677
 

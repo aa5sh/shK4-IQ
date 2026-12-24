@@ -13,6 +13,12 @@ Qt 6 / C++20, written to stay portable to Windows and Linux. Only macOS has been
 
 `qtkeychain` is optional and enables **Remember** for the password.
 
+DeepFilterNet is optional and built separately, from source, in a minute or two:
+
+    brew install rust
+    tools/build_deepfilter.sh
+    cmake -S . -B build && cmake --build build
+
 ## Use
 
 On the K4, set a password under **Fn → IQ → Setup → Access / Password**, then tap **Enable stream**. In the app,
@@ -43,6 +49,7 @@ Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the P
 | --- | --- | --- |
 | Spectral (LSA) | Voice and CW | Written for this app: log-spectral amplitude estimator |
 | RNNoise | Voice | Neural. Removes CW, so the app bypasses it in CW |
+| DeepFilter | Voice | Larger neural network, the clearest on speech in our measurements. About 7% of a CPU core. Bypassed in CW. See Build |
 | SpecBleach | Voice and CW | Gentler. Built only if FFTW is installed (`brew install fftw`) |
 
 ## Develop without the radio
@@ -63,10 +70,6 @@ Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the P
 
 `IqFrame` (`src/net/IqProtocol.h`) is the hand-off point for new processing of the raw I/Q: connect another
 consumer to `IqClient::frameReceived`. New audio noise reduction methods implement `NoiseReducer`.
-
-## Roadmap
-
-- **DeepFilterNet** as a second neural noise reducer.
 
 ## License
 

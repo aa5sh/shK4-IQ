@@ -1,5 +1,6 @@
 #include "audio/AudioEngine.h"
 #include "dsp/WidebandBlanker.h"
+#include <QElapsedTimer>
 #include <QTest>
 #include <numbers>
 #include <random>
@@ -256,6 +257,31 @@ private slots:
         QVERIFY(w < c + 1.5);
         QVERIFY(std::abs(wc - c) < .5);
         QVERIFY(falsePulses < 5);
+    }
+    void slowMethodLoadsInTheBackground()
+    {
+        if (!NoiseReducer::available(NrMethod::DeepFilter)) QSKIP("DeepFilterNet is not in this build");
+        AudioChain chain;
+        chain.setTuning({14080000, 2, 150, 2850, 600});
+        IqFrame f;
+        f.rate = 192000;
+        f.centerHz = 14080000;
+        f.samples.assign(4096, C(.01f, 0));
+        std::vector<float> out;
+        chain.setNoiseReduction(NrMethod::Spectral, .5f);
+        QElapsedTimer timer;
+        timer.start();
+        chain.setNoiseReduction(NrMethod::DeepFilter, .5f);
+        chain.process(f, out);
+        QVERIFY(timer.elapsed() < 50);                          // the audio did not wait
+        QCOMPARE(chain.activeMethod(), NrMethod::Spectral);
+        QTRY_VERIFY((chain.process(f, out), chain.activeMethod() == NrMethod::DeepFilter));
+        // Changing one's mind while it loads must not bring it back.
+        chain.setNoiseReduction(NrMethod::Off, .5f);
+        chain.setNoiseReduction(NrMethod::DeepFilter, .5f);
+        chain.setNoiseReduction(NrMethod::RnNoise, .5f);
+        for (int i = 0; i < 60; ++i) { QTest::qWait(10); chain.process(f, out); }
+        QCOMPARE(chain.activeMethod(), NrMethod::RnNoise);
     }
     void agcLevelsWeakAndStrongAlike()
     {

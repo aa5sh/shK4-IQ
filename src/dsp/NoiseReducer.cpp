@@ -1,5 +1,6 @@
 #include "dsp/NoiseReducer.h"
 #include "dsp/Fft.h"
+#include <QCoreApplication>
 #include <QFile>
 #include <algorithm>
 #include <array>
@@ -8,6 +9,15 @@ extern "C" {
 #include "rnnoise.h"
 #ifdef HAVE_SPECBLEACH
 #include "specbleach_denoiser.h"
+#endif
+#ifdef HAVE_DEEPFILTER
+// From DeepFilterNet's libDF/src/capi.rs.
+struct DFState;
+DFState *df_create(const char *modelPath, float attenuationLimitDb, const char *logLevel);
+uintptr_t df_get_frame_length(DFState *);
+void df_set_atten_lim(DFState *, float db);
+float df_process_frame(DFState *, float *in, float *out);
+void df_free(DFState *);
 #endif
 }
 
@@ -175,6 +185,48 @@ private:
 };
 #endif
 
+#ifdef HAVE_DEEPFILTER
+// DeepFilterNet 3: a larger network that also restores the fine structure of
+// voiced speech between the noise.
+class DeepFilterReducer final : public NoiseReducer {
+    static constexpr int kFrame = 480;
+public:
+    DeepFilterReducer()
+    {
+        const QString name = "DeepFilterNet3_onnx.tar.gz";
+        const QString app = QCoreApplication::applicationDirPath();
+        for (const QString &path : {app + "/../Resources/" + name, app + "/" + name, QString(DEEPFILTER_MODEL)}) {
+            if (!QFile::exists(path)) continue;     // the library aborts on a missing file
+            m_state = df_create(QFile::encodeName(path).constData(), 100, nullptr);
+            break;
+        }
+        if (m_state && df_get_frame_length(m_state) != kFrame) {
+            df_free(m_state);
+            m_state = nullptr;
+        }
+    }
+    ~DeepFilterReducer() override { if (m_state) df_free(m_state); }
+    bool valid() const { return m_state; }
+    int latency() const override { return 4 * kFrame; }     // buffering + overlap + two frames ahead
+    void setStrength(float s) override { df_set_atten_lim(m_state, s >= .995f ? 100 : 6 + 34 * s); }
+    void process(float *x, int n) override
+    {
+        for (int i = 0; i < n; ++i) {
+            m_in[m_fill] = x[i];
+            x[i] = m_out[m_fill];
+            if (++m_fill == kFrame) {
+                m_fill = 0;
+                df_process_frame(m_state, m_in, m_out);
+            }
+        }
+    }
+private:
+    DFState *m_state = nullptr;
+    float m_in[kFrame]{}, m_out[kFrame]{};
+    int m_fill = 0;
+};
+#endif
+
 template <class T> std::unique_ptr<NoiseReducer> validOrNull()
 {
     auto p = std::make_unique<T>();
@@ -193,6 +245,11 @@ std::unique_ptr<NoiseReducer> NoiseReducer::create(NrMethod m)
         return validOrNull<SpecBleachReducer>();
 #endif
         break;
+    case NrMethod::DeepFilter:
+#ifdef HAVE_DEEPFILTER
+        return validOrNull<DeepFilterReducer>();
+#endif
+        break;
     }
     return nullptr;
 }
@@ -202,7 +259,10 @@ bool NoiseReducer::available(NrMethod m)
 #ifndef HAVE_SPECBLEACH
     if (m == NrMethod::SpecBleach) return false;
 #endif
-    return m >= NrMethod::Off && m <= NrMethod::SpecBleach;
+#ifndef HAVE_DEEPFILTER
+    if (m == NrMethod::DeepFilter) return false;
+#endif
+    return m >= NrMethod::Off && m <= NrMethod::DeepFilter;
 }
 
 const char *NoiseReducer::label(NrMethod m)
@@ -212,6 +272,7 @@ const char *NoiseReducer::label(NrMethod m)
     case NrMethod::Spectral: return "Spectral (LSA)";
     case NrMethod::RnNoise: return "RNNoise (neural)";
     case NrMethod::SpecBleach: return "SpecBleach";
+    case NrMethod::DeepFilter: return "DeepFilter (neural)";
     }
     return "";
 }

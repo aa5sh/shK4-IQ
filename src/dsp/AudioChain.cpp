@@ -1,15 +1,27 @@
 #include "dsp/AudioChain.h"
 #include <algorithm>
+#include <chrono>
 
 void AudioChain::setNoiseReduction(NrMethod method, float strength)
 {
-    if (method != m_method) {
-        m_method = method;
-        m_nr = NoiseReducer::create(method);
-        m_gain.assign(m_nr ? size_t(m_nr->latency()) : 0, 0.f);
-        m_fade = 0;
+    m_wanted = method;
+    m_strength = strength;
+    if (method == m_method) {
+        if (m_nr) m_nr->setStrength(strength);
+    } else if (method != NrMethod::DeepFilter) {
+        install(method, NoiseReducer::create(method));
+    } else if (!m_loading.valid()) {
+        m_loading = std::async(std::launch::async, [] { return NoiseReducer::create(NrMethod::DeepFilter); });
     }
-    if (m_nr) m_nr->setStrength(strength);
+}
+
+void AudioChain::install(NrMethod method, std::unique_ptr<NoiseReducer> nr)
+{
+    m_method = method;
+    m_nr = std::move(nr);
+    m_gain.assign(m_nr ? size_t(m_nr->latency()) : 0, 0.f);
+    m_fade = 0;
+    if (m_nr) m_nr->setStrength(m_strength);
 }
 
 void AudioChain::setNoiseBlanker(bool on, float level)
@@ -35,6 +47,10 @@ float AudioChain::agc(float x)
 
 bool AudioChain::process(const IqFrame &input, std::vector<float> &out)
 {
+    if (m_loading.valid() && m_loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto nr = m_loading.get();
+        if (m_wanted == NrMethod::DeepFilter && m_method != m_wanted) install(m_wanted, std::move(nr));
+    }
     if (m_blank) {
         m_work = input;                     // frames are shared with the spectrum
         m_blanker.process(m_work.samples.data(), m_work.samples.size(), m_work.rate);

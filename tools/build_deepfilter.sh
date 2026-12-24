@@ -1,0 +1,38 @@
+#!/bin/bash
+# Builds the DeepFilterNet 3 noise reduction library from source into
+# deps/deepfilter, where CMake finds it. Needs git and Rust (brew install rust).
+#
+#   tools/build_deepfilter.sh          then rerun cmake
+set -euo pipefail
+
+COMMIT=d375b2d8309e0935d165700c91da9de862a99c31
+REPO=https://github.com/Rikorose/DeepFilterNet.git
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT="$ROOT/deps/deepfilter"
+SRC="$ROOT/build/deepfilter-src"
+
+command -v cargo >/dev/null || { echo "Rust is missing: brew install rust" >&2; exit 1; }
+
+if [ "$(git -C "$SRC" rev-parse HEAD 2>/dev/null)" != "$COMMIT" ]; then
+    rm -rf "$SRC"
+    git init -q "$SRC"
+    git -C "$SRC" fetch -q --depth 1 "$REPO" "$COMMIT"
+    git -C "$SRC" checkout -q FETCH_HEAD
+fi
+
+cd "$SRC"
+# The locked "time" crate predates Rust 1.80 and no longer compiles.
+git checkout -q Cargo.lock
+cargo update -q -p time --precise 0.3.41
+# Only the C interface, without the unused audio file decoders.
+# The project's thin LTO leaves duplicate standard library symbols in a static
+# library, which the linker then rejects.
+export CARGO_PROFILE_RELEASE_LTO=off
+cargo rustc --release -p deep_filter --lib --no-default-features --features capi --crate-type staticlib
+
+mkdir -p "$OUT"
+cp target/release/libdf.a "$OUT/libdeepfilter.a"
+cp models/DeepFilterNet3_onnx.tar.gz LICENSE LICENSE-APACHE LICENSE-MIT "$OUT/"
+[ "$(uname)" = Darwin ] && strip -S "$OUT/libdeepfilter.a" 2>/dev/null
+echo "$COMMIT" > "$OUT/COMMIT"
+du -h "$OUT"/*

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.4.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,10 +67,23 @@ if(NOT MSVC)
   target_compile_options(k4core PRIVATE -Wall -Wextra)
 endif()
 
+# DeepFilterNet 3 (MIT/Apache-2.0), if tools/build_deepfilter.sh has been run.
+set(DEEPFILTER_DIR ${PROJECT_SOURCE_DIR}/deps/deepfilter)
+if(EXISTS ${DEEPFILTER_DIR}/libdeepfilter.a)
+  target_link_libraries(k4core PRIVATE ${DEEPFILTER_DIR}/libdeepfilter.a)
+  target_compile_definitions(k4core PRIVATE HAVE_DEEPFILTER
+    DEEPFILTER_MODEL="${DEEPFILTER_DIR}/DeepFilterNet3_onnx.tar.gz")
+  set(DEEPFILTER_RESOURCE ${DEEPFILTER_DIR}/DeepFilterNet3_onnx.tar.gz)
+  set_source_files_properties(${DEEPFILTER_RESOURCE} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+else()
+  message(STATUS "DeepFilterNet not built; run tools/build_deepfilter.sh to include it")
+endif()
+
 add_executable(shK4-IQ WIN32 MACOSX_BUNDLE
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
-  src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h)
+  src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
+  ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
 if(Qt6Keychain_FOUND)
   target_link_libraries(shK4-IQ PRIVATE Qt6Keychain::Qt6Keychain)

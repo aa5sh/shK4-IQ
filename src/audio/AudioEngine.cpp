@@ -64,9 +64,8 @@ void AudioEngine::configure(const AudioSettings &s)
     m_chain.setTuning(s.tuning);
     m_chain.setNoiseBlanker(s.blanker, s.blankerLevel);
     m_statusCountdown = 0;
-    // RNNoise knows only speech: measured, it removes a CW tone along with the noise.
     const bool cw = s.tuning.mode == 3 || s.tuning.mode == 7;
-    m_bypassed = cw && s.nr == NrMethod::RnNoise;
+    m_bypassed = cw && NoiseReducer::speechOnly(s.nr);
     m_chain.setNoiseReduction(m_bypassed ? NrMethod::Off : s.nr, s.strength);
 }
 
@@ -123,7 +122,7 @@ void AudioEngine::process(const IqFramePtr &frame)
     if ((m_statusCountdown -= int(m_block.size())) <= 0) {      // once a second
         m_statusCountdown = kRate;
         QString text = !inside ? tr("Audio: tuned outside the received span")
-                     : m_bypassed ? tr("Audio on (RNNoise is bypassed in CW)") : tr("Audio on");
+                     : m_bypassed ? tr("Audio on (this NR is for voice, bypassed in CW)") : tr("Audio on");
         if (m_settings.blanker && inside)
             text += tr("    NB muting %1%").arg(100 * double(m_chain.blanked()), 0, 'f', 1);
         setStatus(text);
