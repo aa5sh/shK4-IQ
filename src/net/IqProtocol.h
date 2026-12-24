@@ -6,7 +6,7 @@
 #include <optional>
 #include <vector>
 
-// One block of receive I/Q. This is the hand-off point for every consumer:
+// One block of receive I/Q; the length varies, in multiples of 8 samples. This is the hand-off point for every consumer:
 // the spectrum today, demodulation and noise reduction later.
 struct IqFrame {
     int channel = 0;              // 0 = MAIN, 1 = SUB

@@ -1,0 +1,40 @@
+# Acknowledgments
+
+shK4-IQ is licensed under the GNU General Public License, version 3 or later ([LICENSE](LICENSE)). It builds on the
+work below. Each component keeps its own license.
+
+## Included in this repository
+
+| Component | Copyright | License |
+| --- | --- | --- |
+| [RNNoise](https://github.com/xiph/rnnoise), `third_party/rnnoise` | Jean-Marc Valin, Mozilla, Xiph.Org Foundation, Amazon, Mark Borgerding and others | BSD 3-clause ([COPYING](third_party/rnnoise/COPYING)) |
+| [libspecbleach](https://github.com/lucianodato/libspecbleach), `third_party/libspecbleach` | Luciano Dato | LGPL 2.1 or later ([LICENSE](third_party/libspecbleach/LICENSE)) |
+
+Both copies came from the [AetherSDR](https://github.com/aethersdr/AetherSDR) repository (GPLv3). The RNNoise copy
+includes AetherSDR's dry-mix addition, described in
+[AETHERSDR-PATCHES.md](third_party/rnnoise/AETHERSDR-PATCHES.md). For this project the RNNoise weights were converted
+from C source to RNNoise's binary format (`weights.bin`) without changing their values.
+
+## Used when building, not included
+
+| Component | License |
+| --- | --- |
+| [Qt 6](https://www.qt.io) | LGPL 3 / GPL |
+| [FFTW 3](https://www.fftw.org), optional, for SpecBleach | GPL 2 or later |
+| [QtKeychain](https://github.com/frankosterfeld/qtkeychain), optional | BSD |
+
+An app bundle that contains these libraries must include their license texts as well.
+
+## Thanks
+
+- [K4-IQ](https://github.com/worldwidedx/K4-IQ) by worldwidedx, which makes the K4's I/Q available. This app speaks its
+  network protocol. It contains no K4-IQ code.
+- [AetherSDR](https://github.com/aethersdr/AetherSDR), the inspiration for offering several noise reduction methods.
+
+## Published methods implemented here
+
+- Speech enhancement: Ephraim and Malah (1985), Cohen (2002), Gerkmann and Hendriks (2012)
+- Impulse repair: Janssen, Veldhuis and Vries (1986)
+- Login: SCRAM-SHA-256-PLUS, RFC 5802 and RFC 7677
+
+Elecraft and K4 are trademarks of Elecraft, Inc. This project is independent and not affiliated with Elecraft.

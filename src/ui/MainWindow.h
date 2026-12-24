@@ -1,5 +1,6 @@
 #pragma once
 #include "audio/AudioEngine.h"
+#include "dsp/IqConditioner.h"
 #include "dsp/SpectrumEngine.h"
 #include "net/CatClient.h"
 #include "net/IqClient.h"
@@ -44,6 +45,7 @@ private:
     void onRadioState(const RadioState &s);
     void applyDisplay();
     void applyAnalysis();
+    void applyConditioning();
     void refreshPanels();
     bool followsRadio() const;
     void fillWidths();
@@ -57,6 +59,7 @@ private:
     std::unique_ptr<QSettings> m_settings;
     QThread m_worker;
     IqClient *m_iq;             // lives on m_worker
+    IqConditioner *m_conditioner;   // lives on m_worker
     SpectrumEngine *m_engine;   // lives on m_worker
     AudioEngine *m_audio;       // lives on m_worker
     QMediaDevices m_devices;
@@ -72,8 +75,8 @@ private:
     QCheckBox *m_remember = nullptr, *m_useCat, *m_autoFloor;
     QPushButton *m_connect;
     QComboBox *m_fftSize, *m_speed;
-    QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume, *m_nbLevel;
+    QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume, *m_nbLevel, *m_wnbLevel;
     QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
-    QCheckBox *m_follow, *m_nb;
-    QLabel *m_vfoLabel[2], *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel;
+    QCheckBox *m_follow, *m_nb, *m_wnb;
+    QLabel *m_vfoLabel[2], *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel, *m_pulseLabel;
 };

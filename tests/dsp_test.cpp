@@ -1,4 +1,5 @@
 #include "audio/AudioEngine.h"
+#include "dsp/WidebandBlanker.h"
 #include <QTest>
 #include <numbers>
 #include <random>
@@ -189,6 +190,72 @@ private slots:
         double p = 0;
         for (size_t i = 98000; i < x.size(); ++i) p += std::norm(x[i]);
         QVERIFY(std::abs(std::sqrt(p / double(x.size() - 98000)) - .5) < .001);     // back within 10 ms
+    }
+    void widebandBlanker_data()
+    {
+        QTest::addColumn<int>("rate");
+        QTest::addColumn<double>("pulse");
+        for (int r : {48000, 96000, 192000, 384000}) {
+            QTest::addRow("%d strong", r) << r << .3;
+            QTest::addRow("%d weak", r) << r << .03;
+        }
+    }
+    void widebandBlanker()
+    {
+        // The hard case for the plain blanker: strong signals all over the span
+        // hide the pulses. One is keyed. We listen to an empty channel.
+        QFETCH(int, rate);
+        QFETCH(double, pulse);
+        std::mt19937 rng(5);
+        std::normal_distribution<float> gauss(0, 1);
+        std::vector<C> clean, dirty;
+        for (int n = 0; n < rate * 2; ++n) {
+            const double t = double(n) / rate;
+            // Keyed at 20 WPM with 5 ms edges, as transmitters shape them.
+            const double u = std::fmod(t, .12);
+            const double key = .5 - .5 * std::cos(std::numbers::pi * std::clamp(std::min(u, .065 - u) / .005, 0., 1.));
+            C z = C(tone(.2, -9000, t) + tone(.1, 17000, t) + tone(.1 * key, -14500, t)
+                    + tone(.05 * (1 + .8 * std::sin(kTwoPi * 400 * t)), 13000, t));
+            z += 2e-4f * std::sqrt(float(rate) / 48000) * C(gauss(rng), gauss(rng));
+            clean.push_back(z);
+            if (std::fmod(t, 1 / 120.) < 40e-6) z += float(pulse) * C(gauss(rng), gauss(rng));
+            dirty.push_back(z);
+        }
+        quint64 pulses = 0;
+        auto noise = [&](const std::vector<C> &x, int method) {
+            WidebandBlanker w;
+            w.setLevel(.5f);
+            NoiseBlanker nb;
+            nb.setLevel(.5f);
+            Demodulator d;
+            d.setTuning({14084000, 2, 150, 2850, 600});
+            std::vector<float> audio;
+            size_t total = 0;
+            auto listen = [&](const IqFramePtr &f) { total += f->samples.size(); d.process(*f, audio); };
+            for (size_t at = 0; at + 1024 <= x.size(); at += 1024) {
+                auto f = std::make_shared<IqFrame>();
+                f->rate = rate;
+                f->centerHz = 14080000;
+                f->samples.assign(x.begin() + std::ptrdiff_t(at), x.begin() + std::ptrdiff_t(at + 1024));
+                if (method == 1) nb.process(f->samples.data(), 1024, rate);
+                if (method == 2) w.process(*f, listen); else listen(f);
+            }
+            if (method == 2) w.flush(listen);
+            if (total != x.size() / 1024 * 1024) return 999.;       // lost or added samples
+            pulses = w.pulses();
+            double p = 0;
+            for (size_t i = audio.size() / 2; i < audio.size() - 4800; ++i) p += audio[i] * audio[i];
+            return 10 * std::log10(p / double(audio.size() / 2 - 4800));
+        };
+        const double c = noise(clean, 0), d = noise(dirty, 0), nb = noise(dirty, 1), wc = noise(clean, 2);
+        const quint64 falsePulses = pulses;
+        const double w = noise(dirty, 2);
+        qInfo("clean %.1f | pulses %.1f | NB %.1f | WNB %.1f, found %d of 240 | WNB on clean %.1f, %d false",
+              c, d, nb, w, int(pulses), wc, int(falsePulses));
+        QVERIFY(d > c + 3);
+        QVERIFY(w < c + 1.5);
+        QVERIFY(std::abs(wc - c) < .5);
+        QVERIFY(falsePulses < 5);
     }
     void agcLevelsWeakAndStrongAlike()
     {

@@ -24,6 +24,8 @@ enter the radio's address and that password. The radio accepts one IQ client at 
   second or so after connecting, for each receiver. Without CAT the scale is relative dB. Each point covers one FFT
   bin, so noise reads lower on the spectrum than on the S-meter, which adds up the whole filter.
 
+**SUB shows only flat noise?** Turn on SUB's panadapter on the K4 as well as the sub receiver itself.
+
 ## Listen
 
 Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the PC audio arrives a little later.
@@ -32,6 +34,9 @@ Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the P
   there, with the mode and width chosen in the app, without retuning the radio.
 - **NB** cuts clicks, sparks and power-line noise out of the I/Q before filtering. The status bar shows how much is
   being muted. Turn the level down if strong signals start to sound rough.
+- **WNB**, on the display row, is the stronger blanker. It finds pulses across the whole span even under strong
+  signals, and rebuilds the damaged samples instead of muting them. It also clears pulse streaks from the waterfall.
+  With WNB on, NB is rarely needed.
 - **NR** methods can be switched while listening:
 
 | Method | Good for | Notes |
@@ -43,7 +48,7 @@ Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the P
 ## Develop without the radio
 
     python3 tools/k4sim.py                       # then connect to 127.0.0.1, password "test"
-    python3 tools/k4sim.py --pulses              # the same, with power-line noise for the NB
+    python3 tools/k4sim.py --pulses              # the same, with power-line noise for NB and WNB
     cd build && ctest -j6 --output-on-failure
 
 ## Layout
@@ -61,15 +66,10 @@ consumer to `IqClient::frameReceived`. New audio noise reduction methods impleme
 
 ## Roadmap
 
-- **Wideband noise blanker (WNB).** The current NB judges pulses by the total level of the span, so strong signals
-  anywhere in it hide weaker pulses. WNB would first remove steady signals (an impulse is the only thing that lights up
-  the whole span at once), then detect on what is left, and repair the gap instead of muting it. It should run ahead of
-  the spectrum as well, to clear impulse streaks from the waterfall.
 - **DeepFilterNet** as a second neural noise reducer.
 
-## Third-party code
+## License
 
-- `third_party/rnnoise`: BSD, from Xiph with AetherSDR's dry-mix patch. The weights were converted from
-  `rnnoise_data.c` to `weights.bin`, RNNoise's own binary format.
-- `third_party/libspecbleach`: LGPL-2.1. It needs FFTW, which is GPL, so a build that includes it can only be
-  distributed under the GPL. Configure with `-DENABLE_SPECBLEACH=OFF` to leave it out.
+Copyright (C) 2026 Michael Morgan (AA5SH). Free software under the GNU General Public License, version 3 or later: see
+[LICENSE](LICENSE). It comes with no warranty. Third-party components and credits are in
+[ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).

@@ -42,7 +42,7 @@ QHBoxLayout *bar(QWidget *w)
 
 MainWindow::MainWindow(const QString &settingsFile)
     : m_settings(settingsFile.isEmpty() ? new QSettings : new QSettings(settingsFile, QSettings::IniFormat)),
-      m_iq(new IqClient), m_engine(new SpectrumEngine), m_audio(new AudioEngine)
+      m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine)
 {
     setWindowTitle("shK4-IQ");
     auto *central = new QWidget;
@@ -71,19 +71,27 @@ MainWindow::MainWindow(const QString &settingsFile)
 
     m_streamLabel = new QLabel;
     m_catLabel = new QLabel(tr("CAT off"));
+    m_pulseLabel = new QLabel;
+    statusBar()->addPermanentWidget(m_pulseLabel);
     m_audioLabel = new QLabel(tr("Audio off"));
     statusBar()->addPermanentWidget(m_audioLabel);
     statusBar()->addPermanentWidget(m_streamLabel);
     statusBar()->addPermanentWidget(m_catLabel);
 
     m_iq->moveToThread(&m_worker);
+    m_conditioner->moveToThread(&m_worker);
     m_engine->moveToThread(&m_worker);
     m_audio->moveToThread(&m_worker);
     connect(&m_worker, &QThread::finished, m_iq, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_engine, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_audio, &QObject::deleteLater);
-    connect(m_iq, &IqClient::frameReceived, m_engine, &SpectrumEngine::process);
-    connect(m_iq, &IqClient::frameReceived, m_audio, &AudioEngine::process);
+    connect(&m_worker, &QThread::finished, m_conditioner, &QObject::deleteLater);
+    connect(m_iq, &IqClient::frameReceived, m_conditioner, &IqConditioner::process);
+    connect(m_conditioner, &IqConditioner::frameReady, m_engine, &SpectrumEngine::process);
+    connect(m_conditioner, &IqConditioner::frameReady, m_audio, &AudioEngine::process);
+    connect(m_conditioner, &IqConditioner::pulseRate, this, [this](int n) {
+        m_pulseLabel->setText(m_wnb->isChecked() ? tr("WNB %1 pulses/s").arg(n) : QString());
+    });
     connect(m_audio, &AudioEngine::statusChanged, m_audioLabel, &QLabel::setText);
     connect(&m_devices, &QMediaDevices::audioOutputsChanged, this, [this] {
         fillDevices();
@@ -127,6 +135,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     loadSettings();
     applyDisplay();
     applyAnalysis();
+    applyConditioning();
     onRadioState({});
     applyAudio();
 }
@@ -201,7 +210,16 @@ QWidget *MainWindow::buildDisplayBar()
     l->addWidget(m_floor);
     l->addWidget(new QLabel(tr("Range")));
     l->addWidget(m_range);
+    m_wnb = new QCheckBox(tr("WNB"));
+    m_wnb->setToolTip(tr("Wideband noise blanker: finds pulses across the whole span, even under strong signals,\n"
+                         "and repairs them before both the spectrum and the audio."));
+    m_wnbLevel = slider(0, 100, 50, tr("Wideband blanker level"));
+    l->addSpacing(12);
+    l->addWidget(m_wnb);
+    l->addWidget(m_wnbLevel);
     l->addStretch();
+    connect(m_wnb, &QCheckBox::toggled, this, &MainWindow::applyConditioning);
+    connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyConditioning);
     l->addWidget(full);
     for (auto *c : {m_fftSize, m_speed}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAnalysis);
     for (auto *s : {m_average, m_floor, m_range}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyDisplay);
@@ -377,6 +395,8 @@ void MainWindow::loadSettings()
     m_autoFloor->setChecked(s.value("autoFloor", true).toBool());
     m_floor->setValue(s.value("floor", -110).toInt());
     m_range->setValue(s.value("range", 60).toInt());
+    m_wnb->setChecked(s.value("widebandBlanker", false).toBool());
+    m_wnbLevel->setValue(s.value("widebandBlankerLevel", 50).toInt());
     // Signals would apply half-loaded settings.
     for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel})
         o->blockSignals(true);
@@ -412,6 +432,8 @@ void MainWindow::saveSettings()
     s.setValue("autoFloor", m_autoFloor->isChecked());
     s.setValue("floor", m_floor->value());
     s.setValue("range", m_range->value());
+    s.setValue("widebandBlanker", m_wnb->isChecked());
+    s.setValue("widebandBlankerLevel", m_wnbLevel->value());
     s.setValue("listen", m_listen->currentData());
     s.setValue("followRadio", m_follow->isChecked());
     s.setValue("mode", m_mode->currentData());
@@ -552,6 +574,14 @@ void MainWindow::applyDisplay()
     m_floor->setEnabled(!m_autoFloor->isChecked());
     const DisplaySettings d{m_autoFloor->isChecked(), m_floor->value(), m_range->value(), m_average->value()};
     for (auto *p : m_pan) p->setDisplay(d);
+}
+
+void MainWindow::applyConditioning()
+{
+    m_wnbLevel->setEnabled(m_wnb->isChecked());
+    if (!m_wnb->isChecked()) m_pulseLabel->clear();
+    QMetaObject::invokeMethod(m_conditioner, [c = m_conditioner, on = m_wnb->isChecked(),
+                                              v = float(m_wnbLevel->value()) / 100] { c->configure(on, v); });
 }
 
 void MainWindow::applyAnalysis()
