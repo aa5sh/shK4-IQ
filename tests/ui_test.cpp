@@ -1,3 +1,8 @@
+#include "ui/SpotDialog.h"
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QTemporaryDir>
 #include "ui/PanadapterWidget.h"
 #include <QSignalSpy>
 #include <QTest>
@@ -52,6 +57,43 @@ private slots:
         QCOMPARE(doubleClick(w, 646), 14099200);
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
+    }
+    void clusterSetupNeedsACallsign()
+    {
+        SpotCenter center;
+        SpotDialog d(&center);
+        SpotSettings v;
+        v.nodes = {{true, "Local", "localhost:1", {}}, {false, "Other", "example.invalid:7300", "AA5SH-2"}};
+        d.fill(v);
+        d.show();
+        QSignalSpy saved(&d, &SpotDialog::saved);
+        const auto button = [&d](const QString &text) {
+            for (auto *b : d.findChildren<QPushButton *>()) if (b->text() == text) return b;
+            return static_cast<QPushButton *>(nullptr);
+        };
+        button("Save and connect")->click();
+        QCOMPARE(saved.size(), 0);
+        QVERIFY(center.settings().nodes.isEmpty());
+        for (auto *e : d.findChildren<QLineEdit *>()) if (e->placeholderText() == "Your callsign") e->setText("aa5sh");
+        button("Save and connect")->click();
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(center.settings().login, "AA5SH");
+        QCOMPARE(center.settings().nodes, v.nodes);
+        QTRY_VERIFY(center.nodeStatus("Local").contains("trying again"));
+        QCOMPARE(center.nodeStatus("Other"), QString());
+
+        QTemporaryDir dir;
+        QSettings s(dir.filePath("s.ini"), QSettings::IniFormat);
+        SpotDialog::save(s, center.settings());
+        QCOMPARE(SpotDialog::load(s).nodes, v.nodes);
+        QCOMPARE(SpotDialog::load(s).login, "AA5SH");
+        if (qEnvironmentVariableIsSet("GRAB_SPOTS")) {
+            SpotSettings first;
+            first.nodes = SpotCenter::suggestedNodes();
+            first.serve = first.pota = true;
+            d.fill(first);
+            QVERIFY(d.grab().save(qEnvironmentVariable("GRAB_SPOTS")));
+        }
     }
     void clickingACallsignUsesItsFrequency()
     {

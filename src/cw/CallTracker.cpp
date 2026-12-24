@@ -1,5 +1,7 @@
 #include "cw/CallTracker.h"
 #include <QRegularExpression>
+#include <algorithm>
+#include <utility>
 
 bool CallTracker::looksLikeCall(const QString &w)
 {
@@ -31,22 +33,26 @@ void CallTracker::word(QString w)
             w = w.mid(lead.size());
         }
     ++m_sinceCq;
-    if (w == "CQ") m_sinceCq = 0;
+    // Also CQCQ, CQTEST and CQPOTA, but not a Portuguese CQ7ABC.
+    if (w.startsWith("CQ") && !looksLikeCall(w)) {
+        m_sinceCq = 0;
+        m_cqOpen = true;
+    } else if (m_sinceCq > 7) {
+        m_cqOpen = false;               // too many words between: that was not its name
+    }
     if (looksLikeCall(w)) {
+        // The first callsign after a CQ is the caller, whatever stands between: DE, TEST DE, POTA...
+        const bool caller = std::exchange(m_cqOpen, false);
+        if (caller) m_caller = w;
         // The sender follows DE or CQ. A bare call is more often the other station's.
         double points = 1;
-        if (m_previous == "DE") points = 3;
-        else if (m_previous == "CQ" || m_previous == "TEST" || (m_previous == "DX" && m_sinceCq < 3)) points = 3;
+        if (caller || m_previous == "DE" || m_previous == "TEST") points = 3;
         else if (w == m_previous) points = 2;
         for (double &s : m_score) s *= .93;         // recent words count for more
         m_score[w] += points;
         const auto best = std::max_element(m_score.cbegin(), m_score.cend());
-        if (*best >= 2.7) {
-            m_call = best.key();
-            m_cq = m_sinceCq < 12;
-        }
+        if (*best >= 2.7) m_call = best.key();
         if (m_score.size() > 30) m_score.erase(std::min_element(m_score.begin(), m_score.end()));
     }
-    if (m_sinceCq > 25) m_cq = false;
     m_previous = w;
 }

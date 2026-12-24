@@ -71,6 +71,27 @@ on the spectrum, and a list shows frequency, speed, signal-to-noise ratio (in 50
 The DeepCW model (15 MB, checked by SHA-256) and the callsign database (renewed weekly) download on first use. DeepCW
 needs ONNX Runtime when building: `brew install onnxruntime`.
 
+## Spots: DX clusters and your logger
+
+**Spots…** brings several sources together and hands them to your logger as if they were one DX cluster:
+
+- the CW skimmer, as spots from `YOURCALL-#`: only stations calling CQ, with any words before the callsign, such as
+  `CQ TEST DE`, `CQ POTA DE` or just `CQ`
+- any number of telnet DX clusters, including the [Reverse Beacon Network](https://www.reversebeacon.net)
+- [Parks on the Air](https://pota.app) activators, with the park number
+
+Enter your callsign, tick the clusters you want and press **Save and connect**. In QLog, connect the DX Cluster window
+to `localhost:7300`. Only programs on the same computer can connect.
+
+- **Repeats:** spots from people are passed on once, even when several clusters carry them. Machine spots are thinned to
+  one per station and frequency every 10 minutes, because the Reverse Beacon Network reports each one many times.
+- **Commands and spots you send from the logger** go to the first connected cluster in the list that takes them.
+- **Only cyan calls** applies to the skimmer: it sends just the calls in Super Check Partial, which keeps out most wrong
+  copies. Turn it off for park activators, who are often not listed.
+- **Show on the spectrum** also names cluster spots (violet) and park activators (green) above their frequencies.
+- Most clusters allow one connection per login. If another program uses the same cluster, give this one a login such as
+  `YOURCALL-2`.
+
 ## Develop without the radio
 
     python3 tools/k4sim.py                       # then connect to 127.0.0.1, password "test"

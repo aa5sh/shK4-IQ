@@ -104,6 +104,16 @@ private slots:
         QTest::addColumn<bool>("cq");
         QTest::newRow("cq") << "CQ CQ DE AA5SH AA5SH K " << "AA5SH" << true;
         QTest::newRow("contest") << "CQ TEST K1ABC K1ABC " << "K1ABC" << true;
+        QTest::newRow("cq contest de") << "CQ CONTEST DE K1ABC " << "K1ABC" << true;
+        QTest::newRow("cq pota de") << "CQ CQ POTA DE N5CS N5CS K " << "N5CS" << true;
+        QTest::newRow("cq pota") << "CQ POTA N5CS " << "N5CS" << true;
+        QTest::newRow("cq several words") << "CQ DX EU ONLY PSE DE AA5SH K " << "AA5SH" << true;
+        QTest::newRow("cq bad copy between") << "CQ T?ST E DE K1ABC " << "K1ABC" << true;
+        QTest::newRow("cq run together") << "CQCQ CQTEST K1ABC " << "K1ABC" << true;
+        QTest::newRow("portuguese") << "W1AW DE CQ7ABC " << "CQ7ABC" << false;
+        QTest::newRow("cq answered") << "CQ DE K1ABC K K1ABC DE W1AW W1AW K1ABC DE W1AW W1AW K " << "W1AW" << false;
+        QTest::newRow("cq far away") << "CQ E T I E 5 A N T DE K1ABC K1ABC " << "K1ABC" << false;
+        QTest::newRow("later in a contact") << "CQ DE K1ABC K UR RST IS 599 599 NAME IS BOB BOB QTH IS MAINE MAINE WX IS COLD AND SNOW HERE TODAY SO HW CPY BK DE K1ABC " << "K1ABC" << false;
         QTest::newRow("answering") << "W1AW DE N5CS UR 5NN IN TX K " << "N5CS" << false;
         QTest::newRow("run together") << "CQ CQ DEAA5SH K " << "AA5SH" << true;
         QTest::newRow("bad copy first") << "CQ DE E9APR CQ DE VE9APR VE9APR CQ DE VE9APR K " << "VE9APR" << true;

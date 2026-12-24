@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.6.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,6 +58,8 @@ add_library(k4core STATIC
   src/net/ScramClient.cpp src/net/ScramClient.h
   src/net/IqClient.cpp src/net/IqClient.h
   src/net/CatClient.cpp src/net/CatClient.h
+  src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
+  src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
   src/dsp/Fft.h
   src/dsp/Demodulator.cpp src/dsp/Demodulator.h
   src/dsp/NoiseBlanker.cpp src/dsp/NoiseBlanker.h
@@ -103,7 +105,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
-  src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h
+  src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
   ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
 if(Qt6Keychain_FOUND)
@@ -137,11 +139,16 @@ if(BUILD_TESTING)
   target_link_libraries(dsp_test PRIVATE k4core Qt6::Test)
   add_test(NAME dsp_test COMMAND dsp_test)
 
+  add_executable(spot_test tests/spot_test.cpp)
+  target_link_libraries(spot_test PRIVATE k4core Qt6::Test)
+  add_test(NAME spot_test COMMAND spot_test)
+
   add_executable(cw_test tests/cw_test.cpp)
   target_link_libraries(cw_test PRIVATE k4core Qt6::Test)
   add_test(NAME cw_test COMMAND cw_test)
 
-  add_executable(ui_test tests/ui_test.cpp src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h)
+  add_executable(ui_test tests/ui_test.cpp src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
+    src/ui/SpotDialog.cpp src/ui/SpotDialog.h)
   target_link_libraries(ui_test PRIVATE k4core Qt6::Widgets Qt6::Test)
   add_test(NAME ui_test COMMAND ui_test)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)

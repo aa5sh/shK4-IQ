@@ -6,6 +6,7 @@
 #include "net/IqClient.h"
 #include "ui/PanadapterWidget.h"
 #include "ui/SkimmerPanel.h"
+#include "ui/SpotDialog.h"
 #include <QMainWindow>
 #include <QMediaDevices>
 #include <QSettings>
@@ -55,6 +56,8 @@ private:
     void applyAudio();
     int receiverFor(qint64 hz) const;   // whose span holds it; -1 if neither
     void tune(int channel, qint64 hz);
+    void showSpots();
+    void labelSpots();
     QString certKey() const;
     void loadPassword();
     void storePassword();
@@ -74,6 +77,10 @@ private:
     QSplitter *m_split;
     PanadapterWidget *m_pan[2];
     SkimmerPanel *m_skimmer;
+    SpotCenter m_spots;
+    SpotDialog *m_spotDialog = nullptr;
+    QList<CwSpot> m_heard;              // by the skimmer
+    QTimer m_labelTimer;
     qint64 m_spanCenter[2] = {0, 0};
     int m_spanRate[2] = {0, 0};
     QLineEdit *m_host, *m_password;

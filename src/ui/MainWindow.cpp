@@ -80,12 +80,12 @@ MainWindow::MainWindow(const QString &settingsFile)
         listenAt(i, hz);
     });
     connect(m_skimmer, &SkimmerPanel::spotsChanged, this, [this](const QList<CwSpot> &spots) {
-        QList<SpotLabel> labels;
-        for (const CwSpot &s : spots)
-            if (s.active || !s.call.isEmpty())
-                labels.push_back({s.hz, s.call, SkimmerPanel::color(s)});
-        for (auto *p : m_pan) p->setSpots(labels);
+        m_heard = spots;
+        m_spots.offer(spots);
+        labelSpots();
     });
+    m_labelTimer.setInterval(2000);     // cluster spots arrive in bursts
+    connect(&m_labelTimer, &QTimer::timeout, this, &MainWindow::labelSpots);
 
     m_streamLabel = new QLabel;
     m_catLabel = new QLabel(tr("CAT off"));
@@ -163,6 +163,10 @@ MainWindow::MainWindow(const QString &settingsFile)
 
 MainWindow::~MainWindow()
 {
+    // The panel closes itself after the members here are gone.
+    m_skimmer->disconnect(this);
+    m_skimmer->toggleViewAction()->disconnect(m_skimmer);
+    m_labelTimer.stop();
     QMetaObject::invokeMethod(m_iq, &IqClient::stop, Qt::BlockingQueuedConnection);
     QMetaObject::invokeMethod(m_audio, &AudioEngine::stop, Qt::BlockingQueuedConnection);
     m_worker.quit();
@@ -242,6 +246,10 @@ QWidget *MainWindow::buildDisplayBar()
     auto *skim = new QCheckBox(tr("CW skimmer"));
     skim->setToolTip(tr("Find and decode every CW signal in the span"));
     l->addWidget(skim);
+    auto *spots = new QPushButton(tr("Spots…"));
+    spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
+    connect(spots, &QPushButton::clicked, this, &MainWindow::showSpots);
+    l->addWidget(spots);
     connect(skim, &QCheckBox::toggled, this, [this](bool on) { m_skimmer->setVisible(on); });
     connect(m_skimmer->toggleViewAction(), &QAction::toggled, skim, &QCheckBox::setChecked);
     connect(m_wnb, &QCheckBox::toggled, this, &MainWindow::applyConditioning);
@@ -359,6 +367,43 @@ void MainWindow::fillDevices()
 
 bool MainWindow::followsRadio() const { return m_follow->isChecked() && m_cat.isOnline(); }
 
+void MainWindow::showSpots()
+{
+    if (!m_spotDialog) {
+        m_spotDialog = new SpotDialog(&m_spots, this);
+        connect(m_spotDialog, &SpotDialog::saved, this, [this] {
+            saveSettings();
+            if (m_spots.settings().onSpectrum) m_labelTimer.start();
+            else m_labelTimer.stop();
+            labelSpots();
+        });
+    }
+    SpotSettings v = m_spots.settings();
+    if (v.nodes.isEmpty() && v.login.isEmpty()) {       // the first time: nothing connects before it is saved
+        v.nodes = SpotCenter::suggestedNodes();
+        v.serve = v.pota = true;
+    }
+    if (!m_spotDialog->isVisible()) m_spotDialog->fill(v);
+    m_spotDialog->show();
+    m_spotDialog->raise();
+    m_spotDialog->activateWindow();
+}
+
+void MainWindow::labelSpots()
+{
+    QList<SpotLabel> labels;
+    for (const CwSpot &s : m_heard)
+        if (s.active || !s.call.isEmpty()) labels.push_back({s.hz, s.call, SkimmerPanel::color(s)});
+    if (m_spots.settings().onSpectrum)
+        for (const ClusterSpot &s : m_spots.recent()) {
+            if (receiverFor(s.hz) < 0) continue;
+            // Not a second time what is already named there.
+            if (std::any_of(labels.begin(), labels.end(), [&s](auto &l) { return l.text == s.call && std::abs(l.hz - s.hz) < 1500; })) continue;
+            labels.push_back({s.hz, s.call, s.pota ? QColor(130, 220, 130) : QColor(200, 165, 255)});
+        }
+    for (auto *p : m_pan) p->setSpots(labels);
+}
+
 int MainWindow::receiverFor(qint64 hz) const
 {
     const int first = std::max(0, m_listen->currentData().toInt());     // the one in use, if both could
@@ -457,6 +502,8 @@ void MainWindow::loadSettings()
         o->blockSignals(false);
     if (m_remember) m_remember->setChecked(s.value("remember", false).toBool());
     m_skimmer->load(s);
+    m_spots.apply(SpotDialog::load(s));
+    if (m_spots.settings().onSpectrum) m_labelTimer.start();
     m_skimmer->setVisible(s.value("skimmer", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
     loadPassword();
@@ -488,6 +535,7 @@ void MainWindow::saveSettings()
     s.setValue("blankerLevel", m_nbLevel->value());
     s.setValue("audioDevice", m_device->currentData());
     m_skimmer->save(s);
+    SpotDialog::save(s, m_spots.settings());
     if (m_remember) s.setValue("remember", m_remember->isChecked());
     s.setValue("geometry", saveGeometry());
 }

@@ -1,0 +1,159 @@
+#include "net/SpotCenter.h"
+#include <QDateTime>
+#include <algorithm>
+
+namespace {
+constexpr qint64 kRepeat = 10 * 60000, kRecent = 15 * 60000, kReply = 20000;
+}
+
+SpotCenter::SpotCenter(QObject *parent) : QObject(parent)
+{
+    connect(&m_server, &SpotServer::usersChanged, this, &SpotCenter::statusChanged);
+    connect(&m_server, &SpotServer::joined, this, &SpotCenter::joined);
+    connect(&m_server, &SpotServer::commandReceived, this, &SpotCenter::command);
+    connect(&m_pota, &PotaClient::spotReceived, this, &SpotCenter::receive);
+    connect(&m_pota, &PotaClient::statusChanged, this, &SpotCenter::statusChanged);
+}
+
+SpotCenter::~SpotCenter()
+{
+    blockSignals(true);
+    m_clients.clear();
+    m_pota.stop();
+    m_server.stop();
+}
+
+QList<ClusterNode> SpotCenter::suggestedNodes()
+{
+    return {{true, "W3LPL", "dxc.w3lpl.net:7373", {}}, {false, "VE7CC", "dxc.ve7cc.net:23", {}},
+            {false, "NC7J", "dxc.nc7j.com:7373", {}}, {true, "Reverse Beacon CW", "telnet.reversebeacon.net:7000", {}},
+            {false, "Reverse Beacon FT8", "telnet.reversebeacon.net:7001", {}}};
+}
+
+void SpotCenter::apply(const SpotSettings &s)
+{
+    const bool clusters = s.nodes != m_settings.nodes || s.login != m_settings.login;
+    m_settings = s;
+    if (!s.serve) {
+        m_server.stop();
+    } else if (!m_server.isRunning() || m_server.port() != s.port) {
+        m_server.start(quint16(s.port));
+    }
+    if (clusters) {
+        for (auto &c : m_clients) c->stop();
+        m_clients.clear();
+        for (const ClusterNode &n : s.nodes) {
+            const QString login = n.login.isEmpty() ? s.login : n.login;
+            if (!n.on || login.isEmpty() || !ClusterClient::validAddress(n.address)) continue;
+            auto &c = m_clients.emplace_back(std::make_unique<ClusterClient>(n, login));
+            connect(c.get(), &ClusterClient::spotReceived, this, &SpotCenter::receive);
+            connect(c.get(), &ClusterClient::lineReceived, this, [this, p = c.get()](const QByteArray &l) { receiveLine(p, l); });
+            connect(c.get(), &ClusterClient::statusChanged, this, &SpotCenter::statusChanged);
+            c->start();
+        }
+    }
+    if (s.pota) {
+        m_pota.start();
+    } else {
+        m_pota.stop();
+    }
+    emit statusChanged();
+}
+
+void SpotCenter::offer(const QList<CwSpot> &spots)
+{
+    // Only stations calling CQ: the rest are in a contact, and may be the other half of it.
+    QList<CwSpot> l = spots;
+    l.removeIf([this](const CwSpot &s) { return !s.cq || (m_settings.listedOnly && !s.known); });
+    m_server.offer(l);
+}
+
+void SpotCenter::receive(const ClusterSpot &s)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - m_cleaned > 60000) {
+        m_cleaned = now;
+        m_seen.removeIf([now](auto i) { return now - i.value() > kRepeat; });
+        m_recent.removeIf([now](auto i) { return now - i->heardMs > kRecent; });
+    }
+    ClusterSpot kept = s;
+    kept.heardMs = now;
+    ClusterSpot &r = m_recent[s.call + QString::number(s.hz / 1000)];
+    if (!r.pota || s.pota) r = kept;            // the park is worth keeping
+    else r.heardMs = now;
+
+    // Clusters repeat each other. Machines also hear one station many times over, so those are
+    // passed on once per kilohertz and 10 minutes. What people send is kept, with its comment.
+    const QByteArray call = s.call.toLatin1();
+    const auto key = [&](qint64 khz) {
+        return s.pota      ? "pota " + call + ' ' + QByteArray::number(khz) + s.comment.toUtf8()
+               : s.skimmer ? "rbn " + call + ' ' + QByteArray::number(khz)
+                           : s.spotter.toLatin1() + ' ' + call + ' ' + QByteArray::number(khz) + s.comment.toUtf8();
+    };
+    const qint64 khz = (s.hz + 500) / 1000;
+    for (qint64 k : {khz - 1, khz, khz + 1}) {          // reports of one signal differ a little
+        const auto old = m_seen.constFind(key(k));
+        if (old != m_seen.constEnd() && now - *old < kRepeat) return;
+    }
+    m_seen.insert(key(khz), now);
+    m_server.relay(s.line);
+}
+
+void SpotCenter::receiveLine(const ClusterClient *from, const QByteArray &line)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (line.startsWith("WCY de") || line.startsWith("WWV de") || line.startsWith("To ALL de")) {
+        const auto old = m_seen.constFind(line);
+        if (old != m_seen.constEnd() && now - *old < kRepeat) return;
+        m_seen.insert(line, now);
+        m_server.relay(line);
+    } else if (now < m_replyUntil && from == commandCluster()) {
+        m_server.relay(line);                   // the answer to a command
+    }
+}
+
+ClusterClient *SpotCenter::commandCluster() const
+{
+    for (const auto &c : m_clients) if (c->isReady() && c->takesCommands()) return c.get();
+    return nullptr;
+}
+
+void SpotCenter::command(const QByteArray &text)
+{
+    ClusterClient *c = commandCluster();
+    if (!c) {
+        m_server.relay("No DX cluster is connected to take that.");
+        return;
+    }
+    m_replyUntil = QDateTime::currentMSecsSinceEpoch() + kReply;
+    c->send(text);
+}
+
+void SpotCenter::joined(QTcpSocket *logger)
+{
+    // Park activators are only passed on when they change, so a new logger needs the current ones.
+    for (const ClusterSpot &s : recent()) if (s.pota) m_server.relay(s.line, logger);
+}
+
+QList<ClusterSpot> SpotCenter::recent() const
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QList<ClusterSpot> l;
+    for (const ClusterSpot &s : m_recent) if (now - s.heardMs <= kRecent) l.push_back(s);
+    std::sort(l.begin(), l.end(), [](auto &a, auto &b) { return a.heardMs > b.heardMs; });
+    return l;
+}
+
+QString SpotCenter::serverStatus() const
+{
+    if (!m_settings.serve) return {};
+    if (!m_server.isRunning()) return tr("Port in use, try another");
+    const QStringList users = m_server.users();
+    return users.isEmpty() ? tr("Waiting for the logger") : tr("Connected: %1").arg(users.join(", "));
+}
+
+QString SpotCenter::nodeStatus(const QString &name) const
+{
+    for (const auto &c : m_clients) if (c->name() == name) return c->status();
+    return {};
+}
