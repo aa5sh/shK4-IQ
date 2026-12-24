@@ -1,38 +1,63 @@
 # shK4-IQ
 
-A macOS panadapter and waterfall for the Elecraft K4, fed by live I/Q from
-[K4-IQ](https://github.com/worldwidedx/K4-IQ) running on the radio, with CAT over the K4's TCP port 9200.
-Qt 6 / C++20, written to stay portable to Windows and Linux. Only macOS has been built so far.
+A Mac panadapter, receiver and CW skimmer for the Elecraft K4. It takes live I/Q straight from the radio, through
+[K4-IQ](https://github.com/worldwidedx/K4-IQ), and stays in step with it over CAT.
 
-## Build
+![An 80 meter evening: a voice on 3.860 MHz with noise reduction on](docs/images/voice.png)
 
-    brew install qt cmake ninja qtkeychain fftw
-    cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew
-    cmake --build build
-    open build/shK4-IQ.app
+- **See the band:** spectrum and waterfall for both receivers, in S units, with clicks that land exactly on a signal
+- **Hear it better:** four noise reduction methods, two noise blankers, automatic and manual notches, a CW peak filter
+- **Run the radio:** tuning, bands, mode, filter, A/B, split, RIT and XIT, kept in sync with the K4's own controls
+- **Find stations:** a skimmer that decodes all the CW in the span, DX clusters, Parks on the Air, alerts, and a feed
+  for your logger
+- **Record the whole span** and play it back later, tuning around as if it were live
 
-`qtkeychain` is optional and enables **Remember** for the password.
+This is an independent project, not affiliated with Elecraft. What is planned is in the [roadmap](ROADMAP.md).
 
-DeepFilterNet is optional and built separately, from source, in a minute or two:
+## Quick start
 
-    brew install rust
-    tools/build_deepfilter.sh
-    cmake -S . -B build && cmake --build build
+You need:
 
-### Make a Mac app to pass on
+- a K4 with [K4-IQ](https://github.com/worldwidedx/K4-IQ) installed. Its own README says which radios it supports.
+- an Apple silicon Mac with macOS 27.2 or later, on the same network as the radio, preferably both by cable
 
-    brew install onnxruntime
-    SIGN_IDENTITY='Developer ID Application: Name (TEAMID)' NOTARY_PROFILE='profile-name' ./scripts/release-macos.sh
+**1. Get the app.** If there is a disk image under [Releases](https://github.com/aa5sh/shK4-IQ/releases), open it and drag
+shK4-IQ to Applications. Otherwise [build it](#build).
 
-This builds and tests a release, bundles every library with its license, signs the app, has Apple notarize it and leaves
-a disk image in `dist/`. Add `--no-notarize` for a trial that sends nothing to Apple. The result needs an Apple silicon
-Mac, if built on one, with the macOS version that Homebrew's libraries were built for or later: at present 27.2. The
-license is the GPL, so whoever gets the app must be able to get its source code too.
+**2. Set up the K4.** Under **Fn → IQ**:
+
+1. In **Setup → Access / Password**, set a password. Note the Ethernet address shown there. On Wi-Fi,
+   use the K4's Wi-Fi address instead.
+2. Back on the main IQ screen, choose **MAIN**, **192 kS/s** and **24 bit**. 24 bit matters: in 16 bit, strong signals
+   can overload the stream and show up as ghosts elsewhere on the band.
+3. Tap **Enable stream**. To have it on whenever the radio starts, turn on **Setup → Stream at boot** and tap **Apply**.
+
+**3. Connect.** Close any other I/Q viewer, since the radio accepts one at a time. In the app, click **Setup…**, enter the
+radio's address and the password, and click **Connect**. When macOS asks about devices on your local network, allow it.
+Tick **Connect when the app opens** to skip this step from now on.
+
+**4. Listen.** Choose **MAIN** at the left of the audio strip, raise the volume next to it, and turn down the K4's own AF
+gain. Then double-click a signal to tune there: a dotted green line shows where you will land. On a noisy voice, try
+**RNNoise** under **NR** with the slider at about a quarter.
+
+**5. Find CW stations.** Click **CW skimmer**. After some seconds callsigns appear above their signals. Double-click one to
+tune to it.
+
+![The CW skimmer naming the stations of a simulated band](docs/images/cw-skimmer.png)
+
+*The skimmer on a simulated band. Cyan calls are in the Super Check Partial database.*
+
+### If something is wrong
+
+| What you see | What to do |
+| --- | --- |
+| It does not connect | Check that K4-IQ says **Ready**, that no other viewer is connected, and the address. In System Settings → Privacy & Security → Local Network, shK4-IQ must be on |
+| **OVERLOAD** above the spectrum, or ghosts of strong signals | Set K4-IQ to **24 bit** and tap **Apply** |
+| SUB shows only flat noise | Click **SUB** in the app, which turns on the K4's sub receiver and its panadapter. K4-IQ needs both, and **Both** as its receivers |
+| No sound | Check **Mute**, the volume, that the strip does not say **Audio off**, and **Sound output** under **Setup…** |
+| A spectrum but no frequency or S units | CAT is off. Tick **Read and tune the VFOs (CAT)** in **Setup…**, port 9200 |
 
 ## Use
-
-On the K4, set a password under **Fn → IQ → Setup → Access / Password**, then tap **Enable stream**. In the app,
-click **Setup…** and enter the radio's address and that password. The radio accepts one IQ client at a time, so close other viewers.
 
 - **Wheel over the spectrum or waterfall** tunes that receiver's VFO in the K4's own tuning step, shown in its panel.
 - Pinch or ⌘ + wheel (Ctrl on Windows and Linux) zooms, drag or horizontal scroll pans, **Full span** resets.
@@ -45,7 +70,6 @@ click **Setup…** and enter the radio's address and that password. The radio ac
 - Levels read in S units (S9 = -73 dBm, 6 dB per unit). The app matches the I/Q level to the K4's S-meter over CAT a
   second or so after connecting, for each receiver. Without CAT the scale is relative dB. Each point covers one FFT
   bin, so noise reads lower on the spectrum than on the S-meter, which adds up the whole filter.
-
 - **OVERLOAD** above a spectrum means that K4-IQ is clipping the samples, which puts ghosts of strong signals elsewhere
   in the span. On the K4, under **Fn → IQ**, set **Sample format** to **24 bit** and tap **Apply**. That leaves 18 dB more
   room and takes 9.2 instead of 6.1 Mbps per receiver at 192 kS/s. **16-bit gain** at **Low** also works, without the
@@ -97,7 +121,7 @@ S-meter. **Play…** opens a recording and the app works on it as if it were liv
 blankers and skimmer. Tune, click and change mode or filter as usual, anywhere in the recorded span. **As recorded** goes
 back to where the radio was at the time, and **Back to live** reconnects.
 
-- Files go to `Music/shK4-IQ`. At 192 kS/s and 16 bits, one receiver takes about 46 MB a minute and both take 92 MB.
+- Files go to `Music/shK4-IQ`. At 192 kS/s and 24 bits, one receiver takes about 69 MB a minute and both take 138 MB.
   Recording stops by itself when less than 2 GB is left on the disk.
 - Stations heard in a recording are never sent to your logger.
 - The K4 sends no I/Q while transmitting. Such pauses are shortened to a second.
@@ -139,11 +163,40 @@ to `localhost:7300`. Only programs on the same computer can connect.
 - **Filter** tab: choose bands, modes and the continents spots are reported from, and leave out callsigns or spotters.
   `*` stands for any characters and `?` for one. `W1AW` also covers `W1AW/4`, `W1AW/KH6` and so on. *Only from spotters*
   with the prefixes of your area shows what can be heard near you.
-- **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there. While the app is in the
-  background macOS shows a notification with the same offer. That needs a signed app and your permission.
-- **Show on the spectrum** also names cluster spots (violet) park activators (green) and wanted stations (gold) above their frequencies.
+- **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there.
+  While the app is in the background macOS shows a notification with the same offer. That needs a signed app and your
+  permission.
+- **Show on the spectrum** also names cluster spots (violet), park activators (green) and wanted stations (gold) above
+  their frequencies.
 - Most clusters allow one connection per login. If another program uses the same cluster, give this one a login such as
   `YOURCALL-2`.
+
+## Build
+
+Qt 6 and C++20, written to stay portable to Windows and Linux. Only macOS has been built so far.
+
+    brew install qt cmake ninja qtkeychain fftw
+    cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew
+    cmake --build build
+    open build/shK4-IQ.app
+
+`qtkeychain` is optional and enables **Remember** for the password.
+
+DeepFilterNet is optional and built separately, from source, in a minute or two:
+
+    brew install rust
+    tools/build_deepfilter.sh
+    cmake -S . -B build && cmake --build build
+
+### Make a Mac app to pass on
+
+    brew install onnxruntime
+    SIGN_IDENTITY='Developer ID Application: Name (TEAMID)' NOTARY_PROFILE='profile-name' ./scripts/release-macos.sh
+
+This builds and tests a release, bundles every library with its license, signs the app, has Apple notarize it and leaves
+a disk image in `dist/`. Add `--no-notarize` for a trial that sends nothing to Apple. The result needs an Apple silicon
+Mac, if built on one, with the macOS version that Homebrew's libraries were built for or later: at present 27.2. The
+license is the GPL, so whoever gets the app must be able to get its source code too.
 
 ## Develop without the radio
 
