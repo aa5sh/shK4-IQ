@@ -256,6 +256,7 @@ void PanadapterWidget::addRow(const SpectrumRowPtr &row)
                     || m_row->db.size() != row->db.size();
     m_row = row;
     m_sinceRow.start();
+    m_clipped += .04f * (row->clipped - m_clipped);
     if (!m_clock.isValid()) m_clock.start();
 
     // Noise floor: 40th percentile, which strong signals barely move.
@@ -496,10 +497,18 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
 
         p.setFont(font());
         p.setPen(QColor(225, 233, 243));
-        p.drawText(QRect(72, 0, width() - 80, kTop), Qt::AlignVCenter,
-                   tr("%1 MHz    %2 kS/s    %3 bit    span %4 kHz")
+        const QString about = tr("%1 MHz    %2 kS/s    %3 bit    span %4 kHz")
                        .arg(formatHz(double(m_row->centerHz))).arg(m_row->rate / 1000).arg(m_row->bits)
-                       .arg(m_viewSpan / 1000, 0, 'f', m_viewSpan < 20000 ? 1 : 0));
+                       .arg(m_viewSpan / 1000, 0, 'f', m_viewSpan < 20000 ? 1 : 0);
+        p.drawText(QRect(72, 0, width() - 80, kTop), Qt::AlignVCenter, about);
+        if (overloaded()) {
+            const QString warning = m_row->bits == 16 ? tr("OVERLOAD: set K4-IQ to 24 bit") : tr("OVERLOAD");
+            const int w = p.fontMetrics().horizontalAdvance(warning) + 14;
+            const QRect box(72 + p.fontMetrics().horizontalAdvance(about) + 20, 3, w, kTop - 6);
+            p.fillRect(box, QColor(190, 40, 50));
+            p.setPen(Qt::white);
+            p.drawText(box, Qt::AlignCenter, warning);
+        }
         if (m_cursor && QRect(trace.topLeft(), fall.bottomRight()).contains(m_cursor->toPoint())) {
             const double hz = hzAt(m_cursor->x());
             const int k = std::clamp(int((hz - edge) / bin), 0, n - 1);

@@ -23,6 +23,7 @@ void SpectrumAnalyzer::reset()
     m_input.clear();
     m_power.assign(m_window.size(), 0.f);
     m_averaged = m_sinceRow = 0;
+    m_clips = 0;
 }
 
 void SpectrumAnalyzer::process(const IqFrame &f, const Sink &sink)
@@ -34,6 +35,7 @@ void SpectrumAnalyzer::process(const IqFrame &f, const Sink &sink)
     } else if (f.discontinuity) {
         m_input.clear();
     }
+    m_clips += f.clips;
     m_input.insert(m_input.end(), f.samples.begin(), f.samples.end());
 
     const int n = m_fft.size();
@@ -56,6 +58,8 @@ void SpectrumAnalyzer::process(const IqFrame &f, const Sink &sink)
         row->bits = f.bits;
         row->rate = m_rate;
         row->centerHz = m_center;
+        row->clipped = float(m_clips) / float(2 * perRow);
+        m_clips = 0;
         row->db.resize(size_t(n));
         const float k = float(m_norm / m_averaged);
         for (int i = 0; i < n; ++i)     // FFT order to low..high

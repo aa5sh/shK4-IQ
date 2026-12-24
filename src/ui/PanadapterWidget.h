@@ -62,6 +62,9 @@ public:
     void setIdleText(const QString &text);
     void showFullSpan();
     void clear();
+    // The stream arrives clipped badly enough to put false signals on the spectrum.
+    // A few clips, as from static crashes, are harmless.
+    bool overloaded() const { return isLive() && m_clipped > .005f; }
     bool isLive() const { return m_sinceRow.isValid() && m_sinceRow.elapsed() < 1200; }
     QSize minimumSizeHint() const override { return {480, 180}; }
 
@@ -138,6 +141,7 @@ private:
     QList<SpotLabel> m_spots;
     std::vector<std::pair<QRectF, qint64>> m_spotBoxes;     // as last drawn
     QElapsedTimer m_sinceRow, m_clock;
+    float m_clipped = 0;                // over about the last second
     int m_tuneMode = 0, m_listenMode = 0;
     std::optional<QPointF> m_cursor;
     std::optional<double> m_dragHz;

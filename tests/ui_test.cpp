@@ -63,6 +63,21 @@ private slots:
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
     }
+    void warnsOfOverload()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        const auto feed = [&w](float share, int rows) {
+            auto r = std::make_shared<SpectrumRow>(*row(14080000));
+            r->clipped = share;
+            for (int i = 0; i < rows; ++i) w.addRow(r);
+        };
+        feed(.0004f, 90);               // static crashes
+        QVERIFY(!w.overloaded());
+        feed(.05f, 30);
+        QVERIFY(w.overloaded());
+        feed(0, 90);
+        QVERIFY(!w.overloaded());
+    }
     void clicksSnapToSignals()
     {
         PanadapterWidget w("MAIN", Qt::green);

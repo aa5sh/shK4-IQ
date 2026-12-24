@@ -8,6 +8,7 @@ struct SpectrumRow {
     int bits = 0;
     int rate = 0;
     qint64 centerHz = 0;
+    float clipped = 0;          // share of the I and Q values the radio had to clip
     std::vector<float> db;      // low to high frequency; 0 dB = amplitude 1.0
 
     double binHz() const { return double(rate) / double(db.size()); }
@@ -33,4 +34,5 @@ private:
     std::vector<std::complex<float>> m_input, m_work;
     int m_rate = 0, m_averaged = 0, m_sinceRow = 0;
     qint64 m_center = 0;
+    quint32 m_clips = 0;
 };

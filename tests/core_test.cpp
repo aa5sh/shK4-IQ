@@ -62,6 +62,7 @@ private slots:
         f.rate = 192000;
         f.centerHz = 14080000;
         f.samples.resize(65536);
+        f.clips = 128;
         for (size_t i = 0; i < f.samples.size(); ++i) {
             const double a = 2 * std::numbers::pi * -30000. * double(i) / f.rate;
             f.samples[i] = {float(.1 * std::cos(a)), float(.1 * std::sin(a))};
@@ -69,6 +70,8 @@ private slots:
         SpectrumAnalyzer a(4096, 30);
         std::vector<SpectrumRowPtr> rows;
         a.process(f, [&](const SpectrumRowPtr &r) { rows.push_back(r); });
+        QCOMPARE(rows[0]->clipped, .01f);   // of the 12800 values in a row
+        QCOMPARE(rows[1]->clipped, 0.f);
         QCOMPARE(rows.size(), 9);       // 31 half-overlapped windows * 2048 / 6400 per row
         QVERIFY(std::abs(peakHz(*rows[0]) - 14050000) < 1);
         QVERIFY(std::abs(*std::max_element(rows[0]->db.begin(), rows[0]->db.end()) + 20) < .1);
