@@ -66,6 +66,16 @@ private slots:
             QTRY_COMPARE(b.shownHz(), 21030000);
             QCOMPARE(a.shownHz(), 7205000);
 
+            // A wanted station: the banner tunes the chosen VFO, B, and goes away.
+            auto *go = button(w, "Tune there");
+            QVERIFY(!go->isVisible());
+            emit w.findChild<SpotCenter *>()->wantedHeard({"3Y0J", "up 2", 21025000});
+            QVERIFY(go->isVisible());
+            go->click();
+            QTRY_COMPARE(b.shownHz(), 21025000);
+            QVERIFY(!go->isVisible());
+            QCOMPARE(a.shownHz(), 7205000);
+
             // Over the spectrum: the radio's own step, 10 Hz
             auto &pan = *w.findChild<PanadapterWidget *>("MAIN");
             QTRY_VERIFY(pan.isLive());
@@ -84,7 +94,7 @@ private slots:
             QCOMPARE(a.shownHz(), 7204970);
             QTest::qWait(1500);
             QCOMPARE(a.shownHz(), 7204970);
-            QCOMPARE(b.shownHz(), 21030000);
+            QCOMPARE(b.shownHz(), 21025000);
 
             auto *sub = button(w, "SUB");
             auto &second = *w.findChild<PanadapterWidget *>("SUB");
@@ -112,7 +122,7 @@ private slots:
         }
         const QSettings saved(dir.filePath("t.ini"), QSettings::IniFormat);
         QCOMPARE(saved.value("bands/A40").toLongLong(), 7204970);
-        QCOMPARE(saved.value("bands/B15").toLongLong(), 21030000);
+        QCOMPARE(saved.value("bands/B15").toLongLong(), 21025000);
         {
             MainWindow again(dir.filePath("t.ini"));    // no password: waits to be told
             again.show();

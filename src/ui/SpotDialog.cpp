@@ -1,5 +1,7 @@
 #include "ui/SpotDialog.h"
+#include "net/Bands.h"
 #include <QCheckBox>
+#include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -8,6 +10,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QTableWidget>
 
 namespace {
@@ -17,8 +20,15 @@ enum Column { Name, Address, Login, Status, Columns };
 SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m_center(center)
 {
     setWindowTitle(tr("Spots"));
-    resize(720, 480);
-    auto *column = new QVBoxLayout(this);
+    resize(760, 540);
+    auto *all = new QVBoxLayout(this);
+    auto *tabs = new QTabWidget;
+    all->addWidget(tabs, 1);
+    auto *sources = new QWidget;
+    auto *column = new QVBoxLayout(sources);
+    tabs->addTab(sources, tr("Sources"));
+    tabs->addTab(buildFilter(), tr("Filter"));
+    tabs->addTab(buildAlerts(), tr("Alerts"));
 
     auto *out = new QGroupBox(tr("To your logger"));
     m_serve = new QCheckBox(tr("Act as a DX cluster for a logger on this computer"));
@@ -87,7 +97,7 @@ SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m
     bottom->addWidget(m_problem, 1);
     bottom->addWidget(close);
     bottom->addWidget(apply);
-    column->addLayout(bottom);
+    all->addLayout(bottom);
 
     connect(add, &QPushButton::clicked, this, [this] {
         addRow({true, tr("New cluster"), "host:7300", {}});
@@ -98,6 +108,62 @@ SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m
     connect(close, &QPushButton::clicked, this, &QWidget::hide);
     connect(apply, &QPushButton::clicked, this, &SpotDialog::accepted);
     connect(center, &SpotCenter::statusChanged, this, &SpotDialog::showStatus);
+}
+
+QWidget *SpotDialog::buildFilter()
+{
+    auto *w = new QWidget;
+    auto *form = new QFormLayout(w);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setVerticalSpacing(12);
+    const auto boxes = [&](const QString &label, const QStringList &names, QList<QCheckBox *> &into) {
+        auto *row = new QHBoxLayout;
+        for (const QString &n : names) row->addWidget(into.emplaceBack(new QCheckBox(n)));
+        row->addStretch();
+        form->addRow(label, row);
+    };
+    QStringList bands;
+    for (const Band &b : kBands) bands += b.name;
+    boxes(tr("Bands"), bands + QStringList{tr("Other")}, m_bands);
+    boxes(tr("Modes"), {tr("CW"), tr("Digital"), tr("Voice")}, m_modes);
+    boxes(tr("Spotted from"), {tr("N America"), tr("S America"), tr("Europe"), tr("Africa"), tr("Asia"), tr("Oceania")}, m_continents);
+    const auto list = [&](const QString &label, const QString &example, const QString &tip) {
+        auto *e = new QLineEdit;
+        e->setPlaceholderText(example);
+        e->setToolTip(tip);
+        e->setClearButtonEnabled(true);
+        form->addRow(label, e);
+        return e;
+    };
+    m_calls = list(tr("Leave out calls"), tr("such as W1AW, K2D, DL*"), tr("Stations you do not want to see, heard by anyone"));
+    m_spotters = list(tr("Leave out spotters"), tr("such as DL8LAS, UA*"), tr("Whatever these stations or skimmers report"));
+    m_onlySpotters = list(tr("Only from spotters"), tr("everyone, or such as W5*, K5*, N5*"),
+                          tr("Leave empty for everyone. To see what can be heard near you, enter the prefixes of your area."));
+    auto *hint = new QLabel(tr("* stands for any characters and ? for one. Separate entries with commas or spaces. A callsign also covers\n"
+                               "its portable forms: W1AW matches W1AW/4 and W1AW/KH6. The filter applies to your logger, the spectrum\n"
+                               "and the alerts. The spotter's location does not matter for park activators."));
+    form->addRow(hint);
+    form->addRow(m_counts = new QLabel);
+    return w;
+}
+
+QWidget *SpotDialog::buildAlerts()
+{
+    auto *w = new QWidget;
+    auto *form = new QFormLayout(w);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setVerticalSpacing(12);
+    m_wanted = new QLineEdit;
+    m_wanted->setPlaceholderText(tr("such as 3Y0J, VP8*, US-0346"));
+    m_wanted->setClearButtonEnabled(true);
+    m_sound = new QCheckBox(tr("Play the system alert sound"));
+    form->addRow(tr("Tell me about"), m_wanted);
+    form->addRow(QString(), m_sound);
+    form->addRow(new QLabel(tr("Callsigns, prefixes and parks, with * and ? as in the filter. When one is spotted, or heard by your skimmer,\n"
+                               "a banner in the main window offers to tune there. Each station is announced once per band every half hour.\n"
+                               "Your own callsign works too, and tells you who hears you.\n\n"
+                               "What the filter leaves out is not announced.")));
+    return w;
 }
 
 void SpotDialog::addRow(const ClusterNode &n)
@@ -121,6 +187,17 @@ void SpotDialog::fill(const SpotSettings &v)
     m_login->setText(v.login);
     m_pota->setChecked(v.pota);
     m_onSpectrum->setChecked(v.onSpectrum);
+    const auto tick = [](const QList<QCheckBox *> &boxes, int off) {
+        for (int i = 0; i < boxes.size(); ++i) boxes[i]->setChecked(!(off >> i & 1));
+    };
+    tick(m_bands, v.filter.bandsOff);
+    tick(m_modes, v.filter.modesOff);
+    tick(m_continents, v.filter.continentsOff);
+    m_calls->setText(v.filter.calls.join(", "));
+    m_spotters->setText(v.filter.spotters.join(", "));
+    m_onlySpotters->setText(v.filter.onlySpotters.join(", "));
+    m_wanted->setText(v.wanted.join(", "));
+    m_sound->setChecked(v.alertSound);
     m_nodes->setRowCount(0);
     for (const ClusterNode &n : v.nodes) addRow(n);
     m_problem->clear();
@@ -136,6 +213,19 @@ void SpotDialog::accepted()
     v.login = m_login->text().trimmed().toUpper();
     v.pota = m_pota->isChecked();
     v.onSpectrum = m_onSpectrum->isChecked();
+    const auto off = [](const QList<QCheckBox *> &boxes) {
+        int bits = 0;
+        for (int i = 0; i < boxes.size(); ++i) if (!boxes[i]->isChecked()) bits |= 1 << i;
+        return bits;
+    };
+    v.filter.bandsOff = off(m_bands);
+    v.filter.modesOff = off(m_modes);
+    v.filter.continentsOff = off(m_continents);
+    v.filter.calls = SpotFilter::readList(m_calls->text());
+    v.filter.spotters = SpotFilter::readList(m_spotters->text());
+    v.filter.onlySpotters = SpotFilter::readList(m_onlySpotters->text());
+    v.wanted = SpotFilter::readList(m_wanted->text());
+    v.alertSound = m_sound->isChecked();
     QString problem;
     for (int r = 0; r < m_nodes->rowCount(); ++r) {
         const auto text = [&](int c) { return m_nodes->item(r, c)->text().trimmed(); };
@@ -156,6 +246,7 @@ void SpotDialog::showStatus()
 {
     m_serverStatus->setText(m_center->serverStatus());
     m_potaStatus->setText(m_center->potaStatus());
+    m_counts->setText(tr("Since the app opened: %1 reports let through, %2 left out").arg(m_center->passed()).arg(m_center->heldBack()));
     for (int r = 0; r < m_nodes->rowCount(); ++r)
         m_nodes->item(r, Status)->setText(m_center->nodeStatus(m_nodes->item(r, Name)->text().trimmed()));
 }
@@ -169,6 +260,14 @@ SpotSettings SpotDialog::load(const QSettings &s)
     v.login = s.value("spotLogin").toString();
     v.pota = s.value("spotPota", false).toBool();
     v.onSpectrum = s.value("spotOnSpectrum", false).toBool();
+    v.filter.bandsOff = s.value("spotBandsOff").toInt();
+    v.filter.modesOff = s.value("spotModesOff").toInt();
+    v.filter.continentsOff = s.value("spotContinentsOff").toInt();
+    v.filter.calls = SpotFilter::readList(s.value("spotExcludeCalls").toString());
+    v.filter.spotters = SpotFilter::readList(s.value("spotExcludeSpotters").toString());
+    v.filter.onlySpotters = SpotFilter::readList(s.value("spotOnlySpotters").toString());
+    v.wanted = SpotFilter::readList(s.value("spotWanted").toString());
+    v.alertSound = s.value("spotAlertSound", true).toBool();
     for (const QString &line : s.value("spotNodes").toStringList()) {
         const QStringList f = line.split('|');
         if (f.size() == 4) v.nodes.push_back({f[0] == "1", f[1], f[2], f[3]});
@@ -184,6 +283,14 @@ void SpotDialog::save(QSettings &s, const SpotSettings &v)
     s.setValue("spotLogin", v.login);
     s.setValue("spotPota", v.pota);
     s.setValue("spotOnSpectrum", v.onSpectrum);
+    s.setValue("spotBandsOff", v.filter.bandsOff);
+    s.setValue("spotModesOff", v.filter.modesOff);
+    s.setValue("spotContinentsOff", v.filter.continentsOff);
+    s.setValue("spotExcludeCalls", v.filter.calls.join(' '));
+    s.setValue("spotExcludeSpotters", v.filter.spotters.join(' '));
+    s.setValue("spotOnlySpotters", v.filter.onlySpotters.join(' '));
+    s.setValue("spotWanted", v.wanted.join(' '));
+    s.setValue("spotAlertSound", v.alertSound);
     QStringList nodes;
     for (const ClusterNode &n : v.nodes)
         nodes += QStringList{n.on ? "1" : "0", QString(n.name).remove('|'), QString(n.address).remove('|'), QString(n.login).remove('|')}.join('|');

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.10.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.11.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,6 +60,7 @@ add_library(k4core STATIC
   src/net/CatClient.cpp src/net/CatClient.h
   src/net/IqRecording.cpp src/net/IqRecording.h
   src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
+  src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h
   src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
   src/dsp/Fft.h
   src/dsp/Demodulator.cpp src/dsp/ToneFilters.cpp src/dsp/Demodulator.h
@@ -109,7 +110,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
   src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
-  src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/Bands.h
+  src/ui/VfoPanel.cpp src/ui/VfoPanel.h
   ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
 if(Qt6Keychain_FOUND)

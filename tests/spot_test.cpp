@@ -156,6 +156,94 @@ private slots:
         QTRY_VERIFY(people.got.endsWith("bye\r\n"));
         QCOMPARE(logger.state(), QAbstractSocket::ConnectedState);
     }
+    void filterMatchesCallsAndPlaces()
+    {
+        const auto hit = [](const char *pattern, const char *call) { return SpotFilter::matches({pattern}, call); };
+        for (const char *c : {"W1AW", "W1AW/4", "W1AW/0", "W1AW/KH6", "W1AW/4KY", "KP4/W1AW", "W1AW/P"}) QVERIFY2(hit("W1AW", c), c);
+        for (const char *c : {"W1AWX", "KW1AW", "W1A"}) QVERIFY2(!hit("W1AW", c), c);
+        QVERIFY(hit("W1AW/*", "W1AW/4") && !hit("W1AW/*", "W1AW"));
+        QVERIFY(hit("K?D", "K2D") && !hit("K?D", "K22D") && hit("*AW*", "W1AW/4") && hit("KH6*", "W1AW/KH6"));
+        QVERIFY(hit("W3LPL", "W3LPL-#") && hit("DL8*", "DL8LAS-#") && !hit("M*", "W1AW/M"));
+        QCOMPARE(SpotFilter::readList(" w1aw, k2d;K2D\nvp8* "), (QStringList{"W1AW", "K2D", "VP8*"}));
+        QVERIFY(SpotFilter::matchesPark({"US-03*"}, "POTA US-0346 CW") && !SpotFilter::matchesPark({"US-0346"}, "POTA US-03461 CW"));
+        QVERIFY(!SpotFilter::matchesPark({"CW"}, "POTA US-0346 CW"));
+
+        const QStringList names{"NA", "SA", "EU", "AF", "AS", "OC"};
+        const std::pair<const char *, const char *> places[] = {{"W3LPL-#", "NA"}, {"AA5SH", "NA"}, {"VE7CC", "NA"}, {"KH6LC", "OC"}, {"KP4AA", "NA"},
+            {"KL7RA", "NA"}, {"XE2X", "NA"}, {"PY2ABC", "SA"}, {"LU1AA", "SA"}, {"PJ2T", "SA"}, {"PJ7AA", "NA"}, {"DL8LAS-#", "EU"}, {"G4ABC", "EU"},
+            {"2E0ABC", "EU"}, {"EA5AA", "EU"}, {"EA8AA", "AF"}, {"RA3AA", "EU"}, {"RA9AA", "AS"}, {"R9AB", "AS"}, {"UA0ZK", "AS"}, {"UR5AA", "EU"}, {"JA1ABC", "AS"},
+            {"BH4AA", "AS"}, {"VU2AA", "AS"}, {"A71AA", "AS"}, {"4X1AA", "AS"}, {"5B4AA", "AS"}, {"ZS6AA", "AF"}, {"3B8CF", "AF"}, {"3D2AA", "OC"}, {"CT3AA", "AF"},
+            {"CT1AA", "EU"}, {"VK4CT", "OC"}, {"ZL2AA", "OC"}, {"DU1AA", "OC"}, {"YB1AA", "OC"}, {"9M2AA", "AS"}, {"9M6AA", "OC"}, {"DL/AA5SH", "EU"},
+            {"AA5SH/KH6", "OC"}, {"W1AW/4", "NA"}, {"SV9AA", "EU"}, {"TF4X", "EU"}, {"HB9DCO", "EU"}, {"FY5KE", "SA"}, {"FK8AA", "OC"}, {"9A1AA", "EU"}};
+        for (auto [call, where] : places) QVERIFY2(names.value(SpotFilter::continentOf(call)) == where, call);
+        QCOMPARE(SpotFilter::continentOf("AA5SH/MM"), -1);
+
+        const auto mode = [](double khz, const char *comment) { ClusterSpot s; s.hz = qRound64(khz * 1000); s.comment = comment; return SpotFilter::modeOf(s); };
+        QCOMPARE(mode(14025, "CW    23 dB  25 WPM  CQ"), SpotMode::Cw);
+        QCOMPARE(mode(14074, "FT8 -10 dB"), SpotMode::Digital);
+        QCOMPARE(mode(14035, "RTTY"), SpotMode::Digital);
+        QCOMPARE(mode(7030, "tnx QSO"), SpotMode::Cw);
+        QCOMPARE(mode(14074, ""), SpotMode::Digital);
+        QCOMPARE(mode(14250, "59 in TX"), SpotMode::Voice);
+        QCOMPARE(mode(50313, ""), SpotMode::Digital);
+        QCOMPARE(mode(144200, ""), SpotMode::Unknown);
+    }
+    void filterAndAlerts()
+    {
+        SpotCenter center;
+        SpotSettings v;
+        v.serve = true;
+        v.port = freePort();
+        v.filter.calls = {"W1AW"};
+        v.filter.spotters = {"K9BAD"};
+        v.filter.continentsOff = 1 << 2;                // Europe
+        v.wanted = {"3Y0J", "US-0346"};
+        center.apply(v);
+        Logger logger(v.port, "AA5SH");
+        QTRY_VERIFY(logger.got.contains("Hello"));
+        QSignalSpy alerts(&center, &SpotCenter::wantedHeard);
+        const auto spot = [&](const char *line) {
+            ClusterSpot s;
+            QVERIFY(ClusterClient::parse(line, s));
+            center.receive(s);
+        };
+        spot("DX de K1ABC:     14045.0  W1AW/4       CW                             1234Z");
+        spot("DX de K9BAD:     14025.0  3Y0J         nonsense                       1234Z");
+        spot("DX de DL8LAS-#:  14025.0  3Y0J         CW    11 dB  25 WPM  CQ        1234Z");
+        QCOMPARE(center.heldBack(), 3);
+        QVERIFY(center.recent().isEmpty() && alerts.isEmpty());
+        // The report left out must not count as a repeat of this one.
+        spot("DX de W3LPL-#:   14025.0  3Y0J         CW    23 dB  25 WPM  CQ        1234Z");
+        spot("DX de K3LR-#:    14025.1  3Y0J         CW    20 dB  25 WPM  CQ        1234Z");
+        QTRY_VERIFY(logger.got.contains("W3LPL"));
+        QCOMPARE(alerts.size(), 1);
+        QCOMPARE(alerts[0][0].value<WantedSpot>().hz, 14025000);
+        spot("DX de W3LPL-#:   21025.0  3Y0J         CW    23 dB  25 WPM  CQ        1234Z");
+        QCOMPARE(alerts.size(), 2);                     // another band
+        ClusterSpot park;
+        park.hz = 7032000; park.call = park.spotter = "DL1ABC"; park.comment = "POTA US-0346 CW"; park.pota = true; park.line = "DX de DL1ABC: park";
+        center.receive(park);
+        QCOMPARE(alerts.size(), 3);
+        QTRY_VERIFY(logger.got.contains("park"));       // whoever reported it
+        QVERIFY(!logger.got.contains("W1AW") && !logger.got.contains("DL8LAS") && !logger.got.contains("K9BAD"));
+
+        // The skimmer's own: filtered the same way, and announced also when not calling CQ.
+        CwSpot a, b;
+        a.hz = 10110000; a.call = "3Y0J"; a.active = a.known = true;
+        b.hz = 10112000; b.call = "W1AW/0"; b.active = b.known = b.cq = true;
+        center.offer({a, b});
+        QCOMPARE(alerts.size(), 4);
+        center.offer({a, b});
+        QCOMPARE(alerts.size(), 4);
+        // Changing the filter also clears what is already on the spectrum.
+        QCOMPARE(center.recent().size(), 3);
+        v.filter.bandsOff = 1 << 7;                     // 15 m
+        v.filter.modesOff = 0;
+        center.apply(v);
+        QCOMPARE(center.recent().size(), 2);
+        QTest::qWait(100);
+        QVERIFY(!logger.got.contains("W1AW"));
+    }
     void sendsOnlyStationsCallingCq()
     {
         SpotCenter center;

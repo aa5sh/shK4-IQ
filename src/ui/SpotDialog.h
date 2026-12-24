@@ -20,6 +20,8 @@ public:
 signals:
     void saved();
 private:
+    QWidget *buildFilter();
+    QWidget *buildAlerts();
     void accepted();
     void addRow(const ClusterNode &n);
     void showStatus();
@@ -29,4 +31,8 @@ private:
     QLineEdit *m_login;
     QTableWidget *m_nodes;
     QLabel *m_serverStatus, *m_potaStatus, *m_problem;
+    QList<QCheckBox *> m_bands, m_modes, m_continents;      // ticked = let through
+    QLineEdit *m_calls, *m_spotters, *m_onlySpotters, *m_wanted;
+    QCheckBox *m_sound;
+    QLabel *m_counts;
 };

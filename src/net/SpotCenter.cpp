@@ -1,9 +1,10 @@
 #include "net/SpotCenter.h"
+#include "net/Bands.h"
 #include <QDateTime>
 #include <algorithm>
 
 namespace {
-constexpr qint64 kRepeat = 10 * 60000, kRecent = 15 * 60000, kReply = 20000;
+constexpr qint64 kRepeat = 10 * 60000, kRecent = 15 * 60000, kReply = 20000, kAlertAgain = 30 * 60000;
 }
 
 SpotCenter::SpotCenter(QObject *parent) : QObject(parent)
@@ -64,7 +65,12 @@ void SpotCenter::offer(const QList<CwSpot> &spots)
 {
     // Only stations calling CQ: the rest are in a contact, and may be the other half of it.
     QList<CwSpot> l = spots;
-    l.removeIf([this](const CwSpot &s) { return !s.cq || (m_settings.listedOnly && !s.known); });
+    l.removeIf([this](const CwSpot &s) {
+        return s.call.isEmpty() || (m_settings.listedOnly && !s.known) || !m_settings.filter.passes(s.call, s.hz, SpotMode::Cw); });
+    for (const CwSpot &s : l)
+        if (s.active && SpotFilter::matches(m_settings.wanted, s.call))
+            alert({s.call, tr("CW %1 dB, heard by your skimmer").arg(s.snrDb), s.hz});
+    l.removeIf([](const CwSpot &s) { return !s.cq; });
     m_server.offer(l);
 }
 
@@ -75,7 +81,15 @@ void SpotCenter::receive(const ClusterSpot &s)
         m_cleaned = now;
         m_seen.removeIf([now](auto i) { return now - i.value() > kRepeat; });
         m_recent.removeIf([now](auto i) { return now - i->heardMs > kRecent; });
+        m_alerted.removeIf([now](auto i) { return now - i.value() > kAlertAgain; });
     }
+    // First of all, so that a report left out does not count as heard already.
+    if (!m_settings.filter.passes(s)) {
+        ++m_heldBack;
+        return;
+    }
+    ++m_passed;
+    if (isWanted(s)) alert({s.call, tr("%1, spotted by %2").arg(s.comment.simplified(), s.spotter), s.hz});
     ClusterSpot kept = s;
     kept.heardMs = now;
     ClusterSpot &r = m_recent[s.call + QString::number(s.hz / 1000)];
@@ -97,6 +111,20 @@ void SpotCenter::receive(const ClusterSpot &s)
     }
     m_seen.insert(key(khz), now);
     m_server.relay(s.line);
+}
+
+bool SpotCenter::isWanted(const ClusterSpot &s) const
+{
+    return SpotFilter::matches(m_settings.wanted, s.call) || SpotFilter::matchesPark(m_settings.wanted, s.comment);
+}
+
+void SpotCenter::alert(const WantedSpot &spot)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    qint64 &last = m_alerted[spot.call + ' ' + QString::number(bandOf(spot.hz))];
+    if (last && now - last < kAlertAgain) return;
+    last = now;
+    emit wantedHeard(spot);
 }
 
 void SpotCenter::receiveLine(const ClusterClient *from, const QByteArray &line)
@@ -139,7 +167,7 @@ QList<ClusterSpot> SpotCenter::recent() const
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     QList<ClusterSpot> l;
-    for (const ClusterSpot &s : m_recent) if (now - s.heardMs <= kRecent) l.push_back(s);
+    for (const ClusterSpot &s : m_recent) if (now - s.heardMs <= kRecent && m_settings.filter.passes(s)) l.push_back(s);
     std::sort(l.begin(), l.end(), [](auto &a, auto &b) { return a.heardMs > b.heardMs; });
     return l;
 }

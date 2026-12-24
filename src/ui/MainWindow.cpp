@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -49,6 +50,7 @@ QPushButton *toggle(const QString &text, const QString &tip)
 const char *kStyle = R"(
 #central { background: #0d1524; }
 #strip, #playback { background: #131e32; border: 1px solid #26344d; border-radius: 8px; }
+#alert { background: #5a4310; border: 1px solid #ffc94d; border-radius: 8px; }
 #central QLabel { color: #e4ebf5; }
 #central QLabel#dim { color: #93a5c1; }
 #central QPushButton { background: #1f2d47; color: #c9d6ea; border: 1px solid #1f2d47; border-radius: 6px; padding: 4px 10px; }
@@ -79,6 +81,43 @@ MainWindow::MainWindow(const QString &settingsFile)
     buildSetup();
     buildDisplay();
     column->addWidget(buildHeader());
+    m_alertBar = new QWidget;
+    {
+        auto *margin = new QVBoxLayout(m_alertBar);
+        margin->setContentsMargins(10, 8, 10, 0);
+        auto *frame = new QFrame;
+        frame->setObjectName("alert");
+        margin->addWidget(frame);
+        auto *l = new QHBoxLayout(frame);
+        l->setContentsMargins(12, 6, 10, 6);
+        m_alertText = new QLabel;
+        m_alertText->setTextFormat(Qt::PlainText);
+        auto *go = new QPushButton(tr("Tune there")), *close = new QPushButton(tr("Dismiss"));
+        l->addWidget(m_alertText, 1);
+        l->addWidget(go);
+        l->addWidget(close);
+        const auto next = [this] {
+            if (!m_alerts.isEmpty()) m_alerts.removeFirst();
+            showAlert();
+        };
+        connect(close, &QPushButton::clicked, this, next);
+        connect(go, &QPushButton::clicked, this, [this, next] {
+            if (!m_alerts.isEmpty() && tune(m_activeVfo, m_alerts.first().hz)) next();
+        });
+        m_alertTimer.setSingleShot(true);
+        m_alertTimer.setInterval(3 * 60000);
+        connect(&m_alertTimer, &QTimer::timeout, this, [this] { m_alerts.clear(); showAlert(); });
+        connect(&m_spots, &SpotCenter::wantedHeard, this, [this](const WantedSpot &s) {
+            m_alerts.prepend(s);
+            if (m_alerts.size() > 10) m_alerts.removeLast();
+            m_alertTimer.start();
+            showAlert();
+            if (m_spots.settings().alertSound) QApplication::beep();
+            QApplication::alert(this);
+        });
+        m_alertBar->hide();
+    }
+    column->addWidget(m_alertBar);
     m_audioStrip = buildAudioStrip();
     column->addWidget(m_audioStrip);
     column->addWidget(buildPlaybackBar());
@@ -885,6 +924,16 @@ void MainWindow::showSpots()
     m_spotDialog->activateWindow();
 }
 
+void MainWindow::showAlert()
+{
+    m_alertBar->setVisible(!m_alerts.isEmpty());
+    if (m_alerts.isEmpty()) return m_alertTimer.stop();
+    const WantedSpot &s = m_alerts.first();
+    QString text = tr("%1 on %2 kHz: %3").arg(s.call, QString::number(double(s.hz) / 1000, 'f', 1), s.detail);
+    if (m_alerts.size() > 1) text += tr("   (%1 more)").arg(m_alerts.size() - 1);
+    m_alertText->setText(text);
+}
+
 void MainWindow::labelSpots()
 {
     QList<SpotLabel> labels;
@@ -895,7 +944,7 @@ void MainWindow::labelSpots()
             if (receiverFor(s.hz) < 0) continue;
             // Not a second time what is already named there.
             if (std::any_of(labels.begin(), labels.end(), [&s](auto &l) { return l.text == s.call && std::abs(l.hz - s.hz) < 1500; })) continue;
-            labels.push_back({s.hz, s.call, s.pota ? QColor(130, 220, 130) : QColor(200, 165, 255)});
+            labels.push_back({s.hz, s.call, m_spots.isWanted(s) ? QColor(255, 201, 77) : s.pota ? QColor(130, 220, 130) : QColor(200, 165, 255)});
         }
     for (auto *p : m_pan) p->setSpots(labels);
 }

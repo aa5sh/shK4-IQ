@@ -1,9 +1,11 @@
 #include "ui/SpotDialog.h"
+#include <QTabWidget>
+#include <QCheckBox>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
-#include "ui/Bands.h"
+#include "net/Bands.h"
 #include "ui/PanadapterWidget.h"
 #include "ui/VfoPanel.h"
 #include <QSignalSpy>
@@ -77,7 +79,12 @@ private slots:
         button("Save and connect")->click();
         QCOMPARE(saved.size(), 0);
         QVERIFY(center.settings().nodes.isEmpty());
-        for (auto *e : d.findChildren<QLineEdit *>()) if (e->placeholderText() == "Your callsign") e->setText("aa5sh");
+        for (auto *e : d.findChildren<QLineEdit *>()) {
+            if (e->placeholderText() == "Your callsign") e->setText("aa5sh");
+            if (e->placeholderText().contains("W1AW")) e->setText("w1aw, dl*");
+            if (e->placeholderText().contains("3Y0J")) e->setText("vp8*");
+        }
+        for (auto *c : d.findChildren<QCheckBox *>()) if (c->text() == "160" || c->text() == "Digital" || c->text() == "Europe") c->click();
         button("Save and connect")->click();
         QCOMPARE(saved.size(), 1);
         QCOMPARE(center.settings().login, "AA5SH");
@@ -90,12 +97,26 @@ private slots:
         SpotDialog::save(s, center.settings());
         QCOMPARE(SpotDialog::load(s).nodes, v.nodes);
         QCOMPARE(SpotDialog::load(s).login, "AA5SH");
+        SpotFilter want;
+        want.bandsOff = 1;
+        want.modesOff = 2;
+        want.continentsOff = 4;
+        want.calls = {"W1AW", "DL*"};
+        QVERIFY(center.settings().filter == want);
+        QVERIFY(SpotDialog::load(s).filter == want);
+        QCOMPARE(SpotDialog::load(s).wanted, QStringList("VP8*"));
+        d.fill(SpotDialog::load(s));
+        button("Save and connect")->click();
+        QVERIFY(center.settings().filter == want);
         if (qEnvironmentVariableIsSet("GRAB_SPOTS")) {
             SpotSettings first;
             first.nodes = SpotCenter::suggestedNodes();
             first.serve = first.pota = true;
             d.fill(first);
-            QVERIFY(d.grab().save(qEnvironmentVariable("GRAB_SPOTS")));
+            for (int tab = 0; tab < 3; ++tab) {
+                d.findChild<QTabWidget *>()->setCurrentIndex(tab);
+                QVERIFY(d.grab().save(qEnvironmentVariable("GRAB_SPOTS") + QString::number(tab) + ".png"));
+            }
         }
     }
     void clickingACallsignUsesItsFrequency()

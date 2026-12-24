@@ -24,6 +24,8 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Tune with the wheel over the spectrum (S)**, in the radio's own step
 - [x] **SUB button (S):** sub receiver and its panadapter together
 - [x] **Band buttons (S):** each returns to the last frequency used there
+- [ ] **Sync with the K4 (M)**, in place of Follow K4: change the mode and the filter's width and shift in the app and the
+      radio follows, as well as the other way round
 - [ ] **Snap to signal (S):** a click near a CW signal lands exactly on it
 - [ ] **Drag the filter edges (M)** to change the K4's width and shift
 - [ ] **Mode, A/B, split and RIT controls (M)**
@@ -41,8 +43,9 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 ## 4. Skimmer and spots
 
-- [ ] **Spot filters (M):** by band, mode, and where the spotter is
-- [ ] **Alerts (M):** a sound or notification for chosen calls, prefixes or parks
+- [x] **Spot filters (M):** by band, mode, callsign, spotter, and where the spotter is
+- [x] **Alerts (M):** a sound and a banner for chosen calls, prefixes or parks
+- [ ] **Notifications while the app is in the background (S)**, once it is signed
 - [ ] **Highlight what is needed (L):** new country, band or mode, from an exported log
 - [ ] **Who hears me (S):** Reverse Beacon reports of your own call
 - [ ] **Decoded text for the station being listened to (S)**, in a line under the spectrum

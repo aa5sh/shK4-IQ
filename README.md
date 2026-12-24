@@ -113,7 +113,11 @@ to `localhost:7300`. Only programs on the same computer can connect.
 - **Commands and spots you send from the logger** go to the first connected cluster in the list that takes them.
 - **Only cyan calls** applies to the skimmer: it sends just the calls in Super Check Partial, which keeps out most wrong
   copies. Turn it off for park activators, who are often not listed.
-- **Show on the spectrum** also names cluster spots (violet) and park activators (green) above their frequencies.
+- **Filter** tab: choose bands, modes and the continents spots are reported from, and leave out callsigns or spotters.
+  `*` stands for any characters and `?` for one. `W1AW` also covers `W1AW/4`, `W1AW/KH6` and so on. *Only from spotters*
+  with the prefixes of your area shows what can be heard near you.
+- **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there.
+- **Show on the spectrum** also names cluster spots (violet) park activators (green) and wanted stations (gold) above their frequencies.
 - Most clusters allow one connection per login. If another program uses the same cluster, give this one a login such as
   `YOURCALL-2`.
 

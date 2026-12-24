@@ -8,7 +8,7 @@
 #include "ui/PanadapterWidget.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
-#include "ui/Bands.h"
+#include "net/Bands.h"
 #include "ui/VfoPanel.h"
 #include <QMainWindow>
 #include <QMediaDevices>
@@ -90,6 +90,7 @@ private:
     int receiverFor(qint64 hz) const;   // whose span holds it; -1 if neither
     bool tune(int channel, qint64 hz);
     void showSpots();
+    void showAlert();
     void labelSpots();
     QString certKey() const;
     void loadPassword();
@@ -133,7 +134,11 @@ private:
     QSplitter *m_split;
     PanadapterWidget *m_pan[2];
     SkimmerPanel *m_skimmer;
-    SpotCenter m_spots;
+    SpotCenter m_spots{this};
+    QList<WantedSpot> m_alerts;        // newest first, until seen
+    QWidget *m_alertBar;
+    QLabel *m_alertText;
+    QTimer m_alertTimer;
     SpotDialog *m_spotDialog = nullptr;
     QList<CwSpot> m_heard;              // by the skimmer
     QTimer m_labelTimer;
