@@ -214,14 +214,15 @@ void CwSkimmer::retire(int rx)
 void CwSkimmer::publish()
 {
     QList<CwSpot> spots;
-    for (const Track &t : m_tracks) {
+    for (Track &t : m_tracks) {
         CwSpot s;
         s.hz = std::lround(t.hz / 10) * 10;
         s.call = t.calls.call();
         s.cq = t.calls.callingCq();
         s.text = t.text.trimmed();
         s.active = t.active;
-        s.wpm = t.filter ? t.filter->wpm() : 0;
+        if (const int now = t.filter && t.active ? t.filter->wpm() : 0) t.wpm = now;
+        s.wpm = t.wpm;
         s.snrDb = int(std::lround(t.snrDb));
         s.heardMs = t.heardMs;
         spots.push_back(s);

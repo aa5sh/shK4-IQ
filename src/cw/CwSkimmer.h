@@ -56,6 +56,7 @@ private:
         std::vector<float> pending;
         bool active = true, busy = false, finishing = false;
         double fed = 0;                 // seconds of audio since the start
+        int wpm = 0;                    // the last good reading
         int letters = 0, dull = 0;      // dull: E, I, S, H, T, which noise decodes to
         CallTracker calls;
         QString text;

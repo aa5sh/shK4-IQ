@@ -69,11 +69,23 @@ void SkimChannel::process(const C *x, size_t n, double offsetHz, std::vector<flo
 
 void SkimChannel::key(float a)
 {
+    // Follows fading while the station sends, and holds through its pauses,
+    // or it would sink until noise looked like keying.
+    if (a > m_peak) m_peak += (a - m_peak) / (.01f * float(m_audioRate));
+    else if (m_down || m_run < m_audioRate / 2) m_peak -= m_peak / (3.f * float(m_audioRate));
+    else m_peak -= m_peak / (60.f * float(m_audioRate));
+    if (m_peak > 1.6f * m_peakBefore) {         // a signal rose out of what was timed so far
+        m_marks.clear();
+        m_gaps.clear();
+        m_peakBefore = m_peak;
+    }
+    m_peakBefore = std::max(m_peakBefore - m_peakBefore / (10.f * float(m_audioRate)), m_peak);
+
     m_smooth += (a - m_smooth) / (.007f * float(m_audioRate));
     ++m_run;
-    const bool down = m_smooth > (m_down ? .4f : .55f) * m_level;
+    const bool down = m_smooth > (m_down ? .4f : .55f) * m_peak;
     if (down == m_down) return;
-    if (m_run > m_audioRate / 70 && m_run < m_audioRate / 2) {      // 14 ms to half a second
+    if (m_run > m_audioRate / 70 && m_run < m_audioRate * 4 / 5) {      // 14 ms to 0.8 s
         auto &list = m_down ? m_marks : m_gaps;
         list.push_back(m_run);
         if (list.size() > 60) list.pop_front();
@@ -85,18 +97,34 @@ void SkimChannel::key(float a)
 int SkimChannel::wpm() const
 {
     if (m_marks.size() < 12 || m_gaps.size() < 12) return 0;
-    // Dots and the gaps inside letters are both one unit long. Filtering
-    // lengthens one and shortens the other, so their mean is right.
-    const auto shortest = [](const std::deque<int> &d) {
-        std::vector<int> v(d.begin(), d.end());
-        std::sort(v.begin(), v.end());
-        const double limit = 1.8 * v[v.size() * 3 / 10];
-        double sum = 0;
-        int n = 0;
-        for (int x : v) if (x < limit) { sum += x; ++n; }
-        return sum / n;
+    // The unit that best explains everything heard: marks of one and three
+    // units, gaps of one, three and more. Filtering lengthens the marks and
+    // shortens the gaps by the same amount, so that is fitted too.
+    const auto one = [](double length, double unit) {
+        const double d = (length - unit) / (.3 * unit);
+        return 1 / (1 + d * d * d * d);
     };
-    const double unit = (shortest(m_marks) + shortest(m_gaps)) / 2 / m_audioRate;
-    const int wpm = int(std::lround(1.2 / unit));
-    return wpm >= 5 && wpm <= 60 ? wpm : 0;
+    const auto three = [](double length, double unit) {             // by hand, long ones vary more
+        const double d = (length - 3 * unit) / (.6 * unit);
+        return 1 / (1 + d * d * d * d);
+    };
+    double bestScore = 0, best = 0;
+    for (double unit = 1.2 / 50 * m_audioRate; unit < 1.2 / 7 * m_audioRate; unit *= 1.02) {
+        for (double longer = -.2; longer <= .41; longer += .1) {
+            const double b = longer * unit;
+            double marks = 0, score = 0;
+            for (int m : m_marks) marks += std::max(one(m - b, unit), three(m - b, unit));
+            for (int g : m_gaps)
+                score += g > 5 * unit ? .5 : std::max(one(g + b, unit), three(g + b, unit));
+            // Dots alone also look like dashes sent three times as fast; the real dashes then fit nothing.
+            if (marks < .65 * double(m_marks.size())) continue;
+            score += marks;
+            if (score > bestScore) {
+                bestScore = score;
+                best = unit;
+            }
+        }
+    }
+    if (bestScore < .7 * double(m_marks.size() + m_gaps.size())) return 0;      // not steady keying
+    return int(std::lround(1.2 * m_audioRate / best));
 }

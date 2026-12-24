@@ -138,6 +138,40 @@ private slots:
         for (const char *c : {"AA5SH", "AA5SH/P", "G/AA5SH"}) QVERIFY2(s.contains(c), c);
         for (const char *c : {"AA5S", "N5CS/P", "", "#"}) QVERIFY2(!s.contains(c), c);
     }
+    void timesTheKeying_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<double>("wpm");
+        QTest::addColumn<double>("pause");
+        QTest::newRow("slow") << "CQ CQ DE AA5SH AA5SH K" << 14. << 1.;
+        QTest::newRow("fast") << "CQ CQ DE AA5SH AA5SH K" << 38. << 1.;
+        QTest::newRow("many dashes") << "CQ TEST K1MO K1MO" << 22. << 1.;
+        QTest::newRow("many dots") << "CQ DE 5H5EE 5H5EE" << 22. << 1.;
+        QTest::newRow("long pauses") << "CQ DE OK2XYZ OK2XYZ K" << 22. << 10.;
+    }
+    void timesTheKeying()
+    {
+        QFETCH(QString, text);
+        QFETCH(double, wpm);
+        QFETCH(double, pause);
+        Band band(36, 48000);
+        for (double at = 4; at < 34;) {         // noise before, between and after
+            const auto k = keying(text.toStdString(), wpm, at + .1, at);
+            addTone(band.x, band.kRate, 5000, band.amplitude(14), k);
+            at = k.back().second + pause;
+        }
+        SkimChannel channel(band.kRate, 3200, CwDecoder::kToneHz);
+        std::vector<float> audio;
+        int readings = 0;
+        for (size_t at = 0; at + 4800 <= band.x.size(); at += 4800) {
+            channel.process(&band.x[at], 4800, 5000, audio);
+            const int got = channel.wpm();
+            if (double(at) / band.kRate < 5 || !got) continue;
+            ++readings;
+            QVERIFY2(std::abs(got - wpm) <= 1 + .05 * wpm, qPrintable(QString("%1 at %2 s").arg(got).arg(double(at) / band.kRate)));
+        }
+        QVERIFY2(readings > 150, qPrintable(QString::number(readings)));
+    }
     void decodesFromTheStartAfterAPause()
     {
         SkimmerSettings s;
