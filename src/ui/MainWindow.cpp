@@ -483,9 +483,25 @@ void MainWindow::buildDisplay()
     m_plan->setToolTip(tr("A strip under the frequencies with the CW, digital and phone segments.\n"
                           "It shows how the bands are used, not what your license allows."));
     connect(m_plan, &QCheckBox::toggled, this, &MainWindow::applyDisplay);
+    m_times = new QCheckBox(tr("Times on the waterfall (UTC)"));
+    connect(m_times, &QCheckBox::toggled, this, &MainWindow::applyDisplay);
+    m_peaks = new QComboBox;
+    m_peaks->setToolTip(tr("A second line at the highest level each frequency has reached"));
+    m_peaks->addItem(tr("Off"), 0);
+    for (int s : {5, 30}) m_peaks->addItem(tr("%1 seconds").arg(s), s);
+    m_peaks->addItem(tr("Until cleared"), DisplaySettings::kForever);
+    connect(m_peaks, &QComboBox::currentIndexChanged, this, &MainWindow::applyDisplay);
+    auto *clearPeaks = new QPushButton(tr("Clear peaks"));
+    clearPeaks->setToolTip(tr("Start the peak line again from the present trace"));
+    connect(clearPeaks, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->clearPeaks(); });
+    auto *peaks = new QHBoxLayout;
+    peaks->addWidget(m_peaks, 1);
+    peaks->addWidget(clearPeaks);
     auto *form = new QFormLayout(m_display);
     form->addRow(QString(), m_snap);
     form->addRow(QString(), m_plan);
+    form->addRow(QString(), m_times);
+    form->addRow(tr("Peak hold"), peaks);
     form->addRow(tr("Waterfall colors"), m_theme);
     form->addRow(tr("FFT size"), m_fftSize);
     form->addRow(tr("Speed"), m_speed);
@@ -1378,6 +1394,8 @@ void MainWindow::loadSettings()
     m_range->setValue(s.value("range", 60).toInt());
     m_theme->setCurrentIndex(std::max(0, m_theme->findData(s.value("theme"))));
     m_plan->setChecked(s.value("bandPlan", true).toBool());
+    m_times->setChecked(s.value("timeMarks", true).toBool());
+    m_peaks->setCurrentIndex(std::max(0, m_peaks->findData(s.value("peakHold", 0).toInt())));
     m_snap->setChecked(s.value("snap", true).toBool());
     m_showControls[0] = s.value("showControls", true).toBool();
     m_showControls[1] = s.value("showControlsFullScreen", false).toBool();
@@ -1446,6 +1464,8 @@ void MainWindow::saveSettings()
     s.setValue("range", m_range->value());
     s.setValue("theme", m_theme->currentData());
     s.setValue("bandPlan", m_plan->isChecked());
+    s.setValue("timeMarks", m_times->isChecked());
+    s.setValue("peakHold", m_peaks->currentData());
     s.setValue("snap", m_snap->isChecked());
     s.setValue("showControls", m_showControls[0]);
     s.setValue("showControlsFullScreen", m_showControls[1]);
@@ -1619,7 +1639,7 @@ void MainWindow::applyDisplay()
 {
     m_floor->setEnabled(!m_autoFloor->isChecked());
     const DisplaySettings d{m_autoFloor->isChecked(), m_floor->value(), m_range->value(), m_average->value(),
-                            m_theme->currentIndex(), m_plan->isChecked()};
+                            m_theme->currentIndex(), m_plan->isChecked(), m_peaks->currentData().toInt(), m_times->isChecked()};
     for (auto *p : m_pan) p->setDisplay(d);
 }
 

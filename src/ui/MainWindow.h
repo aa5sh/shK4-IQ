@@ -177,7 +177,8 @@ private:
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;
     qint64 m_bandHz[2][kBandCount] = {};    // where each VFO last was on each band
-    QCheckBox *m_snap, *m_plan;
+    QCheckBox *m_snap, *m_plan, *m_times;
+    QComboBox *m_peaks;
     QComboBox *m_fftSize, *m_speed, *m_theme;
     // Full screen starts with the spectrum alone; each remembers its own choice.
     QAction *m_controls = nullptr;

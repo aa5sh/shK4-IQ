@@ -58,6 +58,7 @@ void SpectrumAnalyzer::process(const IqFrame &f, const Sink &sink)
         row->bits = f.bits;
         row->rate = m_rate;
         row->centerHz = m_center;
+        row->utcMs = f.utcMs;
         row->clipped = float(m_clips) / float(2 * perRow);
         m_clips = 0;
         row->db.resize(size_t(n));

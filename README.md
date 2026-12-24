@@ -79,6 +79,10 @@ tune to it.
 - The strip under the frequencies shows where CW, digital modes and phone are found in the US. Phone starts where the
   FCC's rules let it; the digital segments follow the ARRL band plan and the usual FT8 and FT4 frequencies. It shows how
   the bands are used, not what your license allows. **Band plan (US)** under **Display** turns it off.
+- UTC times stand beside the waterfall, and pointing at it shows when that signal was heard. In a recording they are the
+  times it was made. **Times on the waterfall** under **Display** turns them off.
+- **Peak hold** under **Display** adds a line at the highest level each frequency has reached, for 5 or 30 seconds or
+  until you press **Clear peaks**. It starts over when the span moves.
 - **Display** has the waterfall colors, FFT size, speed and levels.
 - **Full screen** (⌃⌘F, or the green button) leaves just the VFOs and the spectrum. **Controls** (⇧⌘C) brings the band
   buttons, audio strip and status bar back, or hides them in a window too.

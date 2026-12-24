@@ -2,6 +2,7 @@
 #include "net/BandPlan.h"
 #include "dsp/SnapToSignal.h"
 #include <QMap>
+#include <QTimeZone>
 #include <QGuiApplication>
 #include <array>
 #include "net/CatClient.h"
@@ -141,6 +142,7 @@ void PanadapterWidget::clear()
 {
     m_row.reset();
     m_average.clear();
+    clearPeaks();
     m_history.clear();
     m_haveFloor = false;
     m_offsets.clear();
@@ -155,8 +157,35 @@ void PanadapterWidget::clear()
 void PanadapterWidget::setDisplay(const DisplaySettings &s)
 {
     m_display = s;
+    if (!s.peakSeconds) clearPeaks();
     rebuildWaterfall();
     update();
+}
+
+void PanadapterWidget::clearPeaks()
+{
+    m_peak.clear();
+    update();
+}
+
+// The peaks follow the trace up at once, stay for a while, and then fall back to it.
+void PanadapterWidget::holdPeaks()
+{
+    if (!m_display.peakSeconds) return;
+    const qint64 now = m_clock.elapsed();
+    if (m_peak.size() != m_average.size()) {
+        m_peak = m_average;
+        m_peakAt.assign(m_average.size(), now);
+    }
+    const float fall = .02f * float(std::min<qint64>(now - m_peakMs, 200));     // 20 dB a second
+    m_peakMs = now;
+    const qint64 hold = m_display.peakSeconds * 1000LL;
+    for (size_t i = 0; i < m_peak.size(); ++i) {
+        if (now - m_peakAt[i] > hold) m_peak[i] -= fall;
+        if (m_average[i] < m_peak[i]) continue;
+        m_peak[i] = m_average[i];
+        m_peakAt[i] = now;
+    }
 }
 
 void PanadapterWidget::setVfo(qint64 hz, std::optional<std::pair<int, int>> passband)
@@ -285,6 +314,7 @@ void PanadapterWidget::addRow(const SpectrumRowPtr &row)
 
     if (moved) {
         m_average = row->db;
+        m_peak.clear();
         setView(m_viewLow, m_fullSpan || m_viewSpan <= 0 ? 1e12 : m_viewSpan);
     } else {
         const float keep = float(m_display.averaging) / 100.f;
@@ -292,8 +322,10 @@ void PanadapterWidget::addRow(const SpectrumRowPtr &row)
             m_average[i] = keep * m_average[i] + (1 - keep) * row->db[i];
     }
 
+    holdPeaks();
+
     const size_t group = std::max<size_t>(1, row->db.size() / kMaxHistoryBins);
-    History h{row->lowEdgeHz(), row->binHz() * double(group), std::vector<quint8>(row->db.size() / group), m_clock.elapsed()};
+    History h{row->lowEdgeHz(), row->binHz() * double(group), std::vector<quint8>(row->db.size() / group), m_clock.elapsed(), row->utcMs};
     for (size_t i = 0; i < h.level.size(); ++i)
         h.level[i] = pack(*std::max_element(row->db.begin() + std::ptrdiff_t(i * group),
                                             row->db.begin() + std::ptrdiff_t((i + 1) * group)));
@@ -453,26 +485,31 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         }
 
         if (m_display.bandPlan) drawBandPlan(p);
+        if (m_display.timeMarks) drawTimes(p);
 
         // Peak of the bins under each device pixel; interpolated when zoomed in.
         const double edge = m_row->lowEdgeHz(), bin = m_row->binHz();
         const int n = int(m_average.size()), px = std::max(2, int(trace.width() * devicePixelRatioF()));
-        QPolygonF line;
-        line.reserve(px + 2);
-        for (int i = 0; i < px; ++i) {
-            const double a = (m_viewLow + m_viewSpan * i / px - edge) / bin;
-            const double b = (m_viewLow + m_viewSpan * (i + 1) / px - edge) / bin;
-            double db;
-            if (b - a < 1) {
-                const double c = std::clamp((a + b) / 2 - .5, 0., n - 1.001);
-                const size_t k = size_t(c);
-                db = m_average[k] + (c - double(k)) * (m_average[k + 1] - m_average[k]);
-            } else {
-                const int k0 = std::clamp(int(a), 0, n - 1), k1 = std::clamp(int(b), k0 + 1, n);
-                db = *std::max_element(m_average.begin() + k0, m_average.begin() + k1);
+        const auto lineOf = [&](const std::vector<float> &level) {
+            QPolygonF line;
+            line.reserve(px + 2);
+            for (int i = 0; i < px; ++i) {
+                const double a = (m_viewLow + m_viewSpan * i / px - edge) / bin;
+                const double b = (m_viewLow + m_viewSpan * (i + 1) / px - edge) / bin;
+                double db;
+                if (b - a < 1) {
+                    const double c = std::clamp((a + b) / 2 - .5, 0., n - 1.001);
+                    const size_t k = size_t(c);
+                    db = level[k] + (c - double(k)) * (level[k + 1] - level[k]);
+                } else {
+                    const int k0 = std::clamp(int(a), 0, n - 1), k1 = std::clamp(int(b), k0 + 1, n);
+                    db = *std::max_element(level.begin() + k0, level.begin() + k1);
+                }
+                line << QPointF(trace.left() + (i + .5) * trace.width() / px, yAt(db));
             }
-            line << QPointF(trace.left() + (i + .5) * trace.width() / px, yAt(db));
-        }
+            return line;
+        };
+        const QPolygonF line = lineOf(m_average);
         QPolygonF fill = line;
         fill << QPointF(trace.right() + 1, trace.bottom() + 1) << QPointF(trace.left(), trace.bottom() + 1);
         QColor body = m_color;
@@ -482,6 +519,10 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         p.drawPolygon(fill);
         p.setBrush(Qt::NoBrush);
         p.setRenderHint(QPainter::Antialiasing);
+        if (m_peak.size() == m_average.size()) {
+            p.setPen(QPen(QColor(235, 241, 248, 130), 1));
+            p.drawPolyline(lineOf(m_peak));
+        }
         p.setPen(QPen(m_color, 1));
         p.drawPolyline(line);
         p.setRenderHint(QPainter::Antialiasing, false);
@@ -534,6 +575,8 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
             p.setPen(QColor(255, 255, 255, 90));
             p.drawLine(QPointF(m_cursor->x(), trace.top()), QPointF(m_cursor->x(), fall.bottom()));
             QString text = tr("%1 MHz   %2").arg(formatHz(hz), levelText(double(m_average[size_t(k)])));
+            if (const qint64 at = m_display.timeMarks ? utcAt(m_cursor->y()) : 0)
+                text = QDateTime::fromMSecsSinceEpoch(at, QTimeZone::utc()).toString("HH:mm:ss") + "Z   " + text;
             const bool exact = QGuiApplication::keyboardModifiers() & Qt::AltModifier;
             if (const auto to = isLive() && !m_dragHz && !exact && !spotAt(*m_cursor) ? snapAt(m_cursor->x(), m_listenMode) : std::nullopt) {
                 const double x = xAt(double(*to));
@@ -552,6 +595,43 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         p.setPen(QColor(225, 233, 243));
         p.drawText(trace, Qt::AlignCenter, m_idleText);
     }
+}
+
+qint64 PanadapterWidget::utcAt(double y) const
+{
+    const QRect fall = waterfallRect();
+    const double row = (y - fall.top()) * m_waterfall.height() / fall.height();
+    return row >= 0 && row < double(m_history.size()) ? m_history[size_t(row)].utcMs : 0;
+}
+
+void PanadapterWidget::drawTimes(QPainter &p) const
+{
+    const QRect fall = waterfallRect();
+    const int rows = std::min(m_waterfall.height(), int(m_history.size())), some = std::min(rows, 200);
+    if (some < 10) return;
+    const double perPixel = double(m_waterfall.height()) / fall.height();
+    const double rowMs = double(m_history.front().utcMs - m_history[size_t(some - 1)].utcMs) / (some - 1);
+    if (rowMs <= 0) return;
+    // The closest marks that leave room to read them; 15 s is a period of FT8.
+    qint64 step = 0;
+    for (const int s : {5, 15, 30, 60, 120, 300, 600}) {
+        step = s * 1000LL;
+        if (double(step) / rowMs / perPixel >= 30) break;
+    }
+    p.save();
+    for (int i = 0; i + 1 < rows; ++i) {
+        const qint64 newer = m_history[size_t(i)].utcMs, older = m_history[size_t(i + 1)].utcMs;
+        // Not where a recording was wound or the stream was off.
+        if (!older || newer <= older || newer - older > 2000 || newer / step == older / step) continue;
+        const double y = fall.top() + (i + 1) / perPixel;
+        p.setPen(QColor(255, 255, 255, 45));
+        p.drawLine(QPointF(fall.left(), y), QPointF(fall.right(), y));
+        if (y < fall.top() + 7 || y > fall.bottom() - 6) continue;
+        const QTime t = QDateTime::fromMSecsSinceEpoch(newer - newer % step, QTimeZone::utc()).time();
+        p.setPen(kText);
+        p.drawText(QRectF(0, y - 8, kLeft - 5, 16), Qt::AlignRight | Qt::AlignVCenter, t.toString(t.second() ? ":ss" : "HH:mm"));
+    }
+    p.restore();
 }
 
 void PanadapterWidget::drawBandPlan(QPainter &p) const

@@ -8,6 +8,7 @@ struct SpectrumRow {
     int bits = 0;
     int rate = 0;
     qint64 centerHz = 0;
+    qint64 utcMs = 0;           // when it was received, ms since the epoch; 0 = unknown
     float clipped = 0;          // share of the I and Q values the radio had to clip
     std::vector<float> db;      // low to high frequency; 0 dB = amplitude 1.0
 

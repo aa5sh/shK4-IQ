@@ -5,13 +5,13 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
-#include "net/Bands.h"
 #include "net/BandPlan.h"
 #include "net/Bands.h"
 #include "ui/PanadapterWidget.h"
 #include "ui/VfoPanel.h"
 #include <QSignalSpy>
 #include <QTest>
+#include <QTimeZone>
 #include <QWheelEvent>
 
 // A panadapter that lies about frequency would tune the radio to the wrong place.
@@ -103,6 +103,94 @@ private slots:
         QVERIFY(strip(14080000, 13995000) != cw);               // outside the band there is none
         QCOMPARE(strip(14080000, 13995000), strip(14080000, 13990000));
         QCOMPARE(doubleClick(w, 646), 14099200);                // tuning is as before
+    }
+    void holdsPeaks()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);            // 192 Hz per pixel, from x = 46; the trace is 137 high
+        w.show();
+        DisplaySettings d;
+        d.averaging = 0;
+        d.autoFloor = false;
+        d.floorDb = -110;
+        const auto feed = [&w](float level, qint64 center = 14080000) {
+            auto r = std::make_shared<SpectrumRow>(*row(center));
+            for (size_t i = 3000; i < 3040; ++i) r->db[i] = level;
+            w.addRow(r);
+        };
+        // The highest point drawn over that signal, in dB. The scale's lines are fainter.
+        const auto top = [&w] {
+            const QImage i = w.grab().toImage();
+            const double k = i.width() / 1054.;
+            const int x = int((46 + 3020 * 1000 / 4096.) * k);
+            for (int y = int(29 * k); y < int(164 * k); ++y)
+                if (qGray(i.pixel(x, y)) > 48) return -50 - (y / k - 28) / 137 * 60;
+            return -110.;
+        };
+        w.setDisplay(d);
+        feed(-60);
+        QVERIFY(std::abs(top() + 60) < 2);
+        feed(-90);
+        QVERIFY(std::abs(top() + 90) < 2);          // off: gone with the signal
+
+        d.peakSeconds = 1;
+        w.setDisplay(d);
+        feed(-60);
+        feed(-90);
+        QVERIFY(std::abs(top() + 60) < 2);
+        QTest::qWait(1100);
+        for (int i = 0; i < 12; ++i) { feed(-90); QTest::qWait(30); }
+        QVERIFY2(top() < -63 && top() > -89, qPrintable(QString::number(top())));     // falling
+        for (int i = 0; i < 12; ++i) { feed(-90); QTest::qWait(150); }
+        QVERIFY(std::abs(top() + 90) < 2);          // and no lower than the trace
+
+        d.peakSeconds = DisplaySettings::kForever;
+        w.setDisplay(d);
+        feed(-60);
+        feed(-90);
+        QTest::qWait(300);
+        feed(-90);
+        QVERIFY(std::abs(top() + 60) < 2);
+        w.clearPeaks();
+        feed(-90);
+        QVERIFY(std::abs(top() + 90) < 2);
+        feed(-60);
+        feed(-90, 14090000);                        // another place, other signals
+        QVERIFY(std::abs(top() + 90) < 2);
+    }
+    void marksTimes()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 600);
+        w.show();
+        DisplaySettings d;
+        d.timeMarks = true;
+        w.setDisplay(d);
+        const qint64 end = QDateTime({2026, 12, 24}, {14, 5, 2}, QTimeZone::utc()).toMSecsSinceEpoch();
+        for (int i = 599; i >= 0; --i) {                        // 20 seconds of 30 rows a second
+            auto r = std::make_shared<SpectrumRow>(*row(14080000));
+            r->utcMs = end - i * 1000 / 30;
+            w.addRow(r);
+        }
+        const QImage image = w.grab().toImage();
+        const double k = image.width() / 1054.;
+        const int top = 28 + (600 - 48) * 2 / 5 + 20;
+        QCOMPARE(w.utcAt(top + .1), end);
+        QCOMPARE(w.utcAt(top - 3), 0);
+        // One line at each 5, 15 or 30 seconds, where utcAt says that time is.
+        QList<int> lines;
+        const QRgb plain = image.pixel(int(700 * k), int(top * k) + 3);
+        for (int y = int(top * k) + 3; y < std::min(image.height() - int(5 * k), int(top * k) + 598); ++y)
+            if (image.pixel(int(700 * k), y) != plain) lines += y;
+        QVERIFY(!lines.isEmpty());
+        for (int y : lines) {
+            const qint64 off = w.utcAt(y / k) % 5000;
+            QVERIFY2(off < 120 || off > 4880, qPrintable(QString::number(off)));
+        }
+        w.clear();
+        for (int i = 0; i < 100; ++i) w.addRow(row(14080000));  // the time is not known
+        QCOMPARE(w.utcAt(top + .1), 0);
+        w.grab();
     }
     void warnsOfOverload()
     {

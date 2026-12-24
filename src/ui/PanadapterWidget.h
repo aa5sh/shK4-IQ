@@ -23,6 +23,9 @@ struct DisplaySettings {
     int averaging = 60;         // trace smoothing, 0..95 %
     int theme = 0;              // waterfall colors, see themes()
     bool bandPlan = false;      // a strip under the frequencies, see kBandPlan
+    int peakSeconds = 0;        // how long the peak line stays before it falls; 0 = no line
+    bool timeMarks = false;     // UTC beside the waterfall
+    static constexpr int kForever = 1 << 30;
 };
 
 // Spectrum trace above a waterfall for one receiver.
@@ -64,6 +67,9 @@ public:
     std::optional<double> dbmOffset() const { return m_dbmOffset; }
     void setIdleText(const QString &text);
     void showFullSpan();
+    void clearPeaks();
+    // When the waterfall row at y was received, ms since the epoch; 0 = not known.
+    qint64 utcAt(double y) const;
     void clear();
     // The stream arrives clipped badly enough to put false signals on the spectrum.
     // A few clips, as from static crashes, are harmless.
@@ -94,7 +100,7 @@ protected:
 private:
     // Waterfall history is kept in frequency terms, so zooming and retuning
     // redraw the past correctly. Levels are packed to a byte to save memory.
-    struct History { double lowEdgeHz, binHz; std::vector<quint8> level; qint64 ms; };
+    struct History { double lowEdgeHz, binHz; std::vector<quint8> level; qint64 ms, utcMs; };
 
     void drawSpots(QPainter &p);
     void drawTones(QPainter &p) const;
@@ -108,6 +114,8 @@ private:
     QRect waterfallRect() const;
     int axisHeight() const;             // between them: the frequencies, and the band plan
     void drawBandPlan(QPainter &p) const;
+    void drawTimes(QPainter &p) const;
+    void holdPeaks();
     double hzAt(double x) const;
     double xAt(double hz) const;
     void setView(double low, double span);
@@ -126,6 +134,9 @@ private:
     DisplaySettings m_display;
     SpectrumRowPtr m_row;
     std::vector<float> m_average;
+    std::vector<float> m_peak;          // the highest the trace has been, empty when not wanted
+    std::vector<qint64> m_peakAt;       // and when, by m_clock
+    qint64 m_peakMs = 0;
     std::deque<History> m_history;      // newest first
     QImage m_waterfall;                 // ring buffer of device-pixel rows
     int m_head = 0;
