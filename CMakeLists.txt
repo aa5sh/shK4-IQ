@@ -1,0 +1,108 @@
+cmake_minimum_required(VERSION 3.21)
+project(shK4IQ VERSION 0.2.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
+endif()
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Multimedia Network Widgets)
+find_package(Qt6Keychain QUIET)   # optional: enables "Remember password"
+
+# RNNoise (BSD). Weights are a binary resource instead of 75 MB of C source.
+add_library(rnnoise STATIC
+  third_party/rnnoise/src/denoise.c third_party/rnnoise/src/rnn.c third_party/rnnoise/src/nnet.c
+  third_party/rnnoise/src/nnet_default.c third_party/rnnoise/src/celt_lpc.c
+  third_party/rnnoise/src/kiss_fft.c third_party/rnnoise/src/pitch.c
+  third_party/rnnoise/src/parse_lpcnet_weights.c third_party/rnnoise/src/rnnoise_data.c
+  third_party/rnnoise/src/rnnoise_tables.c)
+target_include_directories(rnnoise PUBLIC third_party/rnnoise/include PRIVATE third_party/rnnoise/src)
+target_compile_definitions(rnnoise PRIVATE USE_WEIGHTS_FILE)
+
+# libspecbleach (LGPL-2.1), only if FFTW (GPL) is installed.
+option(ENABLE_SPECBLEACH "Include the SpecBleach noise reducer" ON)
+find_path(FFTW3_INCLUDE fftw3.h)
+find_library(FFTW3F_LIBRARY fftw3f)
+if(ENABLE_SPECBLEACH AND FFTW3_INCLUDE AND FFTW3F_LIBRARY)
+  file(GLOB_RECURSE SPECBLEACH_SOURCES CONFIGURE_DEPENDS third_party/libspecbleach/src/*.c)
+  add_library(specbleach STATIC ${SPECBLEACH_SOURCES})
+  target_include_directories(specbleach PUBLIC third_party/libspecbleach/include
+    PRIVATE third_party/libspecbleach/src ${FFTW3_INCLUDE})
+  target_link_libraries(specbleach PRIVATE ${FFTW3F_LIBRARY})
+endif()
+foreach(lib rnnoise specbleach)
+  if(TARGET ${lib})
+    set_target_properties(${lib} PROPERTIES AUTOMOC OFF)
+    target_compile_options(${lib} PRIVATE -w -O3)
+  endif()
+endforeach()
+
+# Everything that does not need a GUI, so it can be tested headless.
+add_library(k4core STATIC
+  src/net/IqProtocol.cpp src/net/IqProtocol.h
+  src/net/ScramClient.cpp src/net/ScramClient.h
+  src/net/IqClient.cpp src/net/IqClient.h
+  src/net/CatClient.cpp src/net/CatClient.h
+  src/dsp/Fft.h
+  src/dsp/Demodulator.cpp src/dsp/Demodulator.h
+  src/dsp/NoiseReducer.cpp src/dsp/NoiseReducer.h
+  src/dsp/AudioChain.cpp src/dsp/AudioChain.h
+  src/audio/AudioEngine.cpp src/audio/AudioEngine.h
+  src/dsp/SpectrumAnalyzer.cpp src/dsp/SpectrumAnalyzer.h
+  src/dsp/SpectrumEngine.h)
+target_include_directories(k4core PUBLIC src)
+target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE rnnoise)
+qt_add_resources(k4core "rnnoise_weights" PREFIX "/rnnoise" BASE third_party/rnnoise
+  FILES third_party/rnnoise/weights.bin)
+if(TARGET specbleach)
+  target_link_libraries(k4core PRIVATE specbleach)
+  target_compile_definitions(k4core PRIVATE HAVE_SPECBLEACH)
+endif()
+if(NOT MSVC)
+  target_compile_options(k4core PRIVATE -Wall -Wextra)
+endif()
+
+add_executable(shK4-IQ WIN32 MACOSX_BUNDLE
+  src/main.cpp
+  src/ui/MainWindow.cpp src/ui/MainWindow.h
+  src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h)
+target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
+if(Qt6Keychain_FOUND)
+  target_link_libraries(shK4-IQ PRIVATE Qt6Keychain::Qt6Keychain)
+  target_compile_definitions(shK4-IQ PRIVATE HAVE_KEYCHAIN)
+endif()
+set_target_properties(shK4-IQ PROPERTIES
+  MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/cmake/Info.plist.in
+  MACOSX_BUNDLE_GUI_IDENTIFIER com.aa5sh.shk4iq
+  MACOSX_BUNDLE_BUNDLE_NAME shK4-IQ
+  MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+  MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+
+include(CTest)
+if(BUILD_TESTING)
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_executable(core_test tests/core_test.cpp)
+  target_link_libraries(core_test PRIVATE k4core Qt6::Test)
+  target_compile_definitions(core_test PRIVATE
+    PYTHON="${Python3_EXECUTABLE}" K4SIM="${PROJECT_SOURCE_DIR}/tools/k4sim.py")
+  # One CTest entry per case, so "ctest -j8" runs the slow network cases together.
+  foreach(case scramMatchesRfc7677 scramRejectsWeakParameters decodesAllWidths
+      toneLandsOnFrequencyAndLevel parsesCat streamsBothReceivers wrongPasswordStopsAndDoesNotRetry
+      changedCertificateIsRefused secondClientWaitsThenTakesOver catPollsAndTunes)
+    add_test(NAME ${case} COMMAND core_test ${case})
+    set_tests_properties(${case} PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "QWARN")
+  endforeach()
+
+  add_executable(dsp_test tests/dsp_test.cpp)
+  target_link_libraries(dsp_test PRIVATE k4core Qt6::Test)
+  add_test(NAME dsp_test COMMAND dsp_test)
+
+  add_executable(ui_test tests/ui_test.cpp src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h)
+  target_link_libraries(ui_test PRIVATE k4core Qt6::Widgets Qt6::Test)
+  add_test(NAME ui_test COMMAND ui_test)
+  set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+endif()

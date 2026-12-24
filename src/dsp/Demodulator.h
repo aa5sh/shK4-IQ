@@ -1,0 +1,42 @@
+#pragma once
+#include "dsp/Fft.h"
+#include "net/IqProtocol.h"
+
+// What to listen to. Mode uses the K4's MD numbering; filter edges are
+// relative to tuneHz, as in RadioState::passband().
+struct Tuning {
+    qint64 tuneHz = 0;
+    int mode = 2;               // 1 LSB, 2 USB, 3 CW, 4 FM, 5 AM, 6 DATA, 7 CW-R, 9 DATA-R
+    int lowHz = 150, highHz = 2850;
+    int cwPitchHz = 600;
+    bool operator==(const Tuning &) const = default;
+};
+
+// I/Q to audio at 48 kHz: tune, decimate, channel filter, detect. No level control.
+class Demodulator {
+public:
+    static constexpr int kRate = 48000;
+    void setTuning(const Tuning &t);
+    // Appends frame.samples.size() * 48000 / frame.rate samples. Returns false,
+    // and appends silence, if tuneHz is outside the received span.
+    bool process(const IqFrame &frame, std::vector<float> &audio);
+
+private:
+    using C = std::complex<float>;
+    static constexpr int kTaps = 2049, kFft = 4096, kChunk = kFft - kTaps + 1;
+    void buildDecimator(int step);
+    void buildFilter();
+    void filter(C *x, int n);
+    float detect(C z);
+
+    Tuning m_tuning;
+    bool m_filterStale = true;
+    int m_step = 0;
+    std::vector<float> m_decimator;
+    std::vector<C> m_input, m_base;         // decimator history + new samples; 48 kHz block
+    std::complex<double> m_nco{1, 0}, m_pitch{1, 0};
+    Fft m_fft{kFft};
+    std::vector<C> m_kernel, m_history = std::vector<C>(kTaps - 1), m_work = std::vector<C>(kFft);
+    C m_previous{};
+    float m_dc = 0, m_deemphasis = 0;
+};

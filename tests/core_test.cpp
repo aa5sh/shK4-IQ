@@ -1,0 +1,184 @@
+#include "dsp/SpectrumEngine.h"
+#include "net/CatClient.h"
+#include "net/IqClient.h"
+#include "net/ScramClient.h"
+#include <QProcess>
+#include <QSignalSpy>
+#include <QTest>
+#include <algorithm>
+
+// Runs tools/k4sim.py on free ports.
+struct Sim {
+    QProcess p;
+    quint16 iq = 0, cat = 0;
+    explicit Sim(QStringList args = {})
+    {
+        p.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        p.start(PYTHON, QStringList{K4SIM, "--iq-port", "0", "--cat-port", "0"} + args);
+        while (!p.canReadLine() && p.waitForReadyRead(30000)) {}
+        const auto f = p.readLine().trimmed().split(' ');
+        if (f.size() == 3) { iq = f[1].toUShort(); cat = f[2].toUShort(); }
+    }
+    ~Sim() { p.closeWriteChannel(); if (!p.waitForFinished(3000)) p.kill(), p.waitForFinished(); }
+};
+
+static double peakHz(const SpectrumRow &r)
+{
+    const auto k = std::max_element(r.db.begin(), r.db.end()) - r.db.begin();
+    return r.lowEdgeHz() + (double(k) + .5) * r.binHz();
+}
+
+class CoreTest : public QObject {
+    Q_OBJECT
+private slots:
+    void scramMatchesRfc7677()
+    {
+        const QByteArray nonce = "rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0";
+        const auto p = ScramClient::computeProof(
+            "pencil", QByteArray::fromBase64("W22ZaJ0SNY7soEsUEjb6gQ=="), 4096,
+            "n=user,r=rOprNGfwEbeRWgbNEkqO,r=" + nonce + ",s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,c=biws,r=" + nonce);
+        QCOMPARE(p.client.toBase64(), "dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=");
+        QCOMPARE(p.server.toBase64(), "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=");
+    }
+    void scramRejectsWeakParameters()
+    {
+        ScramClient c("x", QByteArray(32, 'c'));
+        const QByteArray nonce = c.clientFirst().mid(c.clientFirst().indexOf("r=") + 2);
+        QVERIFY(c.clientFinal("r=" + nonce + "abc,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=1").isEmpty());
+        QVERIFY(c.clientFinal("r=someoneelse,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=600000").isEmpty());
+        QVERIFY(!c.verifyServer("v="));
+    }
+    void decodesAllWidths()
+    {
+        using V = std::vector<std::complex<float>>;
+        const V half{{.5f, -.5f}};
+        QCOMPARE(IqProtocol::decode(2, "\x00\x40\x00\xc0", 4), half);
+        QCOMPARE(IqProtocol::decode(3, "\x00\x00\x08\x00\x00\xf8", 6), half);
+        QCOMPARE(IqProtocol::decode(4, "\x00\x00\x08\x00\x00\x00\xf8\xff", 8), half);
+    }
+    void toneLandsOnFrequencyAndLevel()
+    {
+        IqFrame f;
+        f.rate = 192000;
+        f.centerHz = 14080000;
+        f.samples.resize(65536);
+        for (size_t i = 0; i < f.samples.size(); ++i) {
+            const double a = 2 * std::numbers::pi * -30000. * double(i) / f.rate;
+            f.samples[i] = {float(.1 * std::cos(a)), float(.1 * std::sin(a))};
+        }
+        SpectrumAnalyzer a(4096, 30);
+        std::vector<SpectrumRowPtr> rows;
+        a.process(f, [&](const SpectrumRowPtr &r) { rows.push_back(r); });
+        QCOMPARE(rows.size(), 9);       // 31 half-overlapped windows * 2048 / 6400 per row
+        QVERIFY(std::abs(peakHz(*rows[0]) - 14050000) < 1);
+        QVERIFY(std::abs(*std::max_element(rows[0]->db.begin(), rows[0]->db.end()) + 20) < .1);
+    }
+    void parsesCat()
+    {
+        RadioState s;
+        for (auto r : {"FA00014074000", "FB00014030000", "MD2", "MD$3", "BW0270", "BW$0050", "IS0150",
+                       "IS$0060", "CW60", "SB1", "SMH-073", "SMH$+005", "TQ1"})
+            QVERIFY2(s.apply(r), r);
+        QCOMPARE(s.vfo[0].hz, 14074000);
+        QCOMPARE(s.vfo[1].hz, 14030000);
+        QCOMPARE(*s.vfo[0].dbm, -73);
+        QCOMPARE(*s.vfo[1].dbm, 5);
+        QVERIFY(s.subOn && s.transmitting);
+        QCOMPARE(*s.passband(0), std::pair(150, 2850));
+        QCOMPARE(*s.passband(1), std::pair(-250, 250));
+        s.apply("MD1");
+        QCOMPARE(*s.passband(0), std::pair(-2850, -150));
+        s.apply("IS 1400");             // K3 form, Hz
+        QCOMPARE(s.vfo[0].pitchHz, 1400);
+        s.apply("IS 0150");             // K4 units with a space
+        QCOMPARE(s.vfo[0].pitchHz, 1500);
+        QCOMPARE(s.vfo[0].rxHz(), 14074000);
+        s.apply("RO-0120");
+        QCOMPARE(s.vfo[0].rxHz(), 14074000);
+        s.apply("RT1");
+        QCOMPARE(s.vfo[0].rxHz(), 14073880);
+        QVERIFY(!s.apply("ZZ?"));
+        QVERIFY(!s.apply("FA"));
+    }
+    void streamsBothReceivers_data()
+    {
+        QTest::addColumn<int>("bits");
+        QTest::addColumn<int>("rate");
+        QTest::newRow("16-bit 192k") << 16 << 192000;
+        QTest::newRow("24-bit 96k") << 24 << 96000;
+        QTest::newRow("32-bit 384k") << 32 << 384000;
+    }
+    void streamsBothReceivers()
+    {
+        QFETCH(int, bits);
+        QFETCH(int, rate);
+        Sim sim({"--bits", QString::number(bits), "--rate", QString::number(rate)});
+        QVERIFY(sim.iq);
+        IqClient c;
+        SpectrumEngine e;
+        connect(&c, &IqClient::frameReceived, &e, &SpectrumEngine::process);
+        SpectrumRowPtr row[2];
+        connect(&e, &SpectrumEngine::rowReady, this, [&](const SpectrumRowPtr &r) { row[r->channel] = r; });
+        QSignalSpy auth(&c, &IqClient::authenticated), stats(&c, &IqClient::statsUpdated);
+        c.start("127.0.0.1", sim.iq, "test", {});
+        QTRY_VERIFY_WITH_TIMEOUT(row[0] && row[1] && stats.size() >= 2, 15000);
+        QCOMPARE(auth.size(), 1);
+        QVERIFY(std::abs(peakHz(*row[0]) - 14100000) <= row[0]->binHz());
+        QVERIFY(std::abs(peakHz(*row[1]) - 14010000) <= row[1]->binHz());
+        QCOMPARE(row[0]->bits, bits);
+        QCOMPARE(row[0]->rate, rate);
+        const double expected = 2 * 2 * bits * rate * 1e-6;
+        QVERIFY(std::abs(stats.last()[0].toDouble() / expected - 1) < .1);
+        QCOMPARE(stats.last()[1].toULongLong(), 0);
+    }
+    void wrongPasswordStopsAndDoesNotRetry()
+    {
+        Sim sim({"--receivers", "1"});
+        IqClient c;
+        QSignalSpy failed(&c, &IqClient::failed), state(&c, &IqClient::stateChanged);
+        c.start("127.0.0.1", sim.iq, "wrong", {});
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 15000);
+        QCOMPARE(failed[0][0].value<IqClient::Failure>(), IqClient::Failure::BadPassword);
+        const auto n = state.size();
+        QTest::qWait(3000);
+        QCOMPARE(state.size(), n);
+    }
+    void changedCertificateIsRefused()
+    {
+        Sim sim({"--receivers", "1"});
+        IqClient c;
+        QSignalSpy failed(&c, &IqClient::failed);
+        c.start("127.0.0.1", sim.iq, "test", QByteArray(32, 'x'));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 10000);
+        QCOMPARE(failed[0][0].value<IqClient::Failure>(), IqClient::Failure::CertificateChanged);
+    }
+    void secondClientWaitsThenTakesOver()
+    {
+        Sim sim({"--receivers", "1"});
+        IqClient a, b;
+        QSignalSpy authA(&a, &IqClient::authenticated), authB(&b, &IqClient::authenticated);
+        QSignalSpy failed(&b, &IqClient::failed);
+        a.start("127.0.0.1", sim.iq, "test", {});
+        QTRY_COMPARE_WITH_TIMEOUT(authA.size(), 1, 10000);
+        b.start("127.0.0.1", sim.iq, "test", {});
+        QTest::qWait(1000);
+        QCOMPARE(authB.size(), 0);
+        a.stop();
+        QTRY_COMPARE_WITH_TIMEOUT(authB.size(), 1, 15000);
+        QCOMPARE(failed.size(), 0);
+    }
+    void catPollsAndTunes()
+    {
+        Sim sim({"--receivers", "1"});
+        CatClient cat;
+        QVERIFY(!cat.tune(0, 14100000));
+        cat.start("127.0.0.1", sim.cat);
+        QTRY_COMPARE_WITH_TIMEOUT(cat.state().vfo[0].hz, 14074000, 5000);
+        QTRY_VERIFY(cat.state().passband(1).has_value());
+        QVERIFY(cat.tune(0, 14101230));
+        QTRY_COMPARE(cat.state().vfo[0].hz, 14101230);
+        QVERIFY(!cat.tune(0, 60000000));
+    }
+};
+QTEST_GUILESS_MAIN(CoreTest)
+#include "core_test.moc"

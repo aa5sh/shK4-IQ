@@ -1,0 +1,79 @@
+#pragma once
+#include "audio/AudioEngine.h"
+#include "dsp/SpectrumEngine.h"
+#include "net/CatClient.h"
+#include "net/IqClient.h"
+#include "ui/PanadapterWidget.h"
+#include <QMainWindow>
+#include <QMediaDevices>
+#include <QSettings>
+#include <QThread>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QSlider;
+class QSpinBox;
+class QSplitter;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit MainWindow(const QString &settingsFile = {});
+    ~MainWindow() override;
+    // For scripted runs: overrides the saved connection and connects.
+    void connectTo(const QString &host, int iqPort, int catPort, const QString &password);
+
+protected:
+    void closeEvent(QCloseEvent *) override;
+
+private:
+    QWidget *buildConnectionBar();
+    QWidget *buildDisplayBar();
+    QWidget *buildRadioBar();
+    QWidget *buildAudioBar();
+    void loadSettings();
+    void saveSettings();
+    void toggleConnection();
+    void beginConnection();
+    void endConnection();
+    void onIqState(IqClient::State state, const QString &message);
+    void onIqFailed(IqClient::Failure why, const QString &message);
+    void onRadioState(const RadioState &s);
+    void applyDisplay();
+    void applyAnalysis();
+    void refreshPanels();
+    bool followsRadio() const;
+    void fillWidths();
+    void fillDevices();
+    void listenAt(int channel, qint64 hz);
+    void applyAudio();
+    QString certKey() const;
+    void loadPassword();
+    void storePassword();
+
+    std::unique_ptr<QSettings> m_settings;
+    QThread m_worker;
+    IqClient *m_iq;             // lives on m_worker
+    SpectrumEngine *m_engine;   // lives on m_worker
+    AudioEngine *m_audio;       // lives on m_worker
+    QMediaDevices m_devices;
+    CatClient m_cat;
+    qint64 m_listenHz[2] = {0, 0};      // used when not following the K4
+    IqClient::State m_iqState = IqClient::State::Stopped;
+    QString m_iqMessage;
+
+    QSplitter *m_split;
+    PanadapterWidget *m_pan[2];
+    QLineEdit *m_host, *m_password;
+    QSpinBox *m_iqPort, *m_catPort;
+    QCheckBox *m_remember = nullptr, *m_useCat, *m_autoFloor;
+    QPushButton *m_connect;
+    QComboBox *m_fftSize, *m_speed;
+    QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume;
+    QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
+    QCheckBox *m_follow;
+    QLabel *m_vfoLabel[2], *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel;
+};

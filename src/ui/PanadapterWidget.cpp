@@ -1,0 +1,391 @@
+#include "ui/PanadapterWidget.h"
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace {
+constexpr int kLeft = 46, kTop = 28, kAxis = 20, kRight = 8;
+constexpr double kMinSpan = 2000;
+constexpr size_t kMaxHistoryBins = 8192, kMaxHistoryRows = 1600;
+const QColor kBackground(9, 14, 24), kPlot(5, 9, 17), kGrid(255, 255, 255, 24), kText(150, 168, 190);
+
+// History bytes cover -180..-10 dB in 2/3 dB steps.
+quint8 pack(float db) { return quint8(std::clamp((db + 180.f) * 1.5f, 0.f, 255.f)); }
+double unpack(int v) { return v / 1.5 - 180.; }
+
+const std::array<QRgb, 256> &colorTable()
+{
+    static const auto table = [] {
+        const std::array<std::array<int, 3>, 7> stops{{{4, 8, 20}, {12, 28, 84}, {20, 84, 170},
+            {30, 170, 160}, {200, 210, 70}, {250, 130, 40}, {255, 245, 235}}};
+        std::array<QRgb, 256> t;
+        for (int i = 0; i < 256; ++i) {
+            const double p = i / 255. * (stops.size() - 1);
+            const size_t k = std::min(size_t(p), stops.size() - 2);
+            auto mix = [&](size_t c) { return int(stops[k][c] + (p - double(k)) * (stops[k + 1][c] - stops[k][c])); };
+            t[size_t(i)] = qRgb(mix(0), mix(1), mix(2));
+        }
+        return t;
+    }();
+    return table;
+}
+
+QString formatHz(double hz)
+{
+    const qint64 v = qRound64(hz);
+    return QStringLiteral("%1.%2.%3").arg(v / 1000000)
+        .arg(v / 1000 % 1000, 3, 10, QChar('0')).arg(v % 1000, 3, 10, QChar('0'));
+}
+
+double niceStep(double raw)
+{
+    const double p = std::pow(10, std::floor(std::log10(raw)));
+    for (double m : {1., 2., 5.}) if (m * p >= raw) return m * p;
+    return 10 * p;
+}
+}
+
+PanadapterWidget::PanadapterWidget(const QString &name, QColor color, QWidget *parent)
+    : QWidget(parent), m_name(name), m_idleText(tr("Not connected")), m_color(color)
+{
+    setMouseTracking(true);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setCursor(Qt::CrossCursor);
+}
+
+QRect PanadapterWidget::traceRect() const
+{
+    const int body = height() - kTop - kAxis;
+    return {kLeft, kTop, std::max(1, width() - kLeft - kRight), std::max(1, body * 2 / 5)};
+}
+QRect PanadapterWidget::waterfallRect() const
+{
+    const QRect t = traceRect();
+    const int y = t.bottom() + 1 + kAxis;
+    return {t.left(), y, t.width(), std::max(1, height() - y - 4)};
+}
+double PanadapterWidget::hzAt(double x) const
+{
+    const QRect r = traceRect();
+    return m_viewLow + (x - r.left()) / r.width() * m_viewSpan;
+}
+double PanadapterWidget::xAt(double hz) const
+{
+    const QRect r = traceRect();
+    return r.left() + (hz - m_viewLow) / m_viewSpan * r.width();
+}
+
+void PanadapterWidget::setView(double low, double span)
+{
+    if (!m_row) return;
+    const double bandLow = m_row->centerHz - m_row->rate / 2., band = m_row->rate;
+    span = std::clamp(span, kMinSpan, band);
+    m_fullSpan = span >= band * .999;
+    if (m_fullSpan) { low = bandLow; span = band; }
+    low = std::clamp(low, bandLow, bandLow + band - span);
+    if (low == m_viewLow && span == m_viewSpan) return;
+    m_viewLow = low;
+    m_viewSpan = span;
+    rebuildWaterfall();
+    update();
+}
+
+void PanadapterWidget::showFullSpan() { setView(0, 1e12); }
+
+void PanadapterWidget::clear()
+{
+    m_row.reset();
+    m_average.clear();
+    m_history.clear();
+    m_haveFloor = false;
+    m_viewSpan = 0;
+    m_fullSpan = true;
+    m_sinceRow.invalidate();
+    rebuildWaterfall();
+    update();
+}
+
+void PanadapterWidget::setDisplay(const DisplaySettings &s)
+{
+    m_display = s;
+    rebuildWaterfall();
+    update();
+}
+
+void PanadapterWidget::setVfo(qint64 hz, std::optional<std::pair<int, int>> passband)
+{
+    if (Marker m{hz, passband}; !(m == m_vfo)) {
+        m_vfo = m;
+        update();
+    }
+}
+
+void PanadapterWidget::setListening(qint64 hz, std::optional<std::pair<int, int>> passband)
+{
+    if (Marker m{hz, passband}; !(m == m_listening)) {
+        m_listening = m;
+        update();
+    }
+}
+
+void PanadapterWidget::drawMarker(QPainter &p, const Marker &m, QColor line, QColor band) const
+{
+    if (!m.hz) return;
+    const QRect area(traceRect().topLeft(), waterfallRect().bottomRight());
+    p.save();
+    p.setClipRect(area);
+    if (m.passband) {
+        const double a = xAt(double(m.hz + m.passband->first)), b = xAt(double(m.hz + m.passband->second));
+        p.fillRect(QRectF(a, area.top(), std::max(1., b - a), area.height()), band);
+    }
+    p.setPen(line);
+    p.drawLine(QPointF(xAt(double(m.hz)), area.top()), QPointF(xAt(double(m.hz)), area.bottom()));
+    p.restore();
+}
+
+void PanadapterWidget::setIdleText(const QString &text)
+{
+    if (text == m_idleText) return;
+    m_idleText = text;
+    update();
+}
+
+void PanadapterWidget::addRow(const SpectrumRowPtr &row)
+{
+    const bool moved = !m_row || m_row->centerHz != row->centerHz || m_row->rate != row->rate
+                    || m_row->db.size() != row->db.size();
+    m_row = row;
+    m_sinceRow.start();
+
+    // Noise floor: 40th percentile, which strong signals barely move.
+    std::vector<float> sorted = row->db;
+    const auto nth = sorted.begin() + std::ptrdiff_t(sorted.size() * 2 / 5);
+    std::nth_element(sorted.begin(), nth, sorted.end());
+    m_autoFloor = m_haveFloor ? .95 * m_autoFloor + .05 * *nth : *nth;
+    m_haveFloor = true;
+
+    if (moved) {
+        m_average = row->db;
+        setView(m_viewLow, m_fullSpan || m_viewSpan <= 0 ? 1e12 : m_viewSpan);
+    } else {
+        const float keep = float(m_display.averaging) / 100.f;
+        for (size_t i = 0; i < m_average.size(); ++i)
+            m_average[i] = keep * m_average[i] + (1 - keep) * row->db[i];
+    }
+
+    const size_t group = std::max<size_t>(1, row->db.size() / kMaxHistoryBins);
+    History h{row->lowEdgeHz(), row->binHz() * double(group), std::vector<quint8>(row->db.size() / group)};
+    for (size_t i = 0; i < h.level.size(); ++i)
+        h.level[i] = pack(*std::max_element(row->db.begin() + std::ptrdiff_t(i * group),
+                                            row->db.begin() + std::ptrdiff_t((i + 1) * group)));
+    m_history.push_front(std::move(h));
+    if (m_history.size() > kMaxHistoryRows) m_history.pop_back();
+
+    if (!m_waterfall.isNull()) {
+        m_head = (m_head + m_waterfall.height() - 1) % m_waterfall.height();
+        paintRow(m_head, m_history.front());
+    }
+    update();
+}
+
+void PanadapterWidget::paintRow(int y, const History &h)
+{
+    std::array<QRgb, 256> color;        // level byte to pixel, at current levels
+    const double low = floorDb(), scale = 255. / m_display.rangeDb;
+    for (int v = 0; v < 256; ++v)
+        color[size_t(v)] = colorTable()[size_t(std::clamp((unpack(v) - low) * scale, 0., 255.))];
+
+    auto *out = reinterpret_cast<QRgb *>(m_waterfall.scanLine(y));
+    const int w = m_waterfall.width(), n = int(h.level.size());
+    const double step = m_viewSpan / w / h.binHz, first = (m_viewLow - h.lowEdgeHz) / h.binHz;
+    for (int x = 0; x < w; ++x) {
+        const int a = int(std::floor(first + x * step));
+        const int b = std::max(a + 1, int(std::floor(first + (x + 1) * step)));
+        if (b <= 0 || a >= n) { out[x] = kPlot.rgb(); continue; }
+        quint8 peak = 0;
+        for (int k = std::max(a, 0); k < std::min(b, n); ++k) peak = std::max(peak, h.level[size_t(k)]);
+        out[x] = color[peak];
+    }
+}
+
+void PanadapterWidget::rebuildWaterfall()
+{
+    const QSize size = waterfallRect().size() * devicePixelRatioF();
+    if (m_waterfall.size() != size)
+        m_waterfall = QImage(size, QImage::Format_RGB32);
+    m_waterfall.fill(kPlot);
+    m_head = 0;
+    if (m_viewSpan <= 0) return;
+    const int rows = std::min(m_waterfall.height(), int(m_history.size()));
+    for (int y = 0; y < rows; ++y) paintRow(y, m_history[size_t(y)]);
+}
+
+void PanadapterWidget::resizeEvent(QResizeEvent *) { rebuildWaterfall(); }
+
+void PanadapterWidget::paintEvent(QPaintEvent *)
+{
+    // Moving to a display with another scale factor does not send a resize.
+    if (m_waterfall.size() != waterfallRect().size() * devicePixelRatioF()) rebuildWaterfall();
+
+    QPainter p(this);
+    p.fillRect(rect(), kBackground);
+    const QRect trace = traceRect(), fall = waterfallRect();
+    p.fillRect(trace, kPlot);
+
+    const int rows = m_waterfall.height(), older = rows - m_head;
+    const double dpr = double(rows) / fall.height();
+    p.drawImage(QRectF(fall.left(), fall.top(), fall.width(), older / dpr), m_waterfall,
+                QRectF(0, m_head, m_waterfall.width(), older));
+    if (m_head)
+        p.drawImage(QRectF(fall.left(), fall.top() + older / dpr, fall.width(), m_head / dpr), m_waterfall,
+                    QRectF(0, 0, m_waterfall.width(), m_head));
+
+    QFont small = font();
+    small.setPointSizeF(font().pointSizeF() * .85);
+    QFont bold = font();
+    bold.setBold(true);
+    p.setFont(bold);
+    p.setPen(m_color);
+    p.drawText(QRect(10, 0, 60, kTop), Qt::AlignVCenter, m_name);
+
+    if (m_row && m_viewSpan > 0) {
+        const double low = floorDb(), range = m_display.rangeDb;
+        auto yAt = [&](double db) {
+            return trace.bottom() - std::clamp((db - low) / range, 0., 1.) * trace.height();
+        };
+        p.setFont(small);
+        const double dbStep = niceStep(range / 5);
+        for (double db = std::ceil(low / dbStep) * dbStep; db <= low + range; db += dbStep) {
+            const double y = yAt(db);
+            p.setPen(kGrid);
+            p.drawLine(QPointF(trace.left(), y), QPointF(trace.right(), y));
+            p.setPen(kText);
+            if (y > trace.top() + 6 && y < trace.bottom() - 4)
+                p.drawText(QRectF(0, y - 8, kLeft - 5, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(db));
+        }
+        const double hzStep = niceStep(m_viewSpan / std::max(2, trace.width() / 100));
+        const int decimals = hzStep >= 1000 ? 3 : hzStep >= 100 ? 4 : 5;
+        for (double hz = std::ceil(m_viewLow / hzStep) * hzStep; hz <= m_viewLow + m_viewSpan; hz += hzStep) {
+            const double x = xAt(hz);
+            p.setPen(kGrid);
+            p.drawLine(QPointF(x, trace.top()), QPointF(x, trace.bottom()));
+            p.setPen(kText);
+            if (x > trace.left() + 25 && x < trace.right() - 25)
+                p.drawText(QRectF(x - 45, trace.bottom() + 1, 90, kAxis), Qt::AlignCenter,
+                           QString::number(hz / 1e6, 'f', decimals));
+        }
+
+        // Peak of the bins under each device pixel; interpolated when zoomed in.
+        const double edge = m_row->lowEdgeHz(), bin = m_row->binHz();
+        const int n = int(m_average.size()), px = std::max(2, int(trace.width() * devicePixelRatioF()));
+        QPolygonF line;
+        line.reserve(px + 2);
+        for (int i = 0; i < px; ++i) {
+            const double a = (m_viewLow + m_viewSpan * i / px - edge) / bin;
+            const double b = (m_viewLow + m_viewSpan * (i + 1) / px - edge) / bin;
+            double db;
+            if (b - a < 1) {
+                const double c = std::clamp((a + b) / 2 - .5, 0., n - 1.001);
+                const size_t k = size_t(c);
+                db = m_average[k] + (c - double(k)) * (m_average[k + 1] - m_average[k]);
+            } else {
+                const int k0 = std::clamp(int(a), 0, n - 1), k1 = std::clamp(int(b), k0 + 1, n);
+                db = *std::max_element(m_average.begin() + k0, m_average.begin() + k1);
+            }
+            line << QPointF(trace.left() + (i + .5) * trace.width() / px, yAt(db));
+        }
+        QPolygonF fill = line;
+        fill << QPointF(trace.right() + 1, trace.bottom() + 1) << QPointF(trace.left(), trace.bottom() + 1);
+        QColor body = m_color;
+        body.setAlpha(50);
+        p.setPen(Qt::NoPen);
+        p.setBrush(body);
+        p.drawPolygon(fill);
+        p.setBrush(Qt::NoBrush);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(m_color, 1));
+        p.drawPolyline(line);
+        p.setRenderHint(QPainter::Antialiasing, false);
+
+        drawMarker(p, m_vfo, QColor(255, 90, 110), QColor(255, 255, 255, 40));
+        drawMarker(p, m_listening, QColor(255, 226, 110), QColor(255, 226, 110, 45));
+
+        p.setFont(font());
+        p.setPen(QColor(225, 233, 243));
+        p.drawText(QRect(72, 0, width() - 80, kTop), Qt::AlignVCenter,
+                   tr("%1 MHz    %2 kS/s    %3 bit    span %4 kHz")
+                       .arg(formatHz(double(m_row->centerHz))).arg(m_row->rate / 1000).arg(m_row->bits)
+                       .arg(m_viewSpan / 1000, 0, 'f', m_viewSpan < 20000 ? 1 : 0));
+        if (m_cursor && QRect(trace.topLeft(), fall.bottomRight()).contains(m_cursor->toPoint())) {
+            const double hz = hzAt(m_cursor->x());
+            const int k = std::clamp(int((hz - edge) / bin), 0, n - 1);
+            p.setPen(QColor(255, 255, 255, 90));
+            p.drawLine(QPointF(m_cursor->x(), trace.top()), QPointF(m_cursor->x(), fall.bottom()));
+            p.setPen(kText);
+            p.drawText(QRect(0, 0, width() - kRight, kTop), Qt::AlignVCenter | Qt::AlignRight,
+                       tr("%1 MHz   %2 dB").arg(formatHz(hz)).arg(double(m_average[size_t(k)]), 0, 'f', 1));
+        }
+    }
+    if (!isLive()) {
+        p.setFont(bold);
+        const QRect box = p.fontMetrics().boundingRect(trace, Qt::AlignCenter, m_idleText).adjusted(-14, -7, 14, 7);
+        p.fillRect(box, QColor(20, 30, 48, 230));
+        p.setPen(QColor(225, 233, 243));
+        p.drawText(trace, Qt::AlignCenter, m_idleText);
+    }
+}
+
+void PanadapterWidget::wheelEvent(QWheelEvent *e)
+{
+    if (!m_row) return;
+    const QPoint d = e->angleDelta();
+    if (std::abs(d.x()) > std::abs(d.y())) {
+        setView(m_viewLow - m_viewSpan * d.x() / 1200., m_viewSpan);
+    } else if (d.y()) {
+        const double at = hzAt(e->position().x()), k = std::pow(.85, d.y() / 120.);
+        const double span = std::clamp(m_viewSpan * k, kMinSpan, double(m_row->rate));
+        setView(at - (at - m_viewLow) * span / m_viewSpan, span);
+    }
+    e->accept();
+}
+
+void PanadapterWidget::mousePressEvent(QMouseEvent *e)
+{
+    if (e->button() != Qt::LeftButton || !m_row) return;
+    m_dragHz = hzAt(e->position().x());
+    m_pressed = e->position();
+    m_dragged = false;
+}
+
+void PanadapterWidget::mouseMoveEvent(QMouseEvent *e)
+{
+    m_cursor = e->position();
+    if (m_dragHz && std::abs(e->position().x() - m_pressed.x()) > 3) m_dragged = true;
+    if (m_dragHz && m_dragged) setView(m_viewLow + *m_dragHz - hzAt(e->position().x()), m_viewSpan);
+    update();
+}
+
+void PanadapterWidget::mouseReleaseEvent(QMouseEvent *e)
+{
+    const bool click = m_dragHz && !m_dragged && isLive()
+        && QRect(traceRect().topLeft(), waterfallRect().bottomRight()).contains(e->position().toPoint());
+    m_dragHz.reset();
+    if (click) emit clicked(qRound64(hzAt(e->position().x()) / 10) * 10);
+}
+
+void PanadapterWidget::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    m_dragHz.reset();
+    if (e->button() == Qt::LeftButton && m_row && isLive()
+        && QRect(traceRect().topLeft(), waterfallRect().bottomRight()).contains(e->position().toPoint()))
+        emit tuneRequested(qRound64(hzAt(e->position().x()) / 10) * 10);
+}
+
+void PanadapterWidget::leaveEvent(QEvent *)
+{
+    m_cursor.reset();
+    update();
+}

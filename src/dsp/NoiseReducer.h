@@ -1,0 +1,25 @@
+#pragma once
+#include <QMetaType>
+#include <memory>
+
+enum class NrMethod { Off, Spectral, RnNoise, SpecBleach };
+Q_DECLARE_METATYPE(NrMethod)
+
+// One noise reduction method on mono 48 kHz audio. To add another, implement
+// this interface and extend create(), label() and allNrMethods.
+class NoiseReducer {
+public:
+    virtual ~NoiseReducer() = default;
+    // In place. Output is the input delayed by latency() samples.
+    // Expects speech at an RMS level around 0.05.
+    virtual void process(float *x, int n) = 0;
+    virtual int latency() const = 0;
+    virtual void setStrength(float zeroToOne) = 0;
+
+    // Null for Off and for methods this build does not include.
+    static std::unique_ptr<NoiseReducer> create(NrMethod m);
+    static bool available(NrMethod m);
+    static const char *label(NrMethod m);
+};
+inline constexpr NrMethod allNrMethods[] = {NrMethod::Off, NrMethod::Spectral, NrMethod::RnNoise,
+                                            NrMethod::SpecBleach};

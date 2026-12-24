@@ -1,0 +1,50 @@
+#include "ui/MainWindow.h"
+#include <QApplication>
+#include <QCommandLineParser>
+#include <QStyleHints>
+#include <QTimer>
+#include <memory>
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName("AA5SH");
+    QApplication::setOrganizationDomain("aa5sh.com");
+    QApplication::setApplicationName("shK4-IQ");
+    QApplication::setApplicationVersion("0.2.0");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
+
+    // Options for scripted development runs. The password comes from the
+    // K4IQ_PASSWORD environment variable so it never shows in the process list.
+    QCommandLineParser args;
+    args.addHelpOption();
+    args.addVersionOption();
+    args.addOptions({{"connect", "Connect at startup to <host>.", "host"},
+                     {"iq-port", "K4-IQ port.", "port", "10484"},
+                     {"cat-port", "CAT port.", "port", "9200"},
+                     {"settings", "Use this settings file instead of the user's.", "file"},
+                     {"set", "Preset a saved setting, for example listen=0. Repeatable.", "key=value"},
+                     {"grab", "Save a picture of the window to <file>, then quit.", "file"},
+                     {"grab-after", "Delay before --grab.", "ms", "8000"}});
+    args.process(app);
+
+    for (const QString &pair : args.values("set")) {
+        auto s = args.isSet("settings") ? std::make_unique<QSettings>(args.value("settings"), QSettings::IniFormat)
+                                        : std::make_unique<QSettings>();
+        s->setValue(pair.section('=', 0, 0), pair.section('=', 1));
+    }
+
+    MainWindow window(args.value("settings"));
+    window.show();
+    if (args.isSet("connect"))
+        window.connectTo(args.value("connect"), args.value("iq-port").toInt(), args.value("cat-port").toInt(),
+                         qEnvironmentVariable("K4IQ_PASSWORD"));
+    if (args.isSet("grab"))
+        QTimer::singleShot(args.value("grab-after").toInt(), &window, [&] {
+            const bool ok = window.grab().save(args.value("grab"));
+            QApplication::exit(ok ? 0 : 1);
+        });
+    return app.exec();
+}

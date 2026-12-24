@@ -1,0 +1,85 @@
+#pragma once
+#include "dsp/SpectrumAnalyzer.h"
+#include <QElapsedTimer>
+#include <QImage>
+#include <QWidget>
+#include <deque>
+#include <optional>
+
+struct DisplaySettings {
+    bool autoFloor = true;
+    int floorDb = -110;         // used when autoFloor is off
+    int rangeDb = 60;
+    int averaging = 60;         // trace smoothing, 0..95 %
+};
+
+// Spectrum trace above a waterfall for one receiver.
+// Wheel zooms, drag pans, double-click asks to tune.
+class PanadapterWidget : public QWidget {
+    Q_OBJECT
+public:
+    PanadapterWidget(const QString &name, QColor color, QWidget *parent = nullptr);
+    void addRow(const SpectrumRowPtr &row);
+    void setDisplay(const DisplaySettings &s);
+    void setVfo(qint64 hz, std::optional<std::pair<int, int>> passband);
+    // A second marker for what the PC is listening to, when that is not the VFO.
+    void setListening(qint64 hz, std::optional<std::pair<int, int>> passband);
+    void setIdleText(const QString &text);
+    void showFullSpan();
+    void clear();
+    bool isLive() const { return m_sinceRow.isValid() && m_sinceRow.elapsed() < 1200; }
+    QSize minimumSizeHint() const override { return {480, 180}; }
+
+signals:
+    void tuneRequested(qint64 hz);      // double-click
+    void clicked(qint64 hz);            // press and release without dragging
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
+    void wheelEvent(QWheelEvent *) override;
+    void mousePressEvent(QMouseEvent *) override;
+    void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void mouseDoubleClickEvent(QMouseEvent *) override;
+    void leaveEvent(QEvent *) override;
+
+private:
+    // Waterfall history is kept in frequency terms, so zooming and retuning
+    // redraw the past correctly. Levels are packed to a byte to save memory.
+    struct History { double lowEdgeHz, binHz; std::vector<quint8> level; };
+
+    QRect traceRect() const;
+    QRect waterfallRect() const;
+    double hzAt(double x) const;
+    double xAt(double hz) const;
+    void setView(double low, double span);
+    void rebuildWaterfall();
+    void paintRow(int y, const History &h);
+    double floorDb() const { return m_display.autoFloor ? m_autoFloor - 6 : m_display.floorDb; }
+
+    QString m_name, m_idleText;
+    QColor m_color;
+    DisplaySettings m_display;
+    SpectrumRowPtr m_row;
+    std::vector<float> m_average;
+    std::deque<History> m_history;      // newest first
+    QImage m_waterfall;                 // ring buffer of device-pixel rows
+    int m_head = 0;
+    double m_autoFloor = -110;
+    bool m_haveFloor = false;
+    double m_viewLow = 0, m_viewSpan = 0;
+    bool m_fullSpan = true;
+    struct Marker {
+        qint64 hz = 0;
+        std::optional<std::pair<int, int>> passband;
+        bool operator==(const Marker &) const = default;
+    };
+    void drawMarker(QPainter &p, const Marker &m, QColor line, QColor band) const;
+    Marker m_vfo, m_listening;
+    QElapsedTimer m_sinceRow;
+    std::optional<QPointF> m_cursor;
+    std::optional<double> m_dragHz;
+    QPointF m_pressed;
+    bool m_dragged = false;
+};
