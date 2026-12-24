@@ -4,6 +4,7 @@
 #include "cw/SuperCheckPartial.h"
 #include <QDockWidget>
 #include <QThread>
+#include <functional>
 
 class QCheckBox;
 class QComboBox;
@@ -22,6 +23,9 @@ public:
     void load(const QSettings &s);
     void save(QSettings &s) const;
     void setOn(bool on);
+    // What a call would add to the log, in short; empty for nothing.
+    void setNeed(std::function<QString(const CwSpot &)> need) { m_need = std::move(need); }
+    void showNeeds(bool on);
     static QColor color(const CwSpot &s);       // cyan: in Super Check Partial; amber: only looks like a call
 signals:
     void spotsChanged(const QList<CwSpot> &spots);
@@ -36,6 +40,7 @@ private:
     SuperCheckPartial m_calls;
     QString m_modelPath;
     bool m_on = false;
+    std::function<QString(const CwSpot &)> m_need;
     QComboBox *m_decoder;
     QSpinBox *m_limit;
     QCheckBox *m_segments;

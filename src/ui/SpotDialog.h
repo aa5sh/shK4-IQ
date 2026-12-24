@@ -3,6 +3,7 @@
 #include <QDialog>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QSettings;
@@ -22,12 +23,18 @@ signals:
 private:
     QWidget *buildFilter();
     QWidget *buildAlerts();
+    QWidget *buildNeeded();
+    void chooseLog();
     void accepted();
     void addRow(const ClusterNode &n);
     void showStatus();
     SpotCenter *m_center;
     QCheckBox *m_serve, *m_listedOnly, *m_pota, *m_onSpectrum;
-    QSpinBox *m_port;
+    QSpinBox *m_port, *m_keep;
+    QLineEdit *m_ask, *m_logFile;
+    QCheckBox *m_confirmed, *m_newCountries, *m_newBands, *m_newModes, *m_neededOnly;
+    QComboBox *m_tell;
+    QLabel *m_logStatus;
     QLineEdit *m_login;
     QTableWidget *m_nodes;
     QLabel *m_serverStatus, *m_potaStatus, *m_problem;

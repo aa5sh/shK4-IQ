@@ -46,7 +46,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Spot filters (M):** by band, mode, callsign, spotter, and where the spotter is
 - [x] **Alerts (M):** a sound and a banner for chosen calls, prefixes or parks
 - [x] **Notifications while the app is in the background (S)**, once it is signed
-- [ ] **Highlight what is needed (L):** new country, band or mode, from an exported log
+- [x] **Highlight what is needed (L):** new country, band or mode, from QLog or an exported log
 - [ ] **Who hears me (S):** Reverse Beacon reports of your own call
 - [ ] **Decoded text for the station being listened to (S)**, in a line under the spectrum
 - [ ] **RTTY and FT8 decoding across the span (L)**

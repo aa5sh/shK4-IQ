@@ -1,9 +1,14 @@
 #include "net/SpotCenter.h"
+#include <QFile>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 
 namespace {
 // A DX cluster that greets, asks for a login the telnet way, and says what the test tells it to.
@@ -37,6 +42,136 @@ int freePort() { QTcpServer s; s.listen(QHostAddress::LocalHost); return s.serve
 class SpotTest : public QObject {
     Q_OBJECT
 private slots:
+    void callsBelongToCountries_data()
+    {
+        QTest::addColumn<int>("dxcc");
+        const std::pair<const char *, int> calls[] = {
+            {"AA5SH", 291}, {"W1AW/4", 291}, {"W1AW/4KY", 291}, {"AA5SH/M", 291}, {"M/AA5SH", 223}, {"DL/AA5SH", 230}, {"AA5SH/KH6", 110},
+            {"KH6XYZ/4", 291}, {"KG4AB", 105}, {"KG4ABC", 291}, {"UA1ABC", 54}, {"UA1ABC/9", 15}, {"IT9ABC", 248}, {"DL1ABC/P", 230},
+            {"EA8ABC", 29}, {"EA1ABC/DMR", 281}, {"JA1XYZ-#", 339}, {"DL1ABC/MM", 0}, {"QQ1ABC", 0}};
+        for (const auto &[call, dxcc] : calls) QTest::newRow(call) << dxcc;
+    }
+    void callsBelongToCountries()
+    {
+        static const Countries c;
+        QFETCH(int, dxcc);
+        QCOMPARE(c.find(QTest::currentDataTag()), dxcc);
+        if (dxcc == 248) QCOMPARE(c.name(dxcc), "Italy");
+    }
+    void logSaysWhatIsNeeded_data()
+    {
+        QTest::addColumn<QByteArray>("text");
+        // Germany on 20 m CW, confirmed, and 40 m FT8; Italy on 2 m, without a country in the log.
+        QTest::newRow("log.adi") << QByteArray("Exported <by> a logger\n<ADIF_VER:5>3.1.4 <EOH>\n"
+            "<CALL:6>DL1ABC<BAND:3>20M<MODE:2>CW<DXCC:3>230<LOTW_QSL_RCVD:1>Y<NAME:8>J\xc3\xb6rg<x><EOR>\n"
+            "<call:6:S>DL2ABC <freq:5>7.074 <mode:3>FT8 <dxcc:3>230 <qsl_rcvd:1>N <eor>\n<CALL:5>IK1AB<BAND:2>2m<MODE:3>SSB<EOR>");
+        QTest::newRow("log.adx") << QByteArray("<?xml version=\"1.0\"?><ADX><HEADER><PROGRAMID>x</PROGRAMID></HEADER><RECORDS>"
+            "<RECORD><CALL>DL1ABC</CALL><BAND>20m</BAND><MODE>CW</MODE><DXCC>230</DXCC><QSL_RCVD>Y</QSL_RCVD><APP N=\"1\">z</APP></RECORD>"
+            "<RECORD><CALL>DL2ABC</CALL><BAND>40m</BAND><MODE>FT8</MODE><DXCC>230</DXCC></RECORD>"
+            "<RECORD><CALL>IK1AB</CALL><BAND>2m</BAND><MODE>SSB</MODE></RECORD></RECORDS></ADX>");
+        QTest::newRow("qlog.db") << QByteArray();
+    }
+    void logSaysWhatIsNeeded()
+    {
+        QFETCH(QByteArray, text);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QTest::currentDataTag());
+        const auto write = [&](const QByteArray &t) { QFile f(path); return f.open(QIODevice::WriteOnly) && f.write(t) == t.size(); };
+        const auto sql = [&](const QStringList &l) {
+            { auto db = QSqlDatabase::addDatabase("QSQLITE", "make"); db.setDatabaseName(path); db.open(); QSqlQuery q(db);
+              for (const QString &s : l) if (!q.exec(s)) qWarning("bad SQL"); }
+            QSqlDatabase::removeDatabase("make");
+        };
+        if (text.isEmpty())
+            sql({"PRAGMA journal_mode=WAL", "CREATE TABLE contacts (callsign TEXT, band TEXT, freq REAL, mode TEXT, dxcc INTEGER, qsl_rcvd TEXT, lotw_qsl_rcvd TEXT)",
+                 "INSERT INTO contacts VALUES ('DL1ABC','20m',14.02,'CW',230,'N','Y'), ('DL2ABC','40m',7.074,'FT8',230,'N','N'), ('IK1AB','2m',144.3,'SSB',NULL,'N','N')"});
+        else
+            QVERIFY(write(text));
+
+        LogBook b;
+        QVERIFY(!b.need("3Y0J", 14020000, SpotMode::Cw));       // no log, no needs
+        b.setFile(path, false);
+        QTRY_VERIFY2(b.isLoaded(), qPrintable(b.status()));
+        QCOMPARE(b.status(), "3 contacts, 2 countries worked, 1 confirmed");
+        QVERIFY(!b.need("DK5XX", 14020000, SpotMode::Cw));
+        QVERIFY(!b.need("DK5XX", 7020000, SpotMode::Cw));       // the band counts in any mode
+        const Need band = b.need("DK5XX", 21020000, SpotMode::Voice);
+        QVERIFY(band.newBand && band.newMode && !band.newCountry);
+        QCOMPARE(band.mark(21020000, SpotMode::Voice), "new 15m");
+        QCOMPARE(band.text(21020000, SpotMode::Voice), "Fed. Rep. of Germany, new on 15m and in voice");
+        QCOMPARE(b.need("DK5XX", 7100000, SpotMode::Voice).mark(7100000, SpotMode::Voice), "new voice");
+        QVERIFY(b.need("I2AAA", 14200000, SpotMode::Voice).newBand);
+        QVERIFY(b.need("3Y0J", 14020000, SpotMode::Cw).newCountry);
+        QVERIFY(!b.need("3Y0J/MM", 14020000, SpotMode::Cw));
+
+        b.setFile(path, true);                                  // confirmed only
+        QVERIFY(!b.need("DK5XX", 14020000, SpotMode::Cw));
+        QVERIFY(b.need("DK5XX", 7100000, SpotMode::Cw).newBand);
+        QVERIFY(b.need("I2AAA", 14200000, SpotMode::Voice).newCountry);
+    }
+    void badLogsAreReported()
+    {
+        QTemporaryDir dir;
+        LogBook b;
+        for (const auto &[name, text] : {std::pair{"a.adi", "hello"}, {"b.adx", "<?xml version=\"1.0\"?><ADX><RECORD><CALL>DL1ABC"}, {"c.db", "SQLite format 3"}}) {
+            QFile f(dir.filePath(name));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(text) > 0);
+            f.close();
+            QSignalSpy changed(&b, &LogBook::changed);
+            b.setFile(f.fileName(), false);
+            QTRY_VERIFY(changed.size() >= 2);
+            QVERIFY(!b.isLoaded() && !b.status().isEmpty() && !b.status().startsWith("Reading"));
+        }
+        for (const char *n : {"qlog_backup_20260101.adx", "qlog_backup_20260301.db", "qlog_backup_20260201.adx", "other.adx"}) {
+            QFile f(dir.filePath(n));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+        }
+        QCOMPARE(LogBook::newest(dir.filePath("qlog_backup_20260101.adx")), dir.filePath("qlog_backup_20260301.db"));
+        QCOMPARE(LogBook::newest(dir.filePath("other.adx")), dir.filePath("other.adx"));
+    }
+    void clustersAreAskedForRecentSpots()
+    {
+        FakeCluster cluster("login: ");
+        QTemporaryDir dir;
+        QFile log(dir.filePath("log.adi"));
+        QVERIFY(log.open(QIODevice::WriteOnly) && log.write("<EOH><CALL:6>DL1ABC<BAND:3>20m<MODE:2>CW<EOR>") > 0);
+        log.close();
+        SpotCenter center;
+        QSignalSpy alerts(&center, &SpotCenter::wantedHeard);
+        SpotSettings v;
+        v.logFile = log.fileName();
+        center.apply(v);
+        QTRY_VERIFY(center.log().isLoaded());
+        v.serve = true;
+        v.port = freePort();
+        v.login = "AA5SH";
+        v.nodes = {{true, "Test", cluster.address(), {}}};
+        center.apply(v);
+        QTRY_VERIFY(cluster.got.contains("AA5SH"));
+        Logger logger(v.port, "AA5SH");
+        QTRY_VERIFY_WITH_TIMEOUT(cluster.got.contains("sh/dx/100\r\n"), 5000);
+        cluster.peer->write("Unknown command\r\n");
+        QTRY_VERIFY_WITH_TIMEOUT(cluster.got.contains("sh/dx 100\r\n"), 10000);        // the other way to write it
+        const auto line = [](const char *khz, const char *call, int ago) {
+            const auto t = QDateTime::currentDateTimeUtc().addSecs(-60 * ago);
+            return QString("%1  %2       %3Z  CW up 2          <W3LPL>\r\n").arg(khz, call, QLocale::c().toString(t, "d-MMM-yyyy HHmm")).toLatin1();
+        };
+        cluster.peer->write(line("14021.0", "3Y0J", 5) + line("14022.0", "VP8AAA", 25) + line("14023.0", "DL5XYZ", 45));
+        QTRY_COMPARE(center.recent().size(), 2);        // the last is too old
+        QCOMPARE(center.recent()[0].call, "3Y0J");
+        QCOMPARE(center.recent()[1].comment, "CW up 2");
+        QVERIFY(std::abs(QDateTime::currentMSecsSinceEpoch() - center.recent()[1].heardMs - 25 * 60000) < 65000);
+        QCOMPARE(alerts.size(), 1);                     // a new country, and not long ago
+        QVERIFY(alerts[0][0].value<WantedSpot>().detail.startsWith("new country, Bouvet"));
+        // Live again: from now on.
+        cluster.peer->write("DX de K1ABC:     14022.0  VP8AAA       up                             " + QDateTime::currentDateTimeUtc().toString("HHmm").toLatin1() + "Z\r\n");
+        QTRY_COMPARE(center.recent()[0].call, "VP8AAA");
+        QTRY_VERIFY(logger.got.contains("VP8AAA"));
+        QVERIFY(!logger.got.contains("3Y0J"));          // the logger is not sent old ones
+        v.keepMinutes = 5;
+        center.apply(v);
+        QCOMPARE(center.recent().size(), 1);
+    }
     void spotsReachALogger()
     {
         SpotServer server;

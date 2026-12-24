@@ -42,7 +42,7 @@ rm -rf "$APP" "$APP.zip"
 mkdir -p "$APP/Notices/qt-components"
 cp "$BUILD/shK4-IQ.exe" "$DEPS/onnxruntime/lib/onnxruntime.dll" "$ROOT/deps/deepfilter/DeepFilterNet3_onnx.tar.gz" "$APP/"
 "$DEPS/qt/bin/windeployqt" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-compiler-runtime \
-  --skip-plugin-types generic,networkinformation --exclude-plugins ffmpegmediaplugin "$APP/shK4-IQ.exe" >/dev/null
+  --skip-plugin-types generic,networkinformation --exclude-plugins ffmpegmediaplugin,qsqlibase,qsqlmimer,qsqloci,qsqlodbc,qsqlpsql "$APP/shK4-IQ.exe" >/dev/null
 # Part of Windows itself, not for us to pass on.
 rm -f "$APP/icuuc.dll"
 rm -f "$APP"/{avcodec,avformat,avutil,swresample,swscale}-*.dll

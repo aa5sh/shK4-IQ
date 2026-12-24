@@ -16,6 +16,7 @@ struct ClusterSpot {
     QString call, spotter, comment;
     bool skimmer = false;       // sent by a machine, such as the Reverse Beacon Network
     bool pota = false;
+    bool history = false;       // from before, sent on request
     qint64 heardMs = 0;         // wall clock
     QByteArray line;            // as a DX cluster writes it, without the line end
 };
@@ -24,7 +25,8 @@ struct ClusterSpot {
 class ClusterClient : public QObject {
     Q_OBJECT
 public:
-    ClusterClient(const ClusterNode &node, const QString &login, QObject *parent = nullptr);
+    // ask: sent after the login to get the spots from before, such as sh/dx/100; empty for none.
+    ClusterClient(const ClusterNode &node, const QString &login, const QString &ask = {}, QObject *parent = nullptr);
     ~ClusterClient() override;
     void start();
     void stop();
@@ -35,6 +37,8 @@ public:
     // The Reverse Beacon Network only sends; it takes no commands.
     bool takesCommands() const { return !m_host.contains("reversebeacon"); }
     static bool parse(const QByteArray &line, ClusterSpot &spot);
+    // A line of the answer to sh/dx, which looks different.
+    static bool parseHistory(const QByteArray &line, ClusterSpot &spot);
     static bool validAddress(const QString &address);
 signals:
     void spotReceived(const ClusterSpot &spot);
@@ -46,10 +50,14 @@ private:
     void handle(const QByteArray &line);
     bool answerPrompt(const QByteArray &text);
     void lost(const QString &why);
-    QString m_name, m_host, m_login, m_status;
+    void askForHistory();
+    QString m_name, m_host, m_login, m_ask, m_status;
     quint16 m_port = 0;
     QTcpSocket m_socket;
-    QTimer m_retry, m_silence;
+    QTimer m_retry, m_silence, m_askTimer;
+    qint64 m_answerUntil = 0;   // when lines from sh/dx are taken as ours
+    int m_answers = 0;
+    bool m_askedAgain = false;
     QByteArray m_input;
     bool m_running = false, m_loggedIn = false;
     int m_delay = 0, m_telnet = 0, m_spots = 0;

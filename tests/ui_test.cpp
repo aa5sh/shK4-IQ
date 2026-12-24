@@ -193,6 +193,9 @@ private slots:
         SpotDialog::save(s, center.settings());
         QCOMPARE(SpotDialog::load(s).nodes, v.nodes);
         QCOMPARE(SpotDialog::load(s).login, "AA5SH");
+        QCOMPARE(SpotDialog::load(s).ask, "sh/dx/100");
+        QCOMPARE(SpotDialog::load(s).keepMinutes, 30);
+        QCOMPARE(SpotDialog::load(s).tell, int(SpotSettings::Countries));
         SpotFilter want;
         want.bandsOff = 1;
         want.modesOff = 2;

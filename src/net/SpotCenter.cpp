@@ -4,7 +4,7 @@
 #include <algorithm>
 
 namespace {
-constexpr qint64 kRepeat = 10 * 60000, kRecent = 15 * 60000, kReply = 20000, kAlertAgain = 30 * 60000;
+constexpr qint64 kRepeat = 10 * 60000, kStale = 10 * 60000, kReply = 20000, kAlertAgain = 30 * 60000;
 }
 
 SpotCenter::SpotCenter(QObject *parent) : QObject(parent)
@@ -14,6 +14,7 @@ SpotCenter::SpotCenter(QObject *parent) : QObject(parent)
     connect(&m_server, &SpotServer::commandReceived, this, &SpotCenter::command);
     connect(&m_pota, &PotaClient::spotReceived, this, &SpotCenter::receive);
     connect(&m_pota, &PotaClient::statusChanged, this, &SpotCenter::statusChanged);
+    connect(&m_log, &LogBook::changed, this, &SpotCenter::statusChanged);
 }
 
 SpotCenter::~SpotCenter()
@@ -33,7 +34,7 @@ QList<ClusterNode> SpotCenter::suggestedNodes()
 
 void SpotCenter::apply(const SpotSettings &s)
 {
-    const bool clusters = s.nodes != m_settings.nodes || s.login != m_settings.login;
+    const bool clusters = s.nodes != m_settings.nodes || s.login != m_settings.login || s.ask != m_settings.ask;
     m_settings = s;
     if (!s.serve) {
         m_server.stop();
@@ -46,13 +47,14 @@ void SpotCenter::apply(const SpotSettings &s)
         for (const ClusterNode &n : s.nodes) {
             const QString login = n.login.isEmpty() ? s.login : n.login;
             if (!n.on || login.isEmpty() || !ClusterClient::validAddress(n.address)) continue;
-            auto &c = m_clients.emplace_back(std::make_unique<ClusterClient>(n, login));
+            auto &c = m_clients.emplace_back(std::make_unique<ClusterClient>(n, login, s.ask));
             connect(c.get(), &ClusterClient::spotReceived, this, &SpotCenter::receive);
             connect(c.get(), &ClusterClient::lineReceived, this, [this, p = c.get()](const QByteArray &l) { receiveLine(p, l); });
             connect(c.get(), &ClusterClient::statusChanged, this, &SpotCenter::statusChanged);
             c->start();
         }
     }
+    m_log.setFile(s.logFile, s.confirmedOnly);
     if (s.pota) {
         m_pota.start();
     } else {
@@ -67,9 +69,14 @@ void SpotCenter::offer(const QList<CwSpot> &spots)
     QList<CwSpot> l = spots;
     l.removeIf([this](const CwSpot &s) {
         return s.call.isEmpty() || (m_settings.listedOnly && !s.known) || !m_settings.filter.passes(s.call, s.hz, SpotMode::Cw); });
-    for (const CwSpot &s : l)
-        if (s.active && SpotFilter::matches(m_settings.wanted, s.call))
-            alert({s.call, tr("CW %1 dB, heard by your skimmer").arg(s.snrDb), s.hz});
+    for (const CwSpot &s : l) {
+        if (!s.active) continue;
+        const QString heard = tr("CW %1 dB, heard by your skimmer").arg(s.snrDb);
+        // A wrong copy looks like a rare country, so only calls that are listed count as needed.
+        const Need n = s.known ? need(s.call, s.hz, SpotMode::Cw) : Need();
+        if (worthTelling(n)) alert({s.call, n.text(s.hz, SpotMode::Cw) + ". " + heard, s.hz});
+        else if (SpotFilter::matches(m_settings.wanted, s.call)) alert({s.call, heard, s.hz});
+    }
     l.removeIf([](const CwSpot &s) { return !s.cq; });
     m_server.offer(l);
 }
@@ -80,7 +87,7 @@ void SpotCenter::receive(const ClusterSpot &s)
     if (now - m_cleaned > 60000) {
         m_cleaned = now;
         m_seen.removeIf([now](auto i) { return now - i.value() > kRepeat; });
-        m_recent.removeIf([now](auto i) { return now - i->heardMs > kRecent; });
+        m_recent.removeIf([this, now](auto i) { return now - i->heardMs > keepMs(*i); });
         m_alerted.removeIf([now](auto i) { return now - i.value() > kAlertAgain; });
     }
     // First of all, so that a report left out does not count as heard already.
@@ -89,12 +96,21 @@ void SpotCenter::receive(const ClusterSpot &s)
         return;
     }
     ++m_passed;
-    if (isWanted(s)) alert({s.call, tr("%1, spotted by %2").arg(s.comment.simplified(), s.spotter), s.hz});
     ClusterSpot kept = s;
-    kept.heardMs = now;
+    if (!s.history) kept.heardMs = now;
+    if (now - kept.heardMs > keepMs(s)) return;
+    if (now - kept.heardMs < kStale) {
+        const SpotMode mode = SpotFilter::modeOf(s);
+        const Need n = need(s.call, s.hz, mode);
+        const QString from = tr("%1, spotted by %2").arg(s.comment.simplified(), s.spotter);
+        if (worthTelling(n)) alert({s.call, n.text(s.hz, mode) + ". " + from, s.hz});
+        else if (isWanted(s)) alert({s.call, from, s.hz});
+    }
     ClusterSpot &r = m_recent[s.call + QString::number(s.hz / 1000)];
+    if (r.heardMs > kept.heardMs) return;       // known already, and newer
     if (!r.pota || s.pota) r = kept;            // the park is worth keeping
-    else r.heardMs = now;
+    else r.heardMs = kept.heardMs;
+    if (s.history) return;                      // a logger would take it for a new one
 
     // Clusters repeat each other. Machines also hear one station many times over, so those are
     // passed on once per kilohertz and 10 minutes. What people send is kept, with its comment.
@@ -111,6 +127,26 @@ void SpotCenter::receive(const ClusterSpot &s)
     }
     m_seen.insert(key(khz), now);
     m_server.relay(s.line);
+}
+
+qint64 SpotCenter::keepMs(const ClusterSpot &s) const
+{
+    // The park list is only gone through again every 10 minutes.
+    return std::max(m_settings.keepMinutes, s.pota ? 12 : 1) * 60000LL;
+}
+
+Need SpotCenter::need(const QString &call, qint64 hz, SpotMode mode) const
+{
+    Need n = m_log.need(call, hz, mode);
+    n.newCountry &= m_settings.newCountries;
+    n.newBand &= m_settings.newBands;
+    n.newMode &= m_settings.newModes;
+    return n;
+}
+
+bool SpotCenter::worthTelling(const Need &n) const
+{
+    return n && (m_settings.tell == SpotSettings::Everything || (m_settings.tell == SpotSettings::Countries && n.newCountry));
 }
 
 bool SpotCenter::isWanted(const ClusterSpot &s) const
@@ -167,7 +203,7 @@ QList<ClusterSpot> SpotCenter::recent() const
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     QList<ClusterSpot> l;
-    for (const ClusterSpot &s : m_recent) if (now - s.heardMs <= kRecent && m_settings.filter.passes(s)) l.push_back(s);
+    for (const ClusterSpot &s : m_recent) if (now - s.heardMs <= keepMs(s) && m_settings.filter.passes(s)) l.push_back(s);
     std::sort(l.begin(), l.end(), [](auto &a, auto &b) { return a.heardMs > b.heardMs; });
     return l;
 }

@@ -168,14 +168,23 @@ to `localhost:7300`. Only programs on the same computer can connect.
 - **Commands and spots you send from the logger** go to the first connected cluster in the list that takes them.
 - **Only cyan calls** applies to the skimmer: it sends just the calls in Super Check Partial, which keeps out most wrong
   copies. Turn it off for park activators, who are often not listed.
+- **Recent spots:** on connecting, the app sends `sh/dx/100` to each DX cluster to fetch the spots from before. You can
+  change the command, or empty it. These are for the spectrum and the alerts, and are not sent to the logger.
+- **Drop spots after** sets how long a spot stays without being repeated, 30 minutes to begin with. Spots from before go
+  by the time the cluster gives for them.
+- **Needed** tab: choose your log, and spots of a new country, or a new band or mode (CW, voice, digital) for that
+  country, turn pink on the spectrum and say what is new. The skimmer's list gets a **New** column. The log can be QLog's
+  own `qlog.db` or an exported `.adi` or `.adx` file. It is only read, never changed, and read again within half a
+  minute of a change. If you choose one of QLog's dated backups, the app uses the newest one there. You can count only
+  contacts confirmed by card or LoTW, show only needed spots, and be alerted to new countries or to everything marked.
 - **Filter** tab: choose bands, modes and the continents spots are reported from, and leave out callsigns or spotters.
   `*` stands for any characters and `?` for one. `W1AW` also covers `W1AW/4`, `W1AW/KH6` and so on. *Only from spotters*
   with the prefixes of your area shows what can be heard near you.
 - **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there.
   While the app is in the background macOS shows a notification with the same offer. That needs a signed app and your
   permission. On Windows, click the notification to bring the app up.
-- **Show on the spectrum** also names cluster spots (violet), park activators (green) and wanted stations (gold) above
-  their frequencies.
+- **Show on the spectrum** also names cluster spots (violet), park activators (green), stations on your alert list (gold)
+  and needed ones (pink) above their frequencies.
 - Most clusters allow one connection per login. If another program uses the same cluster, give this one a login such as
   `YOURCALL-2`.
 

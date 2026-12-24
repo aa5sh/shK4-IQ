@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.15.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.16.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 20)
@@ -34,7 +34,7 @@ if(RELEASE_LIBS)
   list(APPEND CMAKE_IGNORE_PREFIX_PATH /opt/homebrew /usr/local)
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Multimedia Network Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Multimedia Network Sql Widgets)
 find_package(Qt6Keychain QUIET)   # optional: enables "Remember password"
 
 # RNNoise (BSD). Weights are a binary resource instead of 75 MB of C source.
@@ -96,6 +96,7 @@ add_library(k4core STATIC
   src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
   src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h
   src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
+  src/log/Countries.cpp src/log/Countries.h src/log/LogBook.cpp src/log/LogBook.h
   src/dsp/Fft.h
   src/dsp/Demodulator.cpp src/dsp/ToneFilters.cpp src/dsp/Demodulator.h
   src/dsp/NoiseBlanker.cpp src/dsp/NoiseBlanker.h
@@ -112,12 +113,14 @@ add_library(k4core STATIC
   src/cw/SuperCheckPartial.cpp src/cw/SuperCheckPartial.h)
 set_source_files_properties(src/cw/SkimChannel.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast,-O3;-ffast-math>")
 target_include_directories(k4core PUBLIC src)
-target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE rnnoise ggmorse)
+target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE Qt6::Sql rnnoise ggmorse)
 if(TARGET deepcw)
   target_link_libraries(k4core PRIVATE deepcw)
 endif()
 qt_add_resources(k4core "rnnoise_weights" PREFIX "/rnnoise" BASE third_party/rnnoise
   FILES third_party/rnnoise/weights.bin)
+qt_add_resources(k4core "country_files" PREFIX "/country-files" BASE third_party/country-files
+  FILES third_party/country-files/cty.csv)
 if(TARGET specbleach)
   target_link_libraries(k4core PRIVATE specbleach)
   target_compile_definitions(k4core PRIVATE HAVE_SPECBLEACH)
@@ -203,7 +206,7 @@ if(BUILD_TESTING)
   add_test(NAME dsp_test COMMAND dsp_test)
 
   add_executable(spot_test tests/spot_test.cpp)
-  target_link_libraries(spot_test PRIVATE k4core Qt6::Test)
+  target_link_libraries(spot_test PRIVATE k4core Qt6::Sql Qt6::Test)
   add_test(NAME spot_test COMMAND spot_test)
 
   add_executable(cw_test tests/cw_test.cpp)

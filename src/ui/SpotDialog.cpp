@@ -1,6 +1,10 @@
 #include "ui/SpotDialog.h"
 #include "net/Bands.h"
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -28,6 +32,7 @@ SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m
     auto *column = new QVBoxLayout(sources);
     tabs->addTab(sources, tr("Sources"));
     tabs->addTab(buildFilter(), tr("Filter"));
+    tabs->addTab(buildNeeded(), tr("Needed"));
     tabs->addTab(buildAlerts(), tr("Alerts"));
 
     auto *out = new QGroupBox(tr("To your logger"));
@@ -72,6 +77,15 @@ SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m
     m_pota = new QCheckBox(tr("Parks on the Air activators (pota.app)"));
     m_potaStatus = new QLabel;
     m_onSpectrum = new QCheckBox(tr("Show these spots on the spectrum too"));
+    m_ask = new QLineEdit;
+    m_ask->setPlaceholderText(tr("nothing"));
+    m_ask->setMaximumWidth(140);
+    m_ask->setToolTip(tr("Sent to each cluster after logging in, for the spots from before. Try sh/dx/100 or sh/dx 100.\n"
+                         "Those are for the spectrum and the alerts; they are not passed on to the logger."));
+    m_keep = new QSpinBox;
+    m_keep->setRange(5, 180);
+    m_keep->setSuffix(tr(" minutes"));
+    m_keep->setToolTip(tr("Counted from when a station was last spotted"));
     auto *top = new QHBoxLayout;
     top->addWidget(new QLabel(tr("Log in as")));
     top->addWidget(m_login);
@@ -87,6 +101,13 @@ SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m
     i->addWidget(m_nodes, 1);
     i->addLayout(pota);
     i->addWidget(m_onSpectrum);
+    auto *times = new QHBoxLayout;
+    times->addWidget(new QLabel(tr("On connecting, ask for")));
+    times->addWidget(m_ask);
+    times->addStretch();
+    times->addWidget(new QLabel(tr("Drop spots after")));
+    times->addWidget(m_keep);
+    i->addLayout(times);
     column->addWidget(in, 1);
 
     m_problem = new QLabel;
@@ -147,6 +168,55 @@ QWidget *SpotDialog::buildFilter()
     return w;
 }
 
+QWidget *SpotDialog::buildNeeded()
+{
+    auto *w = new QWidget;
+    auto *form = new QFormLayout(w);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setVerticalSpacing(12);
+    m_logFile = new QLineEdit;
+    m_logFile->setPlaceholderText(tr("QLog's qlog.db, or an exported .adi or .adx file"));
+    m_logFile->setClearButtonEnabled(true);
+    auto *browse = new QPushButton(tr("Choose…"));
+    auto *row = new QHBoxLayout;
+    row->addWidget(m_logFile, 1);
+    row->addWidget(browse);
+    form->addRow(tr("Your log"), row);
+    form->addRow(QString(), m_logStatus = new QLabel);
+    m_logStatus->setWordWrap(true);
+    auto *marks = new QHBoxLayout;
+    marks->addWidget(m_newCountries = new QCheckBox(tr("New countries")));
+    marks->addWidget(m_newBands = new QCheckBox(tr("New bands")));
+    marks->addWidget(m_newModes = new QCheckBox(tr("New modes")));
+    marks->addStretch();
+    form->addRow(tr("Mark"), marks);
+    m_confirmed = new QCheckBox(tr("Count only contacts confirmed by QSL card or LoTW"));
+    form->addRow(QString(), m_confirmed);
+    m_neededOnly = new QCheckBox(tr("On the spectrum, show only the cluster and park spots that are needed or on your alert list"));
+    form->addRow(QString(), m_neededOnly);
+    m_tell = new QComboBox;
+    m_tell->addItem(tr("Nothing"), SpotSettings::Nothing);
+    m_tell->addItem(tr("New countries"), SpotSettings::Countries);
+    m_tell->addItem(tr("Everything marked"), SpotSettings::Everything);
+    auto *tell = new QHBoxLayout;
+    tell->addWidget(m_tell);
+    tell->addStretch();
+    form->addRow(tr("Alert me to"), tell);
+    form->addRow(new QLabel(tr("Needed spots are pink on the spectrum, with what is new: the country, the band for that country, or CW, voice\n"
+                               "or digital for that country. The skimmer's list has a column for it. The log is only read, never changed, and\n"
+                               "read again when it changes. For your skimmer's own calls, alerts need a call in Super Check Partial.")));
+    connect(browse, &QPushButton::clicked, this, &SpotDialog::chooseLog);
+    return w;
+}
+
+void SpotDialog::chooseLog()
+{
+    const QString now = m_logFile->text().trimmed();
+    const QString path = QFileDialog::getOpenFileName(this, tr("Your log"), now.isEmpty() ? LogBook::suggestedFolder() : now,
+                                                      tr("Logs (qlog.db *.adi *.adif *.adx);;All files (*)"));
+    if (!path.isEmpty()) m_logFile->setText(QDir::toNativeSeparators(path));
+}
+
 QWidget *SpotDialog::buildAlerts()
 {
     auto *w = new QWidget;
@@ -199,6 +269,15 @@ void SpotDialog::fill(const SpotSettings &v)
     m_spotters->setText(v.filter.spotters.join(", "));
     m_onlySpotters->setText(v.filter.onlySpotters.join(", "));
     m_wanted->setText(v.wanted.join(", "));
+    m_ask->setText(v.ask);
+    m_keep->setValue(v.keepMinutes);
+    m_logFile->setText(QDir::toNativeSeparators(v.logFile));
+    m_confirmed->setChecked(v.confirmedOnly);
+    m_newCountries->setChecked(v.newCountries);
+    m_newBands->setChecked(v.newBands);
+    m_newModes->setChecked(v.newModes);
+    m_neededOnly->setChecked(v.neededOnly);
+    m_tell->setCurrentIndex(std::max(0, m_tell->findData(v.tell)));
     m_sound->setChecked(v.alertSound);
     m_notify->setChecked(v.notify);
     m_nodes->setRowCount(0);
@@ -228,9 +307,19 @@ void SpotDialog::accepted()
     v.filter.spotters = SpotFilter::readList(m_spotters->text());
     v.filter.onlySpotters = SpotFilter::readList(m_onlySpotters->text());
     v.wanted = SpotFilter::readList(m_wanted->text());
+    v.ask = m_ask->text().simplified();
+    v.keepMinutes = m_keep->value();
+    v.logFile = QDir::fromNativeSeparators(m_logFile->text().trimmed());
+    v.confirmedOnly = m_confirmed->isChecked();
+    v.newCountries = m_newCountries->isChecked();
+    v.newBands = m_newBands->isChecked();
+    v.newModes = m_newModes->isChecked();
+    v.neededOnly = m_neededOnly->isChecked();
+    v.tell = m_tell->currentData().toInt();
     v.alertSound = m_sound->isChecked();
     v.notify = m_notify->isChecked();
     QString problem;
+    if (!v.logFile.isEmpty() && !QFileInfo::exists(v.logFile)) problem = tr("There is no log file %1").arg(QFileInfo(v.logFile).fileName());
     for (int r = 0; r < m_nodes->rowCount(); ++r) {
         const auto text = [&](int c) { return m_nodes->item(r, c)->text().trimmed(); };
         const ClusterNode n{m_nodes->item(r, Name)->checkState() == Qt::Checked, text(Name), text(Address), text(Login).toUpper()};
@@ -250,6 +339,7 @@ void SpotDialog::showStatus()
 {
     m_serverStatus->setText(m_center->serverStatus());
     m_potaStatus->setText(m_center->potaStatus());
+    m_logStatus->setText(m_center->log().status());
     m_counts->setText(tr("Since the app opened: %1 reports let through, %2 left out").arg(m_center->passed()).arg(m_center->heldBack()));
     for (int r = 0; r < m_nodes->rowCount(); ++r)
         m_nodes->item(r, Status)->setText(m_center->nodeStatus(m_nodes->item(r, Name)->text().trimmed()));
@@ -271,6 +361,15 @@ SpotSettings SpotDialog::load(const QSettings &s)
     v.filter.spotters = SpotFilter::readList(s.value("spotExcludeSpotters").toString());
     v.filter.onlySpotters = SpotFilter::readList(s.value("spotOnlySpotters").toString());
     v.wanted = SpotFilter::readList(s.value("spotWanted").toString());
+    v.ask = s.value("spotAsk", v.ask).toString();
+    v.keepMinutes = s.value("spotKeepMinutes", v.keepMinutes).toInt();
+    v.logFile = s.value("logFile").toString();
+    v.confirmedOnly = s.value("logConfirmedOnly", false).toBool();
+    v.newCountries = s.value("markNewCountries", true).toBool();
+    v.newBands = s.value("markNewBands", true).toBool();
+    v.newModes = s.value("markNewModes", true).toBool();
+    v.neededOnly = s.value("spotNeededOnly", false).toBool();
+    v.tell = s.value("spotTellNeeded", v.tell).toInt();
     v.alertSound = s.value("spotAlertSound", true).toBool();
     v.notify = s.value("spotNotify", true).toBool();
     for (const QString &line : s.value("spotNodes").toStringList()) {
@@ -295,6 +394,15 @@ void SpotDialog::save(QSettings &s, const SpotSettings &v)
     s.setValue("spotExcludeSpotters", v.filter.spotters.join(' '));
     s.setValue("spotOnlySpotters", v.filter.onlySpotters.join(' '));
     s.setValue("spotWanted", v.wanted.join(' '));
+    s.setValue("spotAsk", v.ask);
+    s.setValue("spotKeepMinutes", v.keepMinutes);
+    s.setValue("logFile", v.logFile);
+    s.setValue("logConfirmedOnly", v.confirmedOnly);
+    s.setValue("markNewCountries", v.newCountries);
+    s.setValue("markNewBands", v.newBands);
+    s.setValue("markNewModes", v.newModes);
+    s.setValue("spotNeededOnly", v.neededOnly);
+    s.setValue("spotTellNeeded", v.tell);
     s.setValue("spotAlertSound", v.alertSound);
     s.setValue("spotNotify", v.notify);
     QStringList nodes;

@@ -213,6 +213,11 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_mode->setCurrentIndex(m_mode->findData(3));       // CW
         listenAt(i, hz);
     });
+    m_skimmer->setNeed([this](const CwSpot &s) { return m_spots.need(s.call, s.hz, SpotMode::Cw).what(s.hz, SpotMode::Cw); });
+    connect(&m_spots.log(), &LogBook::changed, this, [this] {
+        m_skimmer->showNeeds(m_spots.log().isLoaded());
+        labelSpots();
+    });
     connect(m_skimmer, &SkimmerPanel::spotsChanged, this, [this](const QList<CwSpot> &spots) {
         m_heard = spots;
         m_skim->setText(spots.isEmpty() ? tr("CW skimmer") : tr("CW skimmer  %1").arg(spots.size()));
@@ -1082,7 +1087,8 @@ void MainWindow::showSpots()
         m_spotDialog = new SpotDialog(&m_spots, this);
         connect(m_spotDialog, &SpotDialog::saved, this, [this] {
             saveSettings();
-            if (m_spots.settings().notify && !m_spots.settings().wanted.isEmpty()) m_notifier.requestPermission();
+            if (m_spots.settings().notify && m_spots.alertsOn()) m_notifier.requestPermission();
+            m_spots.log().refreshCountries();
             if (m_spots.settings().onSpectrum) m_labelTimer.start();
             else m_labelTimer.stop();
             labelSpots();
@@ -1112,14 +1118,26 @@ void MainWindow::showAlert()
 void MainWindow::labelSpots()
 {
     QList<SpotLabel> labels;
+    std::vector<std::pair<QString, qint64>> named;
+    const auto needed = [](const Need &n) { return n.newCountry ? QColor(255, 70, 130) : QColor(255, 150, 195); };
     for (const CwSpot &s : m_heard)
-        if (s.active || !s.call.isEmpty()) labels.push_back({s.hz, s.call, SkimmerPanel::color(s)});
+        if (s.active || !s.call.isEmpty()) {
+            const Need n = m_spots.need(s.call, s.hz, SpotMode::Cw);
+            labels.push_back({s.hz, n ? s.call + "  " + n.mark(s.hz, SpotMode::Cw) : s.call, n ? needed(n) : SkimmerPanel::color(s)});
+            named.push_back({s.call, s.hz});
+        }
     if (m_spots.settings().onSpectrum && !m_playing)        // the clusters report today's stations
         for (const ClusterSpot &s : m_spots.recent()) {
             if (receiverFor(s.hz) < 0) continue;
             // Not a second time what is already named there.
-            if (std::any_of(labels.begin(), labels.end(), [&s](auto &l) { return l.text == s.call && std::abs(l.hz - s.hz) < 1500; })) continue;
-            labels.push_back({s.hz, s.call, m_spots.isWanted(s) ? QColor(255, 201, 77) : s.pota ? QColor(130, 220, 130) : QColor(200, 165, 255)});
+            if (std::any_of(named.begin(), named.end(), [&s](auto &l) { return l.first == s.call && std::abs(l.second - s.hz) < 1500; })) continue;
+            const SpotMode mode = SpotFilter::modeOf(s);
+            const Need n = m_spots.need(s.call, s.hz, mode);
+            const bool wanted = m_spots.isWanted(s);
+            if (m_spots.settings().neededOnly && m_spots.log().isLoaded() && !n && !wanted) continue;
+            named.push_back({s.call, s.hz});
+            labels.push_back({s.hz, n ? s.call + "  " + n.mark(s.hz, mode) : s.call,
+                              n ? needed(n) : wanted ? QColor(255, 201, 77) : s.pota ? QColor(130, 220, 130) : QColor(200, 165, 255)});
         }
     for (auto *p : m_pan) p->setSpots(labels);
 }
@@ -1320,7 +1338,8 @@ void MainWindow::loadSettings()
         }
     m_skimmer->load(s);
     m_spots.apply(SpotDialog::load(s));
-    if (m_spots.settings().notify && !m_spots.settings().wanted.isEmpty()) m_notifier.requestPermission();
+    if (m_spots.settings().notify && m_spots.alertsOn()) m_notifier.requestPermission();
+    m_spots.log().refreshCountries();
     if (m_spots.settings().onSpectrum) m_labelTimer.start();
     m_skimmer->setVisible(s.value("skimmer", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);

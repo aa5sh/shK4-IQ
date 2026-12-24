@@ -63,6 +63,8 @@ ditto --noextattr --norsrc --noqtn "$BUILD/shK4-IQ.app" "$APP"
 
 echo '== Bundle the libraries'
 LOG="$DIST/deploy.log"
+# The app reads SQLite only. The other drivers need software that is not here.
+rm -f "$DEPS"/qt/plugins/sqldrivers/libqsql{mimer,odbc,psql}.dylib
 "$DEPS/qt/bin/macdeployqt" "$APP" -always-overwrite -verbose=1 >"$LOG" 2>&1 || { cat "$LOG" >&2; exit 1; }
 if grep -q '^ *ERROR:' "$LOG"; then cat "$LOG" >&2; exit 1; fi
 

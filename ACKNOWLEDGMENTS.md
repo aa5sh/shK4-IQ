@@ -11,6 +11,7 @@ work below. Each component keeps its own license.
 | [libspecbleach](https://github.com/lucianodato/libspecbleach), `third_party/libspecbleach` | Luciano Dato | LGPL 2.1 or later ([LICENSE](third_party/libspecbleach/LICENSE)) |
 | [ggmorse](https://github.com/ggerganov/ggmorse), `third_party/ggmorse`, with AetherSDR's changes ([AETHERSDR-PATCHES.md](third_party/ggmorse/AETHERSDR-PATCHES.md)) | Georgi Gerganov | MIT ([LICENSE](third_party/ggmorse/LICENSE)) |
 | DeepCW decoder, `third_party/deepcw`: a C++ port of [deepcw-engine](https://github.com/e04/deepcw-engine) | e04, AetherSDR contributors, Michael Morgan | AGPL 3.0 or later ([LICENSE](third_party/deepcw/LICENSE)) |
+| [Big CTY country file](https://www.country-files.com), `third_party/country-files`: which country a callsign belongs to | Jim Reisert AD1C | MIT ([LICENSE](third_party/country-files/LICENSE)) |
 
 GPLv3 section 13 allows combining the AGPL part with this program. For that part the AGPL applies: if a modified
 version is offered to users over a network, they must be able to get its source.
@@ -37,6 +38,7 @@ Whoever passes on an app bundle with these libraries has to include their licens
 
 ## Downloaded by the app
 
+- Weekly updates of the [Big CTY country file](https://www.country-files.com), once you have chosen a log
 - The DeepCW model from [deepcw-engine](https://github.com/e04/deepcw-engine), AGPL 3.0
 - The [Super Check Partial](https://www.supercheckpartial.com) callsign database
 

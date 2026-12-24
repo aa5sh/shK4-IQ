@@ -11,7 +11,7 @@ int main(int argc, char **argv)
     QApplication::setOrganizationName("AA5SH");
     QApplication::setOrganizationDomain("aa5sh.com");
     QApplication::setApplicationName("shK4-IQ");
-    QApplication::setApplicationVersion("0.15.0");
+    QApplication::setApplicationVersion("0.16.0");
 #ifndef Q_OS_MACOS
     // Windows 10's own style has no dark version, and leaves white controls.
     QApplication::setStyle("Fusion");

@@ -11,8 +11,9 @@
 #include <QTableWidget>
 
 namespace {
-enum Column { Frequency, Call, Cq, Speed, Snr, Heard, Text, Columns };
+enum Column { Frequency, Call, New, Cq, Speed, Snr, Heard, Text, Columns };
 constexpr int kHz = Qt::UserRole;
+const QColor kNeeded(255, 120, 170);
 }
 
 SkimmerPanel::SkimmerPanel(QWidget *parent) : QDockWidget(tr("CW skimmer"), parent), m_skimmer(new CwSkimmer)
@@ -34,7 +35,7 @@ SkimmerPanel::SkimmerPanel(QWidget *parent) : QDockWidget(tr("CW skimmer"), pare
     m_status = new QLabel;
     m_status->setWordWrap(true);
     m_table = new QTableWidget(0, Columns);
-    m_table->setHorizontalHeaderLabels({tr("kHz"), tr("Call"), tr("CQ"), tr("WPM"), tr("SNR"), tr("Heard"), tr("Text")});
+    m_table->setHorizontalHeaderLabels({tr("kHz"), tr("Call"), tr("New"), tr("CQ"), tr("WPM"), tr("SNR"), tr("Heard"), tr("Text")});
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -42,12 +43,15 @@ SkimmerPanel::SkimmerPanel(QWidget *parent) : QDockWidget(tr("CW skimmer"), pare
     m_table->setTextElideMode(Qt::ElideLeft);           // the newest text is at the end
     m_table->setAlternatingRowColors(true);
     m_table->setToolTip(tr("Click to listen (when not following the K4), double-click to tune.\n"
-                           "Cyan calls are in the Super Check Partial list; amber ones only look like callsigns."));
+                           "Cyan calls are in the Super Check Partial list; amber ones only look like callsigns.\n"
+                           "New: what a contact would add to your log, if you chose one under Spots…, Needed."));
     m_table->verticalHeader()->hide();
     m_table->verticalHeader()->setDefaultSectionSize(20);
     m_table->horizontalHeader()->setStretchLastSection(true);
-    const int widths[] = {72, 84, 30, 42, 42, 50};
+    const int widths[] = {72, 84, 56, 30, 42, 42, 50};
     for (int i = 0; i < Text; ++i) m_table->setColumnWidth(i, widths[i]);
+
+    m_table->setColumnHidden(New, true);
 
     // Narrow enough for a small screen, but wider when there is room.
     struct Body : QWidget { QSize sizeHint() const override { return {470, 400}; } };
@@ -130,6 +134,11 @@ void SkimmerPanel::apply()
     QMetaObject::invokeMethod(m_skimmer, [k = m_skimmer, s] { k->configure(s); });
 }
 
+void SkimmerPanel::showNeeds(bool on)
+{
+    m_table->setColumnHidden(New, !on);
+}
+
 QColor SkimmerPanel::color(const CwSpot &s)
 {
     if (s.call.isEmpty()) return {225, 233, 243};
@@ -149,7 +158,7 @@ void SkimmerPanel::show(QList<CwSpot> spots)
         const CwSpot &p = spots[row];
         const qint64 age = (now - p.heardMs) / 1000;
         const QString cell[Columns] = {
-            QString::number(double(p.hz) / 1000, 'f', 2), p.call, p.cq ? tr("CQ") : QString(),
+            QString::number(double(p.hz) / 1000, 'f', 2), p.call, m_need && !m_table->isColumnHidden(New) ? m_need(p) : QString(), p.cq ? tr("CQ") : QString(),
             p.wpm ? QString::number(p.wpm) : QString(), QString::number(p.snrDb),
             age < 5 ? tr("now") : age < 90 ? tr("%1 s").arg(age) : tr("%1 min").arg((age + 30) / 60),
             p.text.right(90)};
@@ -157,10 +166,10 @@ void SkimmerPanel::show(QList<CwSpot> spots)
             QTableWidgetItem *i = m_table->item(row, c);
             if (!i) {
                 m_table->setItem(row, c, i = new QTableWidgetItem);
-                i->setTextAlignment(Qt::AlignVCenter | (c == Call || c == Cq || c == Text ? Qt::AlignLeft : Qt::AlignRight));
+                i->setTextAlignment(Qt::AlignVCenter | (c == Call || c == New || c == Cq || c == Text ? Qt::AlignLeft : Qt::AlignRight));
             }
             i->setText(cell[c]);
-            i->setForeground(c == Call ? color(p) : p.active ? QColor(225, 233, 243) : QColor(120, 132, 148));
+            i->setForeground(c == Call ? color(p) : c == New ? kNeeded : p.active ? QColor(225, 233, 243) : QColor(120, 132, 148));
             if (c == Call) {
                 QFont f = m_table->font();
                 f.setBold(p.known);
