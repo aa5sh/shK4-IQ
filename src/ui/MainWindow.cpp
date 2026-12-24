@@ -77,6 +77,19 @@ const std::map<int, Widths> &filterWidths()
     return all;
 }
 const Widths &filterWidths(int mode) { return filterWidths().at(mode); }
+
+// Kinds of mode that each keep their own noise reduction, as named in the settings.
+constexpr const char *kNrKinds[] = {"voice", "cw", "data", "amfm"};
+int nrKind(int mode)        // -1 while the mode is not known
+{
+    switch (mode) {
+    case 1: case 2: return 0;
+    case 3: case 7: return 1;
+    case 6: case 9: return 2;
+    case 4: case 5: return 3;
+    default: return -1;
+    }
+}
 }
 
 MainWindow::MainWindow(const QString &settingsFile)
@@ -611,7 +624,7 @@ QWidget *MainWindow::buildAudioStrip()
                                          "To notch something yourself, right-click or Shift-click it on the spectrum."));
     m_peak = toggle(tr("Peak"), tr("CW peak filter: lifts the station you are tuned to out of the noise and follows its pitch."));
     m_nr = new QComboBox;
-    m_nr->setToolTip(tr("Noise reduction method"));
+    m_nr->setToolTip(tr("Noise reduction method. This and the strength are remembered separately\nfor voice, CW, data, and AM and FM."));
     for (NrMethod m : allNrMethods)
         if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
     m_strength = slider(0, 100, 25, tr("Noise reduction strength"));
@@ -1122,8 +1135,21 @@ void MainWindow::listenAt(int channel, qint64 hz)
     applyAudio();
 }
 
+void MainWindow::switchNoiseReduction()
+{
+    m_nrFor[size_t(m_nrKind)] = {m_nr->currentData().toInt(), m_strength->value()};
+    const int kind = nrKind(followsRadio() ? radio().vfo[playbackVfo()].mode : m_mode->currentData().toInt());
+    if (kind < 0 || kind == m_nrKind) return;
+    m_nrKind = kind;
+    const NrChoice now = m_nrFor[size_t(kind)];
+    const QSignalBlocker a(m_nr), b(m_strength);
+    m_nr->setCurrentIndex(std::max(0, m_nr->findData(now.method)));
+    m_strength->setValue(now.strength);
+}
+
 void MainWindow::applyAudio()
 {
+    switchNoiseReduction();
     AudioSettings a;
     a.channel = m_listen->currentData().toInt();
     a.nr = NrMethod(m_nr->currentData().toInt());
@@ -1247,8 +1273,16 @@ void MainWindow::loadSettings()
     fillWidths();
     m_width->blockSignals(true);
     if (const int k = m_width->findData(s.value("width")); k >= 0) m_width->setCurrentIndex(k);
-    m_nr->setCurrentIndex(std::max(0, m_nr->findData(s.value("nrMethod", 0))));
-    m_strength->setValue(s.value("nrStrength", 25).toInt());
+    for (size_t i = 0; i < m_nrFor.size(); ++i) {
+        // Up to 0.15 there was one for all modes. The methods for voice only start with voice, AM and FM.
+        int before = s.value("nrMethod", 0).toInt();
+        if ((i == 1 || i == 2) && NoiseReducer::speechOnly(NrMethod(before))) before = 0;
+        const QString key = QStringLiteral("nr/%1").arg(kNrKinds[i]);
+        m_nrFor[i] = {s.value(key + "Method", before).toInt(), s.value(key + "Strength", s.value("nrStrength", 25)).toInt()};
+    }
+    m_nrKind = std::max(0, nrKind(m_mode->currentData().toInt()));
+    m_nr->setCurrentIndex(std::max(0, m_nr->findData(m_nrFor[size_t(m_nrKind)].method)));
+    m_strength->setValue(m_nrFor[size_t(m_nrKind)].strength);
     // 0.2 had less headroom: carry its setting over at the same loudness.
     m_volume->setValue(s.value("volumeLevel", qRound(s.value("volume", 40).toInt() * .632)).toInt());
     m_nb->setChecked(s.value("blanker", false).toBool());
@@ -1299,8 +1333,12 @@ void MainWindow::saveSettings()
     s.setValue("followRadio", m_sync->isChecked());
     s.setValue("mode", m_playing ? m_liveMode : m_mode->currentData());
     s.setValue("width", m_playing ? m_liveWidth : m_width->currentData());
-    s.setValue("nrMethod", m_nr->currentData());
-    s.setValue("nrStrength", m_strength->value());
+    m_nrFor[size_t(m_nrKind)] = {m_nr->currentData().toInt(), m_strength->value()};
+    for (size_t i = 0; i < m_nrFor.size(); ++i) {
+        const QString key = QStringLiteral("nr/%1").arg(kNrKinds[i]);
+        s.setValue(key + "Method", m_nrFor[i].method);
+        s.setValue(key + "Strength", m_nrFor[i].strength);
+    }
     s.setValue("volumeLevel", m_volume->value());
     s.setValue("blanker", m_nb->isChecked());
     s.setValue("autoNotch", m_autoNotch->isChecked());

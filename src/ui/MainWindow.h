@@ -15,6 +15,7 @@
 #include <QMediaDevices>
 #include <QSettings>
 #include <QThread>
+#include <array>
 
 class QButtonGroup;
 class QCheckBox;
@@ -95,6 +96,7 @@ private:
     void fillDevices();
     void listenAt(int channel, qint64 hz);
     void applyAudio();
+    void switchNoiseReduction();        // to what was last used in this kind of mode
     int receiverFor(qint64 hz) const;   // whose span holds it; -1 if neither
     bool tune(int channel, qint64 hz);
     void showSpots();
@@ -122,6 +124,10 @@ private:
     bool m_asRecorded = true;
     int m_playedMs = 0;
     std::vector<Notch> m_notches;
+    // Noise reduction for voice, CW, data, and AM and FM, and which of them the menu shows.
+    struct NrChoice { int method = 0, strength = 25; };
+    std::array<NrChoice, 4> m_nrFor;
+    int m_nrKind = 0;
     QPushButton *m_autoNotch, *m_peak;
     QVariant m_liveMode, m_liveWidth;   // of the menus, to go back to
     QPushButton *m_asRecordedButton;

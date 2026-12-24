@@ -104,7 +104,8 @@ Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain dow
 - **Manual notches:** right-click or Shift-click a signal on the spectrum. Right-click a notch to change its width or
   remove it. They stay on their radio frequency when you tune, and are kept until you remove them.
 - **Peak** lifts a CW station out of the noise and follows its pitch, within 250 Hz of where you are tuned.
-- **NR** methods can be switched while listening:
+- **NR** methods can be switched while listening. The method and its strength are remembered separately for voice, CW, data,
+  and AM and FM, and change over with the mode:
 
 | Method | Good for | Notes |
 | --- | --- | --- |

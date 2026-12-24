@@ -7,6 +7,7 @@
 #include <QDockWidget>
 #include <QProcess>
 #include <QSettings>
+#include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWheelEvent>
@@ -55,7 +56,12 @@ private slots:
         QCOMPARE(ports.size(), 3);
         QTemporaryDir dir;
         {
-            QSettings(dir.filePath("t.ini"), QSettings::IniFormat).setValue("recordingFolder", dir.path());
+            {
+                QSettings s(dir.filePath("t.ini"), QSettings::IniFormat);
+                s.setValue("recordingFolder", dir.path());
+                s.setValue("nrMethod", 2);          // RNNoise, as 0.15 saved it
+                s.setValue("nrStrength", 40);
+            }
             MainWindow w(dir.filePath("t.ini"));
             w.show();
             const auto vfos = w.findChildren<VfoPanel *>();
@@ -147,19 +153,36 @@ private slots:
             QVERIFY(settled(2000, 1300));
             QCOMPARE(width->currentText(), "2000 Hz");  // not one of the menu's own
             QCOMPARE(shift->value(), 1300);
+            // Each kind of mode has its own noise reduction.
+            QComboBox *nr = nullptr;
+            QSlider *strength = nullptr;
+            for (auto *c : w.findChildren<QComboBox *>()) if (c->toolTip().startsWith("Noise reduction")) nr = c;
+            for (auto *s : w.findChildren<QSlider *>()) if (s->toolTip().startsWith("Noise reduction")) strength = s;
+            QVERIFY(nr && strength);
+            QCOMPARE(nr->currentData().toInt(), 2);
+            QCOMPARE(strength->value(), 40);
             mode->setCurrentText("CW");
             QTRY_COMPARE(width->currentText(), "500 Hz");
+            QTRY_COMPARE(nr->currentData().toInt(), 0);     // RNNoise is for voice only
+            nr->setCurrentIndex(nr->findData(1));
+            strength->setValue(70);
             QCOMPARE(cat->state().vfo[0].mode, 3);
             QCOMPARE(cat->state().vfo[1].mode, 3);
             mode->setCurrentText("AM");
             QTRY_COMPARE(width->currentText(), "6000 Hz");
+            QCOMPARE(nr->currentData().toInt(), 2);
             QVERIFY(!shift->isEnabled());
             mode->setCurrentText("USB");
             QTRY_COMPARE(width->currentText(), "2000 Hz");
             // Off: the menus are this app's alone.
             button(w, "Sync K4")->click();
             QVERIFY(!shift->isVisible());
+            mode->setCurrentText("CW");
+            QCOMPARE(nr->currentData().toInt(), 1);
+            QCOMPARE(strength->value(), 70);
             mode->setCurrentText("LSB");
+            QCOMPARE(nr->currentData().toInt(), 2);
+            QCOMPARE(strength->value(), 40);
             QTest::qWait(400);
             QCOMPARE(cat->state().vfo[0].mode, 2);
             button(w, "Sync K4")->click();
@@ -222,6 +245,9 @@ private slots:
         const QSettings saved(dir.filePath("t.ini"), QSettings::IniFormat);
         QCOMPARE(saved.value("bands/A40").toLongLong(), 7204970);
         QCOMPARE(saved.value("bands/B15").toLongLong(), 21025000);
+        QCOMPARE(saved.value("nr/voiceMethod").toInt(), 2);
+        QCOMPARE(saved.value("nr/cwMethod").toInt(), 1);
+        QCOMPARE(saved.value("nr/cwStrength").toInt(), 70);
         {
             MainWindow again(dir.filePath("t.ini"));    // no password: waits to be told
             again.show();
@@ -272,7 +298,11 @@ private slots:
         QWheelEvent wheel(q, pan.mapToGlobal(q), {}, {0, 120}, {}, {}, Qt::NoScrollPhase, false);
         QApplication::sendEvent(&pan, &wheel);
         QCOMPARE(a.shownHz(), 14085010);
+        QComboBox *nr = nullptr;                        // after a restart, and in playback
+        for (auto *c : third.findChildren<QComboBox *>()) if (c->toolTip().startsWith("Noise reduction")) nr = c;
+        QCOMPARE(nr->currentData().toInt(), 2);
         mode->setCurrentText("CW");
+        QCOMPARE(nr->currentData().toInt(), 1);
         QTest::qWait(1200);                             // recorded states go by without undoing it
         QCOMPARE(a.shownHz(), 14085010);
         QCOMPARE(mode->currentText(), "CW");
@@ -281,6 +311,7 @@ private slots:
         button(third, "As recorded")->click();
         QCOMPARE(a.shownHz(), 7204970);
         QCOMPARE(mode->currentText(), "USB");
+        QCOMPARE(nr->currentData().toInt(), 2);
         mode->setCurrentText("LSB");
         button(third, "Back to live")->click();
         QCOMPARE(mode->currentText(), "USB");           // the live menu is untouched
