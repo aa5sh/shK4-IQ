@@ -172,6 +172,44 @@ private slots:
         }
         QVERIFY2(readings > 150, qPrintable(QString::number(readings)));
     }
+    void timesWeakFadingStations()
+    {
+        // As on a real evening: by hand, fading 8 dB slowly and 5 dB fast, 4 to 12 dB above the noise at best.
+        SkimmerSettings s;
+        s.on = s.light = true;
+        const double seconds = 45;
+        Band band(seconds, 96000);
+        std::mt19937 rng(5);
+        std::normal_distribution<double> jitter(0, .12);
+        std::vector<double> speeds;
+        for (int i = 0; i < 12; ++i) {
+            speeds.push_back(14 + 2 * i);
+            auto k = keying("CQ CQ DE AA5SH AA5SH K", speeds.back(), seconds, .5 + .3 * i);
+            for (auto &[from, to] : k) {
+                const double d = (to - from) * std::clamp(jitter(rng), -.3, .3) / 2;
+                from -= d;
+                to += d;
+            }
+            const size_t n = band.x.size();
+            std::vector<C> own(n);
+            addTone(own, band.kRate, -20000 + 3000 * i, band.amplitude(4 + i % 5 * 2), k);
+            for (size_t j = 0; j < n; ++j) {
+                const double t = double(j) / band.kRate + i;
+                band.x[j] += own[j] * float(std::pow(10, -((1 - std::cos(kTwoPi * t / 3.1)) * 4 + (1 - std::cos(kTwoPi * t / .83)) * 2.5) / 20));
+            }
+        }
+        int shown = 0, wrong = 0, seen = 0;
+        for (const auto &p : band.skim(s)) {
+            const int i = int(std::lround((double(p.hz - Band::kCenter) + 20000) / 3000));
+            QVERIFY(i >= 0 && i < 12);
+            ++seen;
+            qInfo("sent %2.0f, read %2d, %d dB", speeds[size_t(i)], p.wpm, p.snrDb);
+            shown += p.wpm > 0;
+            wrong += p.wpm && std::abs(p.wpm - speeds[size_t(i)]) > 1 + .1 * speeds[size_t(i)];
+        }
+        QCOMPARE(wrong, 0);
+        QVERIFY2(shown >= 8, qPrintable(QString("%1 of %2").arg(shown).arg(seen)));
+    }
     void decodesFromTheStartAfterAPause()
     {
         SkimmerSettings s;

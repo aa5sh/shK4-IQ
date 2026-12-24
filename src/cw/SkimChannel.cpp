@@ -33,6 +33,8 @@ SkimChannel::SkimChannel(int iqRate, int audioRate, double toneHz)
       m_coarse(lowpass(6 * m_decimate + 1, .4 / m_decimate)), m_fine(lowpass(audioRate / 17 | 1, 105. / audioRate)),
       m_mixed(m_coarse.size() - 1), m_slow(m_fine.size() - 1)
 {
+    const int ms[] = {10, 22, 40};
+    for (int i = 0; i < 3; ++i) m_keying[i].recent.assign(size_t(audioRate * ms[i] / 1000), 0.f);
 }
 
 void SkimChannel::process(const C *x, size_t n, double offsetHz, std::vector<float> &audio)
@@ -59,7 +61,7 @@ void SkimChannel::process(const C *x, size_t n, double offsetHz, std::vector<flo
         const float a = std::abs(y);
         // Fast up, slow down (5 s): key-down stays at one level between words.
         m_level += (a - m_level) / (a > m_level ? .01f * float(m_audioRate) : 5.f * float(m_audioRate));
-        key(a);
+        for (Keying &k : m_keying) k.add(a, m_audioRate);
         m_tonePhase = std::fmod(m_tonePhase + kTwoPi * m_tone / m_audioRate, kTwoPi);
         const C t(float(std::cos(m_tonePhase)), float(std::sin(m_tonePhase)));
         audio.push_back((y.real() * t.real() - y.imag() * t.imag()) * .1f / std::max(m_level, 1e-9f));
@@ -67,36 +69,40 @@ void SkimChannel::process(const C *x, size_t n, double offsetHz, std::vector<flo
     m_slow.erase(m_slow.begin(), m_slow.begin() + std::ptrdiff_t(from));
 }
 
-void SkimChannel::key(float a)
+void SkimChannel::Keying::add(float level, int rate)
 {
+    sum += double(level) - double(recent[at]);
+    recent[at] = level;
+    at = (at + 1) % recent.size();
+    const float a = float(std::max(sum, 0.) / double(recent.size())), r = float(rate);
+
     // Follows fading while the station sends, and holds through its pauses,
     // or it would sink until noise looked like keying.
-    if (a > m_peak) m_peak += (a - m_peak) / (.01f * float(m_audioRate));
-    else if (m_down || m_run < m_audioRate / 2) m_peak -= m_peak / (3.f * float(m_audioRate));
-    else m_peak -= m_peak / (60.f * float(m_audioRate));
-    if (m_peak > 1.6f * m_peakBefore) {         // a signal rose out of what was timed so far
-        m_marks.clear();
-        m_gaps.clear();
-        m_peakBefore = m_peak;
+    if (a > peak) peak += (a - peak) / (.008f * r);
+    else peak -= (peak - floor) / ((down || run < rate / 2 ? 1.2f : 30.f) * r);
+    if (!down) floor += (a - floor) / ((a < floor ? .05f : .4f) * r);
+    if (peak > 1.6f * peakBefore) {             // a signal rose out of what was timed so far
+        marks.clear();
+        gaps.clear();
+        peakBefore = peak;
     }
-    m_peakBefore = std::max(m_peakBefore - m_peakBefore / (10.f * float(m_audioRate)), m_peak);
+    peakBefore = std::max(peakBefore - peakBefore / (10.f * r), peak);
 
-    m_smooth += (a - m_smooth) / (.007f * float(m_audioRate));
-    ++m_run;
-    const bool down = m_smooth > (m_down ? .4f : .55f) * m_peak;
-    if (down == m_down) return;
-    if (m_run > m_audioRate / 70 && m_run < m_audioRate * 4 / 5) {      // 14 ms to 0.8 s
-        auto &list = m_down ? m_marks : m_gaps;
-        list.push_back(m_run);
-        if (list.size() > 60) list.pop_front();
+    ++run;
+    const bool now = a > floor + (down ? .42f : .55f) * (peak - floor);
+    if (now == down) return;
+    if (run > rate / 70 && run < rate * 4 / 5) {                    // 14 ms to 0.8 s
+        auto &list = down ? marks : gaps;
+        list.push_back(run);
+        if (list.size() > 50) list.pop_front();
     }
-    m_down = down;
-    m_run = 0;
+    down = now;
+    run = 0;
 }
 
-int SkimChannel::wpm() const
+double SkimChannel::Keying::fit(int rate, int &wpm) const
 {
-    if (m_marks.size() < 12 || m_gaps.size() < 12) return 0;
+    if (marks.size() < 12 || gaps.size() < 12) return 0;
     // The unit that best explains everything heard: marks of one and three
     // units, gaps of one, three and more. Filtering lengthens the marks and
     // shortens the gaps by the same amount, so that is fitted too.
@@ -109,22 +115,35 @@ int SkimChannel::wpm() const
         return 1 / (1 + d * d * d * d);
     };
     double bestScore = 0, best = 0;
-    for (double unit = 1.2 / 50 * m_audioRate; unit < 1.2 / 7 * m_audioRate; unit *= 1.02) {
+    for (double unit = 1.2 / 50 * rate; unit < 1.2 / 7 * rate; unit *= 1.02) {
         for (double longer = -.2; longer <= .41; longer += .1) {
             const double b = longer * unit;
-            double marks = 0, score = 0;
-            for (int m : m_marks) marks += std::max(one(m - b, unit), three(m - b, unit));
-            for (int g : m_gaps)
-                score += g > 5 * unit ? .5 : std::max(one(g + b, unit), three(g + b, unit));
+            double hit = 0, score = 0;
+            for (int m : marks) hit += std::max(one(m - b, unit), three(m - b, unit));
             // Dots alone also look like dashes sent three times as fast; the real dashes then fit nothing.
-            if (marks < .65 * double(m_marks.size())) continue;
-            score += marks;
+            if (hit < .65 * double(marks.size())) continue;
+            score = hit;
+            for (int g : gaps) score += g > 5 * unit ? .5 : std::max(one(g + b, unit), three(g + b, unit));
             if (score > bestScore) {
                 bestScore = score;
                 best = unit;
             }
         }
     }
-    if (bestScore < .7 * double(m_marks.size() + m_gaps.size())) return 0;      // not steady keying
-    return int(std::lround(1.2 * m_audioRate / best));
+    if (best > 0) wpm = int(std::lround(1.2 * rate / best));
+    return bestScore / double(marks.size() + gaps.size());
+}
+
+int SkimChannel::wpm() const
+{
+    int result = 0;
+    double best = .67;                          // noise alone reaches .65
+    for (const Keying &k : m_keying) {
+        int wpm = 0;
+        if (const double f = k.fit(m_audioRate, wpm); f > best) {
+            best = f;
+            result = wpm;
+        }
+    }
+    return result;
 }

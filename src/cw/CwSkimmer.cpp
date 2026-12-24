@@ -221,8 +221,15 @@ void CwSkimmer::publish()
         s.cq = t.calls.callingCq();
         s.text = t.text.trimmed();
         s.active = t.active;
-        if (const int now = t.filter && t.active ? t.filter->wpm() : 0) t.wpm = now;
-        s.wpm = t.wpm;
+        if (const int now = t.filter && t.active ? t.filter->wpm() : 0) {
+            t.speeds.push_back(now);
+            if (t.speeds.size() > 9) t.speeds.pop_front();
+        }
+        if (t.speeds.size() > 1) {      // the middle one, held while the signal is too weak to time
+            std::vector<int> v(t.speeds.begin(), t.speeds.end());
+            std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(v.size() / 2), v.end());
+            s.wpm = v[v.size() / 2];
+        }
         s.snrDb = int(std::lround(t.snrDb));
         s.heardMs = t.heardMs;
         spots.push_back(s);
