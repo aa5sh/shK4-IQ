@@ -27,7 +27,7 @@ QSlider *slider(int low, int high, int value, const QString &tip)
     auto *s = new QSlider(Qt::Horizontal);
     s->setRange(low, high);
     s->setValue(value);
-    s->setFixedWidth(110);
+    s->setFixedWidth(90);
     s->setToolTip(tip);
     return s;
 }
@@ -244,6 +244,10 @@ QWidget *MainWindow::buildAudioBar()
     m_nr = new QComboBox;
     for (NrMethod m : allNrMethods)
         if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
+    m_nb = new QCheckBox(tr("NB"));
+    m_nb->setToolTip(tr("Noise blanker: cuts out clicks and line noise before the filters.\n"
+                        "Works on the audio, not the spectrum."));
+    m_nbLevel = slider(0, 100, 50, tr("Noise blanker level. Turn it down if strong signals sound rough"));
     m_strength = slider(0, 100, 50, tr("Noise reduction strength"));
     m_volume = slider(0, 100, 40, tr("Volume"));
     m_device = new QComboBox;
@@ -255,6 +259,8 @@ QWidget *MainWindow::buildAudioBar()
     l->addWidget(m_follow);
     l->addWidget(m_mode);
     l->addWidget(m_width);
+    l->addWidget(m_nb);
+    l->addWidget(m_nbLevel);
     l->addWidget(new QLabel(tr("NR")));
     l->addWidget(m_nr);
     l->addWidget(m_strength);
@@ -265,7 +271,8 @@ QWidget *MainWindow::buildAudioBar()
     connect(m_mode, &QComboBox::currentIndexChanged, this, [this] { fillWidths(); applyAudio(); });
     for (auto *c : {m_listen, m_width, m_nr, m_device})
         connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
-    for (auto *s : {m_strength, m_volume}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyAudio);
+    connect(m_nb, &QCheckBox::toggled, this, &MainWindow::applyAudio);
+    for (auto *s : {m_nbLevel, m_strength, m_volume}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyAudio);
     connect(m_follow, &QCheckBox::toggled, this, [this](bool on) {
         // Start from where the radio is, so unticking changes nothing audible.
         const RadioState &r = m_cat.state();
@@ -322,6 +329,8 @@ void MainWindow::applyAudio()
     a.channel = m_listen->currentData().toInt();
     a.nr = NrMethod(m_nr->currentData().toInt());
     a.strength = float(m_strength->value()) / 100;
+    a.blanker = m_nb->isChecked();
+    a.blankerLevel = float(m_nbLevel->value()) / 100;
     a.volume = float(m_volume->value()) / 100;
     for (const QAudioDevice &d : QMediaDevices::audioOutputs())
         if (d.id() == m_device->currentData().toByteArray()) a.device = d;
@@ -329,6 +338,7 @@ void MainWindow::applyAudio()
     const bool follow = followsRadio();
     m_mode->setEnabled(!follow);
     m_width->setEnabled(!follow);
+    m_nbLevel->setEnabled(a.blanker);
     m_strength->setEnabled(a.nr != NrMethod::Off);
     if (a.channel >= 0) {
         const RadioState &r = m_cat.state();
@@ -368,7 +378,7 @@ void MainWindow::loadSettings()
     m_floor->setValue(s.value("floor", -110).toInt());
     m_range->setValue(s.value("range", 60).toInt());
     // Signals would apply half-loaded settings.
-    for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume})
+    for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel})
         o->blockSignals(true);
     m_follow->setChecked(s.value("followRadio", true).toBool());
     m_mode->setCurrentIndex(std::max(0, m_mode->findData(s.value("mode", 2))));
@@ -377,9 +387,12 @@ void MainWindow::loadSettings()
     if (const int k = m_width->findData(s.value("width")); k >= 0) m_width->setCurrentIndex(k);
     m_nr->setCurrentIndex(std::max(0, m_nr->findData(s.value("nrMethod", 0))));
     m_strength->setValue(s.value("nrStrength", 50).toInt());
-    m_volume->setValue(s.value("volume", 40).toInt());
+    // 0.2 had less headroom: carry its setting over at the same loudness.
+    m_volume->setValue(s.value("volumeLevel", qRound(s.value("volume", 40).toInt() * .632)).toInt());
+    m_nb->setChecked(s.value("blanker", false).toBool());
+    m_nbLevel->setValue(s.value("blankerLevel", 50).toInt());
     m_listen->setCurrentIndex(std::max(0, m_listen->findData(s.value("listen", -1))));
-    for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume})
+    for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel})
         o->blockSignals(false);
     if (m_remember) m_remember->setChecked(s.value("remember", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
@@ -405,7 +418,9 @@ void MainWindow::saveSettings()
     s.setValue("width", m_width->currentData());
     s.setValue("nrMethod", m_nr->currentData());
     s.setValue("nrStrength", m_strength->value());
-    s.setValue("volume", m_volume->value());
+    s.setValue("volumeLevel", m_volume->value());
+    s.setValue("blanker", m_nb->isChecked());
+    s.setValue("blankerLevel", m_nbLevel->value());
     s.setValue("audioDevice", m_device->currentData());
     if (m_remember) s.setValue("remember", m_remember->isChecked());
     s.setValue("geometry", saveGeometry());
@@ -505,10 +520,11 @@ void MainWindow::onRadioState(const RadioState &s)
             .arg(RadioState::modeName(v.mode));
         if (v.rit) text += QStringLiteral(" &nbsp;RIT %1%2").arg(v.ritHz >= 0 ? "+" : "").arg(v.ritHz);
         if (v.bandwidthHz) text += QStringLiteral(" &nbsp;%1 Hz").arg(v.bandwidthHz);
-        if (v.dbm && (i == 0 || s.subOn)) text += QStringLiteral(" &nbsp;%1 dBm").arg(*v.dbm);
+        if (v.dbm && (i == 0 || s.subOn)) text += QStringLiteral(" &nbsp;<b>%1</b>").arg(RadioState::sUnits(*v.dbm));
         m_vfoLabel[i]->setText(text);
         m_vfoLabel[i]->setToolTip(tr("Filter pitch as sent by the K4: %1").arg(m_cat.rawFilterReplies()));
         m_pan[i]->setVfo(v.rxHz(), s.passband(i));
+        if (v.dbm && !s.transmitting && (i == 0 || s.subOn)) m_pan[i]->calibrate(*v.dbm);
     }
     m_txLabel->setVisible(s.transmitting);
     for (int i = 0; i < 2; ++i)         // somewhere sensible to start without CAT

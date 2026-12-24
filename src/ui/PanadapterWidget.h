@@ -24,6 +24,11 @@ public:
     void setVfo(qint64 hz, std::optional<std::pair<int, int>> passband);
     // A second marker for what the PC is listening to, when that is not the VFO.
     void setListening(qint64 hz, std::optional<std::pair<int, int>> passband);
+    // Feeds one K4 S-meter reading. Comparing readings with the I/Q power inside
+    // the K4's filter gives the offset from stream dB to dBm, whatever the
+    // K4-IQ gain, preamp or attenuator. The scale then reads in S units.
+    void calibrate(int dbm);
+    std::optional<double> dbmOffset() const { return m_dbmOffset; }
     void setIdleText(const QString &text);
     void showFullSpan();
     void clear();
@@ -58,6 +63,11 @@ private:
     void paintRow(int y, const History &h);
     double floorDb() const { return m_display.autoFloor ? m_autoFloor - 6 : m_display.floorDb; }
 
+    std::optional<double> filterPowerDb() const;
+    QString levelText(double db) const;
+
+    std::deque<double> m_offsets;       // recent dBm - stream dB
+    std::optional<double> m_dbmOffset;
     QString m_name, m_idleText;
     QColor m_color;
     DisplaySettings m_display;

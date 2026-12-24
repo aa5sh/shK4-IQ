@@ -53,6 +53,23 @@ private slots:
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
     }
+    void calibratesToTheSMeter()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);
+        w.addRow(row(14080000));
+        w.setVfo(14080000, std::pair{150, 2850});
+        for (int i = 0; i < 9; ++i) w.calibrate(-90);
+        QVERIFY(!w.dbmOffset());
+        w.calibrate(-90);
+        // 2700 Hz of noise at -100 dB per 46.9 Hz bin, less the window's 3 dB.
+        const double inFilter = -100 + 10 * std::log10(2700 / 46.875 / 2);
+        QVERIFY(w.dbmOffset() && std::abs(*w.dbmOffset() - (-90 - inFilter)) < .3);
+        w.calibrate(-60);                       // one odd reading does not move the scale
+        QVERIFY(std::abs(*w.dbmOffset() - (-90 - inFilter)) < .3);
+        w.clear();
+        QVERIFY(!w.dbmOffset());
+    }
     void traceDrawsPeakAtItsFrequency()
     {
         PanadapterWidget w("MAIN", Qt::green);

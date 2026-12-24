@@ -11,6 +11,8 @@ struct AudioSettings {
     Tuning tuning;
     NrMethod nr = NrMethod::Off;
     float strength = .5f;
+    bool blanker = false;
+    float blankerLevel = .5f;
     float volume = .5f;
     QAudioDevice device;        // null = system default
 };
@@ -61,4 +63,5 @@ private:
     bool m_primed = false, m_bypassed = false;
     float m_gain = 0;           // smoothed volume
     QString m_status;
+    int m_statusCountdown = 0;
 };

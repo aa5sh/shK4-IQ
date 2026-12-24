@@ -12,6 +12,13 @@ void AudioChain::setNoiseReduction(NrMethod method, float strength)
     if (m_nr) m_nr->setStrength(strength);
 }
 
+void AudioChain::setNoiseBlanker(bool on, float level)
+{
+    if (on && !m_blank) m_blanker.reset();
+    m_blank = on;
+    m_blanker.setLevel(level);
+}
+
 float AudioChain::agc(float x)
 {
     const float a = std::abs(x);
@@ -26,8 +33,13 @@ float AudioChain::agc(float x)
     return .3f / std::max(m_envelope, 1e-6f);
 }
 
-bool AudioChain::process(const IqFrame &frame, std::vector<float> &out)
+bool AudioChain::process(const IqFrame &input, std::vector<float> &out)
 {
+    if (m_blank) {
+        m_work = input;                     // frames are shared with the spectrum
+        m_blanker.process(m_work.samples.data(), m_work.samples.size(), m_work.rate);
+    }
+    const IqFrame &frame = m_blank ? m_work : input;
     m_audio.clear();
     const bool inside = m_demod.process(frame, m_audio);
     const int n = int(m_audio.size());

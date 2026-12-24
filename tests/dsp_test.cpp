@@ -120,6 +120,76 @@ private slots:
         qInfo("%s: %.1f dB less noise", NoiseReducer::label(NrMethod(method)), reduction);
         QVERIFY(reduction > 10);
     }
+    void blankerRemovesPulses_data()
+    {
+        QTest::addColumn<int>("rate");
+        for (int r : {96000, 192000, 384000}) QTest::addRow("%d", r) << r;
+    }
+    void blankerRemovesPulses()
+    {
+        // A signal under line noise: 40 us bursts, 40 dB up, 120 times a second.
+        QFETCH(int, rate);
+        auto run = [&](bool pulses, bool blank) {
+            std::mt19937 rng(5);
+            std::normal_distribution<float> gauss(0, 1);
+            NoiseBlanker nb;
+            nb.setLevel(.5f);
+            Demodulator d;
+            d.setTuning({14090000, 2, 150, 2850, 600});
+            std::vector<float> audio;
+            for (int n = 0; n < rate * 2; n += 4096) {
+                IqFrame f;
+                f.rate = rate;
+                f.centerHz = 14080000;
+                for (int i = 0; i < 4096; ++i) {
+                    const double t = double(n + i) / rate;
+                    C z = C(tone(.01, 11000, t)) + .002f * C(gauss(rng), gauss(rng));
+                    if (pulses && std::fmod(t, 1 / 120.) < 40e-6) z += 1.f * C(gauss(rng), gauss(rng));
+                    f.samples.push_back(z);
+                }
+                if (blank) nb.process(f.samples.data(), f.samples.size(), rate);
+                d.process(f, audio);
+            }
+            return audio;
+        };
+        auto noise = [](const std::vector<float> &x) {     // everything but the 1 kHz tone
+            std::complex<double> s;
+            const size_t a = x.size() / 2;
+            double p = 0;
+            for (size_t i = a; i < a + 24000; ++i) {
+                s += double(x[i]) * std::polar(1., -kTwoPi * 1000 * double(i) / 48000);
+                p += x[i] * x[i];
+            }
+            return 10 * std::log10(p / 24000 - 2 * std::norm(s / 24000.));
+        };
+        const double clean = noise(run(false, false)), dirty = noise(run(true, false)), fixed = noise(run(true, true));
+        const double untouched = noise(run(false, true));
+        qInfo("%d: noise clean %.1f, pulses %.1f, blanked %.1f, blanker without pulses %.1f dB",
+              rate, clean, dirty, fixed, untouched);
+        QVERIFY(dirty > clean + 10);
+        QVERIFY(fixed < dirty - 10);
+        QVERIFY(std::abs(untouched - clean) < .1);
+        QVERIFY(std::abs(level(run(true, true), 1000) - level(run(false, false), 1000)) < .5);
+    }
+    void blankerLeavesSignalsAlone()
+    {
+        // Several strong carriers beating, then one coming up suddenly by 40 dB.
+        NoiseBlanker nb;
+        nb.setLevel(.5f);
+        std::vector<C> x(192000);
+        for (size_t i = 0; i < x.size(); ++i) {
+            const double t = double(i) / 192000;
+            x[i] = C(tone(.05, 9000, t) + tone(.05, -31000, t) + tone(.05, 52100, t) + tone(.05, 71300, t));
+        }
+        nb.process(x.data(), x.size(), 192000);
+        QCOMPARE(nb.activity(), 0.f);
+        for (size_t i = 0; i < x.size(); ++i) x[i] = C(tone(i > 96000 ? .5 : .005, 9000, double(i) / 192000));
+        nb.reset();
+        nb.process(x.data(), x.size(), 192000);
+        double p = 0;
+        for (size_t i = 98000; i < x.size(); ++i) p += std::norm(x[i]);
+        QVERIFY(std::abs(std::sqrt(p / double(x.size() - 98000)) - .5) < .001);     // back within 10 ms
+    }
     void agcLevelsWeakAndStrongAlike()
     {
         double rms[2];

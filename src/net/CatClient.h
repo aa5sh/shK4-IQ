@@ -24,6 +24,8 @@ struct RadioState {
     bool operator==(const RadioState &) const = default;
 
     static QString modeName(int mode);
+    // "S7" or "S9+20". S9 is -73 dBm and an S unit is 6 dB.
+    static QString sUnits(double dbm);
     // Filter edges relative to rxHz(), or nullopt until the radio reports them.
     std::optional<std::pair<int, int>> passband(int vfoIndex) const;
     // Applies one response, without its ';'. Returns false if it is not one we use.

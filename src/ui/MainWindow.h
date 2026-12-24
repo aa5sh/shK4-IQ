@@ -72,8 +72,8 @@ private:
     QCheckBox *m_remember = nullptr, *m_useCat, *m_autoFloor;
     QPushButton *m_connect;
     QComboBox *m_fftSize, *m_speed;
-    QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume;
+    QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume, *m_nbLevel;
     QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
-    QCheckBox *m_follow;
+    QCheckBox *m_follow, *m_nb;
     QLabel *m_vfoLabel[2], *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel;
 };

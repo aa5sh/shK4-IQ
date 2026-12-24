@@ -1,9 +1,17 @@
 #include "net/CatClient.h"
+#include <algorithm>
 
 QString RadioState::modeName(int mode)
 {
     static const char *names[] = {"—", "LSB", "USB", "CW", "FM", "AM", "DATA", "CW-R", "—", "DATA-R"};
     return QString::fromUtf8(mode >= 0 && mode <= 9 ? names[mode] : "—");
+}
+
+QString RadioState::sUnits(double dbm)
+{
+    const double over = dbm + 73;
+    if (over >= 3) return QStringLiteral("S9+%1").arg(qRound(over));
+    return QStringLiteral("S%1").arg(std::clamp(qRound(9 + over / 6), 0, 9));
 }
 
 std::optional<std::pair<int, int>> RadioState::passband(int i) const

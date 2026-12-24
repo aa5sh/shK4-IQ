@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.2.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,7 @@ add_library(k4core STATIC
   src/net/CatClient.cpp src/net/CatClient.h
   src/dsp/Fft.h
   src/dsp/Demodulator.cpp src/dsp/Demodulator.h
+  src/dsp/NoiseBlanker.cpp src/dsp/NoiseBlanker.h
   src/dsp/NoiseReducer.cpp src/dsp/NoiseReducer.h
   src/dsp/AudioChain.cpp src/dsp/AudioChain.h
   src/audio/AudioEngine.cpp src/audio/AudioEngine.h

@@ -1,4 +1,5 @@
 #include "ui/PanadapterWidget.h"
+#include "net/CatClient.h"
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -101,6 +102,8 @@ void PanadapterWidget::clear()
     m_average.clear();
     m_history.clear();
     m_haveFloor = false;
+    m_offsets.clear();
+    m_dbmOffset.reset();
     m_viewSpan = 0;
     m_fullSpan = true;
     m_sinceRow.invalidate();
@@ -191,6 +194,42 @@ void PanadapterWidget::addRow(const SpectrumRowPtr &row)
     update();
 }
 
+std::optional<double> PanadapterWidget::filterPowerDb() const
+{
+    if (!m_row || !m_vfo.hz || !m_vfo.passband || !isLive()) return {};
+    const double edge = m_row->lowEdgeHz(), bin = m_row->binHz();
+    const int a = int(std::floor((double(m_vfo.hz + m_vfo.passband->first) - edge) / bin));
+    const int b = int(std::floor((double(m_vfo.hz + m_vfo.passband->second) - edge) / bin));
+    if (a < 0 || b >= int(m_average.size())) return {};
+    double sum = 0;
+    for (int k = a; k <= b; ++k) sum += std::pow(10., double(m_average[size_t(k)]) / 10);
+    return 10 * std::log10(sum / 2.0);  // the FFT window spreads power over 2.0 bins
+}
+
+void PanadapterWidget::calibrate(int dbm)
+{
+    const auto power = filterPowerDb();
+    if (!power) return;
+    m_offsets.push_back(dbm - *power);
+    if (m_offsets.size() > 80) m_offsets.pop_front();
+    if (m_offsets.size() < 10) return;
+    // The median ignores moments when meter and spectrum catch different
+    // syllables. Small wander is ignored so the scale stands still.
+    std::vector<double> v(m_offsets.begin(), m_offsets.end());
+    std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(v.size() / 2), v.end());
+    const double median = v[v.size() / 2];
+    if (!m_dbmOffset || std::abs(median - *m_dbmOffset) > 2) {
+        m_dbmOffset = median;
+        update();
+    }
+}
+
+QString PanadapterWidget::levelText(double db) const
+{
+    if (!m_dbmOffset) return tr("%1 dB").arg(db, 0, 'f', 1);
+    return tr("%1  (%2 dBm)").arg(RadioState::sUnits(db + *m_dbmOffset)).arg(qRound(db + *m_dbmOffset));
+}
+
 void PanadapterWidget::paintRow(int y, const History &h)
 {
     std::array<QRgb, 256> color;        // level byte to pixel, at current levels
@@ -257,14 +296,28 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
             return trace.bottom() - std::clamp((db - low) / range, 0., 1.) * trace.height();
         };
         p.setFont(small);
-        const double dbStep = niceStep(range / 5);
-        for (double db = std::ceil(low / dbStep) * dbStep; db <= low + range; db += dbStep) {
+        auto levelLine = [&](double db, const QString &label) {
             const double y = yAt(db);
             p.setPen(kGrid);
             p.drawLine(QPointF(trace.left(), y), QPointF(trace.right(), y));
             p.setPen(kText);
             if (y > trace.top() + 6 && y < trace.bottom() - 4)
-                p.drawText(QRectF(0, y - 8, kLeft - 5, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(db));
+                p.drawText(QRectF(0, y - 8, kLeft - 5, 16), Qt::AlignRight | Qt::AlignVCenter, label);
+        };
+        if (m_dbmOffset) {
+            // S1 to S9 in 6 dB steps, then S9+10, +20 and so on, thinned to fit.
+            const double s9 = -73 - *m_dbmOffset, pxPerDb = trace.height() / range;
+            const int unit = pxPerDb * 6 >= 15 ? 1 : pxPerDb * 12 >= 15 ? 2 : 4;
+            for (int s = 9; s >= 1; s -= unit)
+                if (const double db = s9 - 6 * (9 - s); db >= low && db <= low + range)
+                    levelLine(db, QStringLiteral("S%1").arg(s));
+            const int over = pxPerDb * 10 >= 15 ? 10 : 20;
+            for (int d = over; s9 + d <= low + range; d += over)
+                if (s9 + d >= low) levelLine(s9 + d, QStringLiteral("+%1").arg(d));
+        } else {
+            const double dbStep = niceStep(range / 5);
+            for (double db = std::ceil(low / dbStep) * dbStep; db <= low + range; db += dbStep)
+                levelLine(db, QString::number(db));
         }
         const double hzStep = niceStep(m_viewSpan / std::max(2, trace.width() / 100));
         const int decimals = hzStep >= 1000 ? 3 : hzStep >= 100 ? 4 : 5;
@@ -326,7 +379,7 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
             p.drawLine(QPointF(m_cursor->x(), trace.top()), QPointF(m_cursor->x(), fall.bottom()));
             p.setPen(kText);
             p.drawText(QRect(0, 0, width() - kRight, kTop), Qt::AlignVCenter | Qt::AlignRight,
-                       tr("%1 MHz   %2 dB").arg(formatHz(hz)).arg(double(m_average[size_t(k)]), 0, 'f', 1));
+                       tr("%1 MHz   %2").arg(formatHz(hz), levelText(double(m_average[size_t(k)]))));
         }
     }
     if (!isLive()) {

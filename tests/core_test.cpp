@@ -97,6 +97,11 @@ private slots:
         QCOMPARE(s.vfo[0].rxHz(), 14074000);
         s.apply("RT1");
         QCOMPARE(s.vfo[0].rxHz(), 14073880);
+        QCOMPARE(RadioState::sUnits(-73), "S9");
+        QCOMPARE(RadioState::sUnits(-79), "S8");
+        QCOMPARE(RadioState::sUnits(-103), "S4");
+        QCOMPARE(RadioState::sUnits(-140), "S0");
+        QCOMPARE(RadioState::sUnits(-53), "S9+20");
         QVERIFY(!s.apply("ZZ?"));
         QVERIFY(!s.apply("FA"));
     }

@@ -45,7 +45,7 @@ class Radio:
             return f'{name}{self.v[name]:0{width}d};'
 
 
-def make_signal(channel, rate):
+def make_signal(channel, rate, pulses=False):
     """One second of samples; whole-Hz tones make it loop seamlessly."""
     rng = random.Random(channel)
     re_, im_ = ([rng.gauss(0, 2e-4) for _ in range(rate)] for _ in range(2))
@@ -58,6 +58,11 @@ def make_signal(channel, rate):
                 re_[k] += z.real
                 im_[k] += z.imag
             z *= rot
+    if pulses:                          # power-line noise, 120 bursts a second
+        for start in range(0, rate, rate // 120):
+            for k in range(start, min(start + rate // 25000, rate)):
+                re_[k] += rng.gauss(0, .3)
+                im_[k] += rng.gauss(0, .3)
     out = array('d', bytes(16 * rate))
     out[::2] = array('d', re_)
     out[1::2] = array('d', im_)
@@ -68,8 +73,8 @@ def encode(samples, bits):
     width = bits // 8
     scale = 32768 if width == 2 else 1048576
     if width == 3:
-        return b''.join(int(v * scale).to_bytes(3, 'little', signed=True) for v in samples)
-    a = array('h' if width == 2 else 'i', (int(v * scale) for v in samples))
+        return b''.join(int(max(-7.9, min(7.9, v)) * scale).to_bytes(3, 'little', signed=True) for v in samples)
+    a = array('h' if width == 2 else 'i', (int(max(-.999, min(.999, v)) * scale) for v in samples))
     if sys.byteorder == 'big':
         a.byteswap()
     return a.tobytes()
@@ -85,7 +90,7 @@ class Server:
         self.radio = Radio()
         self.busy = threading.Lock()
         width = 2 * args.bits // 8
-        self.data = [encode(make_signal(c, args.rate), args.bits) for c in range(args.receivers)]
+        self.data = [encode(make_signal(c, args.rate, args.pulses), args.bits) for c in range(args.receivers)]
         self.block = BLOCK * width
         # Loop over a whole number of blocks: repeat data until it divides.
         self.data = [d * (self.block // math.gcd(len(d), self.block)) for d in self.data]
@@ -185,6 +190,7 @@ if __name__ == '__main__':
     p.add_argument('--password', default='test')
     p.add_argument('--rate', type=int, default=192000, choices=(48000, 96000, 192000, 384000))
     p.add_argument('--bits', type=int, default=16, choices=(16, 24, 32))
+    p.add_argument('--pulses', action='store_true', help='add power-line impulse noise')
     p.add_argument('--receivers', type=int, default=2, choices=(1, 2))
     args = p.parse_args()
     server = Server(args)

@@ -20,7 +20,9 @@ enter the radio's address and that password. The radio accepts one IQ client at 
 
 - Wheel zooms, drag or horizontal scroll pans, **Full span** resets.
 - Double-click tunes the K4 (VFO A on MAIN, VFO B on SUB) to the nearest 10 Hz. It is refused during transmit.
-- Levels are relative dB: 0 dB is 16-bit full scale at K4-IQ's Normal gain. The dBm figures come from the K4's S-meter.
+- Levels read in S units (S9 = -73 dBm, 6 dB per unit). The app matches the I/Q level to the K4's S-meter over CAT a
+  second or so after connecting, for each receiver. Without CAT the scale is relative dB. Each point covers one FFT
+  bin, so noise reads lower on the spectrum than on the S-meter, which adds up the whole filter.
 
 ## Listen
 
@@ -28,6 +30,8 @@ Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the P
 
 - **Follow K4** uses the radio's VFO, RIT, mode and filter. Untick it to click anywhere in the spectrum and listen
   there, with the mode and width chosen in the app, without retuning the radio.
+- **NB** cuts clicks, sparks and power-line noise out of the I/Q before filtering. The status bar shows how much is
+  being muted. Turn the level down if strong signals start to sound rough.
 - **NR** methods can be switched while listening:
 
 | Method | Good for | Notes |
@@ -39,6 +43,7 @@ Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the P
 ## Develop without the radio
 
     python3 tools/k4sim.py                       # then connect to 127.0.0.1, password "test"
+    python3 tools/k4sim.py --pulses              # the same, with power-line noise for the NB
     cd build && ctest -j6 --output-on-failure
 
 ## Layout
@@ -53,6 +58,14 @@ Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the P
 
 `IqFrame` (`src/net/IqProtocol.h`) is the hand-off point for new processing of the raw I/Q: connect another
 consumer to `IqClient::frameReceived`. New audio noise reduction methods implement `NoiseReducer`.
+
+## Roadmap
+
+- **Wideband noise blanker (WNB).** The current NB judges pulses by the total level of the span, so strong signals
+  anywhere in it hide weaker pulses. WNB would first remove steady signals (an impulse is the only thing that lights up
+  the whole span at once), then detect on what is left, and repair the gap instead of muting it. It should run ahead of
+  the spectrum as well, to clear impulse streaks from the waterfall.
+- **DeepFilterNet** as a second neural noise reducer.
 
 ## Third-party code
 

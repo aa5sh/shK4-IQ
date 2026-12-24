@@ -1,5 +1,6 @@
 #pragma once
 #include "dsp/Demodulator.h"
+#include "dsp/NoiseBlanker.h"
 #include "dsp/NoiseReducer.h"
 #include <deque>
 
@@ -12,9 +13,15 @@ class AudioChain {
 public:
     void setTuning(const Tuning &t) { m_demod.setTuning(t); }
     void setNoiseReduction(NrMethod method, float strength);
+    void setNoiseBlanker(bool on, float level);
+    // Fraction of the I/Q being muted; 0 when the blanker is off.
+    float blanked() const { return m_blank ? m_blanker.activity() : 0; }
     bool process(const IqFrame &frame, std::vector<float> &out);
 private:
     float agc(float x);
+    NoiseBlanker m_blanker;
+    bool m_blank = false;
+    IqFrame m_work;
     Demodulator m_demod;
     NrMethod m_method = NrMethod::Off;
     std::unique_ptr<NoiseReducer> m_nr;

@@ -62,6 +62,8 @@ void AudioEngine::configure(const AudioSettings &s)
     if (switched) m_buffer.clear();
     if (reopen || switched) stop();
     m_chain.setTuning(s.tuning);
+    m_chain.setNoiseBlanker(s.blanker, s.blankerLevel);
+    m_statusCountdown = 0;
     // RNNoise knows only speech: measured, it removes a CW tone along with the noise.
     const bool cw = s.tuning.mode == 3 || s.tuning.mode == 7;
     m_bypassed = cw && s.nr == NrMethod::RnNoise;
@@ -118,7 +120,14 @@ void AudioEngine::process(const IqFramePtr &frame)
     }
     m_block.clear();
     const bool inside = m_chain.process(*frame, m_block);
-    setStatus(inside ? m_bypassed ? tr("Audio on (RNNoise is bypassed in CW)") : tr("Audio on") : tr("Audio: tuned outside the received span"));
+    if ((m_statusCountdown -= int(m_block.size())) <= 0) {      // once a second
+        m_statusCountdown = kRate;
+        QString text = !inside ? tr("Audio: tuned outside the received span")
+                     : m_bypassed ? tr("Audio on (RNNoise is bypassed in CW)") : tr("Audio on");
+        if (m_settings.blanker && inside)
+            text += tr("    NB muting %1%").arg(100 * double(m_chain.blanked()), 0, 'f', 1);
+        setStatus(text);
+    }
     // Enough reserve for one network block plus jitter.
     m_target = int(m_block.size()) + kRate / 12;
     m_buffer.push(m_block, m_target, queued());
@@ -133,14 +142,14 @@ void AudioEngine::pump()
         m_primed = true;
     }
     float mono[1024], stereo[2048];
-    const float volume = m_settings.volume * m_settings.volume;
+    const float volume = 2.5f * m_settings.volume * m_settings.volume;
     while (true) {
         const int room = std::min(int(m_sink->bytesFree()) / kFrameBytes, int(std::size(mono)));
         const int n = room > 0 ? m_buffer.read(mono, room) : 0;
         if (n == 0) break;
         for (int i = 0; i < n; ++i) {
             m_gain += .002f * (volume - m_gain);
-            stereo[2 * i] = stereo[2 * i + 1] = mono[i] * m_gain;
+            stereo[2 * i] = stereo[2 * i + 1] = std::tanh(mono[i] * m_gain);
         }
         m_io->write(reinterpret_cast<const char *>(stereo), n * kFrameBytes);
     }
