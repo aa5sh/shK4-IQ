@@ -11,7 +11,7 @@ int main(int argc, char **argv)
     QApplication::setOrganizationName("AA5SH");
     QApplication::setOrganizationDomain("aa5sh.com");
     QApplication::setApplicationName("shK4-IQ");
-    QApplication::setApplicationVersion("0.14.0");
+    QApplication::setApplicationVersion("0.15.0");
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
 #endif

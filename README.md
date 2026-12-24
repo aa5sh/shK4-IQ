@@ -1,6 +1,6 @@
 # shK4-IQ
 
-A Mac panadapter, receiver and CW skimmer for the Elecraft K4. It takes live I/Q straight from the radio, through
+A Mac and Windows panadapter, receiver and CW skimmer for the Elecraft K4. It takes live I/Q straight from the radio, through
 [K4-IQ](https://github.com/worldwidedx/K4-IQ), and stays in step with it over CAT.
 
 ![An 80 meter evening: a voice on 3.860 MHz with noise reduction on](docs/images/voice.png)
@@ -19,10 +19,12 @@ This is an independent project, not affiliated with Elecraft. What is planned is
 You need:
 
 - a K4 with [K4-IQ](https://github.com/worldwidedx/K4-IQ) installed. Its own README says which radios it supports.
-- an Apple silicon Mac with macOS 27.2 or later, on the same network as the radio, preferably both by cable
+- an Apple silicon Mac with macOS 13.3 or later (version 0.14.0 needs 27.2), or a 64-bit Windows 10 or 11 PC, on the
+  same network as the radio, preferably both by cable. The Windows version is new and has not been used with a radio yet.
 
 **1. Get the app.** If there is a disk image under [Releases](https://github.com/aa5sh/shK4-IQ/releases), open it and drag
-shK4-IQ to Applications. Otherwise [build it](#build).
+shK4-IQ to Applications. On Windows, unpack the zip file and run `shK4-IQ.exe` in it. It is not signed, so Windows may
+warn about an unknown publisher. If there is nothing for your system, [build it](#build).
 
 **2. Set up the K4.** Under **Fn → IQ**:
 
@@ -165,7 +167,7 @@ to `localhost:7300`. Only programs on the same computer can connect.
   with the prefixes of your area shows what can be heard near you.
 - **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there.
   While the app is in the background macOS shows a notification with the same offer. That needs a signed app and your
-  permission.
+  permission. On Windows, click the notification to bring the app up.
 - **Show on the spectrum** also names cluster spots (violet), park activators (green) and wanted stations (gold) above
   their frequencies.
 - Most clusters allow one connection per login. If another program uses the same cluster, give this one a login such as
@@ -173,7 +175,7 @@ to `localhost:7300`. Only programs on the same computer can connect.
 
 ## Build
 
-Qt 6 and C++20, written to stay portable to Windows and Linux. Only macOS has been built so far.
+Qt 6 and C++20. macOS and Windows have release scripts; Linux has not been tried.
 
     brew install qt cmake ninja qtkeychain fftw
     cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew
@@ -190,13 +192,21 @@ DeepFilterNet is optional and built separately, from source, in a minute or two:
 
 ### Make a Mac app to pass on
 
-    brew install onnxruntime
+    brew install cmake ninja rust
     SIGN_IDENTITY='Developer ID Application: Name (TEAMID)' NOTARY_PROFILE='profile-name' ./scripts/release-macos.sh
 
 This builds and tests a release, bundles every library with its license, signs the app, has Apple notarize it and leaves
 a disk image in `dist/`. Add `--no-notarize` for a trial that sends nothing to Apple. The result needs an Apple silicon
-Mac, if built on one, with the macOS version that Homebrew's libraries were built for or later: at present 27.2. The
-license is the GPL, so whoever gets the app must be able to get its source code too.
+Mac with macOS 13.3 or later. Homebrew's libraries only run on the newest macOS, so the script first runs
+`tools/build_deps.sh`, which puts others into `deps/`: about 1 GB to download and unpack, once. The license is the GPL, so whoever gets the app must be able to get its source code too.
+
+### Make a Windows app
+
+GitHub does it: on the **Actions** page choose **Windows → Run workflow**, and take the zip file from the finished run.
+It also builds for every pull request, and adds the zip file to each release you publish. The app is tested and then
+started once against the simulator, and the run includes a picture of its window.
+
+On a Windows PC, run `scripts/release-windows.sh` in Git Bash. The top of the script lists what it needs.
 
 ## Develop without the radio
 

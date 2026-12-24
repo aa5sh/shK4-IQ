@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Git Bash on Windows cannot run scripts with CRLF line ends.
+*.sh text eol=lf

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the DeepFilterNet 3 noise reduction library from source into
-# deps/deepfilter, where CMake finds it. Needs git and Rust (brew install rust).
+# deps/deepfilter, where CMake finds it. Needs git and Rust (on a Mac, brew
+# install rust). On Windows, run it in Git Bash.
 #
 #   tools/build_deepfilter.sh          then rerun cmake
 set -euo pipefail
@@ -28,7 +29,11 @@ cargo update -q -p time --precise 0.3.41
 # The project's thin LTO leaves duplicate standard library symbols in a static
 # library, which the linker then rejects.
 export CARGO_PROFILE_RELEASE_LTO=off
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.3}"
+# Cargo does not notice when the macOS version changes.
+if [ "$(cat target/macos-version 2>/dev/null)" != "$MACOSX_DEPLOYMENT_TARGET" ]; then rm -rf target; fi
+mkdir -p target
+echo "$MACOSX_DEPLOYMENT_TARGET" > target/macos-version
 cargo rustc --release -p deep_filter --lib --no-default-features --features capi --crate-type staticlib
 # The licenses of the Rust libraries inside it, for apps that are passed on.
 REGISTRY="${CARGO_HOME:-$HOME/.cargo}/registry/src"
@@ -42,7 +47,8 @@ cargo tree -q -p deep_filter --no-default-features --features capi -e normal --p
     done > "$SRC/target/LICENSES-rust.txt"
 
 mkdir -p "$OUT"
-cp target/release/libdf.a "$OUT/libdeepfilter.a"
+if [ -f target/release/df.lib ]; then cp target/release/df.lib "$OUT/deepfilter.lib"
+else cp target/release/libdf.a "$OUT/libdeepfilter.a"; fi
 cp models/DeepFilterNet3_onnx.tar.gz LICENSE LICENSE-APACHE LICENSE-MIT target/LICENSES-rust.txt "$OUT/"
 [ "$(uname)" = Darwin ] && strip -S "$OUT/libdeepfilter.a" 2>/dev/null
 echo "$COMMIT" > "$OUT/COMMIT"

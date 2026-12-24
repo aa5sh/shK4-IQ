@@ -2,6 +2,7 @@
 # Builds, tests, bundles, signs and notarizes shK4-IQ, and makes a disk image.
 # The deployment steps follow shDigital's script of the same name.
 set -euo pipefail
+shopt -s extglob
 
 usage() {
   cat <<'HELP'
@@ -9,14 +10,13 @@ usage() {
   NOTARY_PROFILE='profile-name' ./scripts/release-macos.sh [--no-notarize]
 
 NOTARY_PROFILE is a login saved in the Keychain with
-"xcrun notarytool store-credentials". Needs Xcode, CMake, Ninja and, from
-Homebrew, qt, qtkeychain, onnxruntime and fftw. Run tools/build_deepfilter.sh
-once beforehand.
+"xcrun notarytool store-credentials". Needs Xcode, CMake, Ninja, Python 3 and
+Rust. The first run also builds the libraries the app uses, which takes a few
+minutes more.
 
   --no-notarize   Sign only and send nothing to Apple: a trial run.
 
-The result is in dist/. It runs on the macOS version Homebrew's libraries were
-built for, or later, on the same kind of processor as this Mac.
+The result is in dist/. It runs on macOS 13.3 or later on Apple silicon.
 HELP
 }
 NOTARIZE=true
@@ -34,21 +34,21 @@ fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/build/macos-release"
 DIST="$ROOT/dist"
-BREW="$(brew --prefix)"
-[[ -f "$ROOT/deps/deepfilter/libdeepfilter.a" ]] || { echo 'Run tools/build_deepfilter.sh first.' >&2; exit 1; }
+DEPS="$ROOT/deps/macos"
+TARGET=13.3             # as in tools/build_deps.sh
 
 is_binary() { case "$(file -b "$1")" in *Mach-O*) ;; *) return 1 ;; esac; }
-minimum_os() { otool -l "$1" | awk '/LC_BUILD_VERSION/ {f=1} f && /minos/ {print $2; exit}'; }
+minimum_os() { otool -arch arm64 -l "$1" | awk '/LC_BUILD_VERSION/ {f=1} f && /minos/ {print $2; exit}'; }
 rpaths() { otool -l "$1" | sed -n 's/^[[:space:]]*path \(.*\) (offset [0-9]*)$/\1/p'; }
 dependencies() { otool -L "$1" | sed -n 's/^[[:space:]]*\(.*\) (compatibility version .*$/\1/p'; }
 
 echo '== Build and test'
-TARGET="$(for f in "$BREW"/opt/{qtbase/lib/QtCore.framework/QtCore,qtmultimedia/lib/QtMultimedia.framework/QtMultimedia,qtkeychain/lib/libqt6keychain.1.dylib,onnxruntime/lib/libonnxruntime.1.dylib,fftw/lib/libfftw3f.3.dylib}; do
-  minimum_os "$f"; done | sort -V | tail -1)"
-cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$BREW" \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET="$TARGET" >/dev/null
-for feature in ONNX:onnxruntime_DIR SPECBLEACH:FFTW3F_LIBRARY KEYCHAIN:Qt6Keychain_DIR; do
-  if grep -q "^${feature#*:}:.*NOTFOUND" "$BUILD/CMakeCache.txt"; then echo "Missing: ${feature%%:*}" >&2; exit 1; fi
+"$ROOT/tools/build_deps.sh"
+MACOSX_DEPLOYMENT_TARGET="$TARGET" "$ROOT/tools/build_deepfilter.sh"
+cmake --fresh -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DRELEASE_LIBS=ON \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$TARGET" >/dev/null
+for feature in ONNX:ONNX_LIBRARY SPECBLEACH:FFTW3F_LIBRARY KEYCHAIN:Qt6Keychain_DIR; do
+  if ! grep "^${feature#*:}:" "$BUILD/CMakeCache.txt" | grep -qF "=$DEPS/"; then echo "Missing: ${feature%%:*}" >&2; exit 1; fi
 done
 cmake --build "$BUILD"
 ctest --test-dir "$BUILD" -j5 --output-on-failure
@@ -58,26 +58,16 @@ STAGE="$(mktemp -d /private/tmp/shk4iq-release.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/image/shK4-IQ.app"
 MAIN="$APP/Contents/MacOS/shK4-IQ"
-mkdir -p "$STAGE/image" "$STAGE/lib" "$DIST"
+mkdir -p "$STAGE/image" "$DIST"
 ditto --noextattr --norsrc --noqtn "$BUILD/shK4-IQ.app" "$APP"
 
 echo '== Bundle the libraries'
-# macdeployqt looks for frameworks in one directory, which has to be called
-# "lib", and Homebrew spreads Qt over several.
-for item in "$BREW"/opt/qt[a-z]*/lib/*.framework "$BREW"/opt/qt[a-z]*/lib/*.dylib; do
-  [[ -e "$STAGE/lib/$(basename "$item")" ]] || ln -s "$item" "$STAGE/lib/"
-done
-while IFS= read -r p; do install_name_tool -delete_rpath "$p" "$MAIN"; done < <(rpaths "$MAIN")
-install_name_tool -add_rpath "$STAGE/lib" "$MAIN"
-while IFS= read -r d; do
-  case "$d" in /*/Qt*.framework/*) install_name_tool -change "$d" "@rpath/${d#"${d%/Qt*.framework/*}"/}" "$MAIN" ;; esac
-done < <(dependencies "$MAIN")
 LOG="$DIST/deploy.log"
-macdeployqt "$APP" -always-overwrite -no-codesign "-libpath=$STAGE/lib" -verbose=1 >"$LOG" 2>&1 || { cat "$LOG" >&2; exit 1; }
+"$DEPS/qt/bin/macdeployqt" "$APP" -always-overwrite -verbose=1 >"$LOG" 2>&1 || { cat "$LOG" >&2; exit 1; }
 if grep -q '^ *ERROR:' "$LOG"; then cat "$LOG" >&2; exit 1; fi
 
 # Parts of Qt this app never uses, and then whatever only they needed.
-rm -rf "$APP"/Contents/PlugIns/{platforminputcontexts,imageformats/libqpdf.dylib,networkinformation/libqglib.dylib}
+rm -rf "$APP"/Contents/PlugIns/{platforminputcontexts,imageformats/libqpdf.dylib,networkinformation/libqglib.dylib,multimedia/libffmpegmediaplugin.dylib}
 while :; do
   USED="$(find "$APP/Contents" -type f \( -name '*.dylib' -o -path '*/MacOS/*' -o -path '*.framework/Versions/A/Qt*' \) -print0 |
     xargs -0 -n 1 otool -L | awk '/^\// {sub(/:$/, "", $1); self=$1; sub(/.*\//, "", self); next} {n=$1; sub(/.*\//, "", n); if (n != self) print n}' | sort -u)"
@@ -89,6 +79,11 @@ while :; do
   [[ ${#UNUSED[@]} -gt 0 ]] || break
   rm -rf "${UNUSED[@]}"
 done
+
+# Qt comes for both kinds of processor.
+while IFS= read -r -d '' f; do
+  if is_binary "$f" && [[ "$(lipo -archs "$f")" != arm64 ]]; then lipo "$f" -thin arm64 -output "$f"; fi
+done < <(find "$APP/Contents" -type f -print0)
 
 # Everything is inside now: drop the ways out, then make sure there are none.
 BINARIES=()
@@ -106,9 +101,11 @@ OUTSIDE="$(for f in "${BINARIES[@]}"; do
 done)"
 [[ -z "$OUTSIDE" ]] || { echo "Still loaded from outside the app:" >&2; echo "$OUTSIDE" >&2; exit 1; }
 
-# The newest macOS that any of them needs.
-TARGET="$(for f in "${BINARIES[@]}"; do minimum_os "$f"; done | sort -V | tail -1)"
-/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $TARGET" "$APP/Contents/Info.plist"
+# A library built for something newer would stop the app from opening.
+for f in "${BINARIES[@]}"; do
+  v="$(minimum_os "$f")"
+  if [[ "$(printf '%s\n' "$v" "$TARGET" | sort -V | tail -1)" != "$TARGET" ]]; then echo "$(basename "$f") needs macOS $v" >&2; exit 1; fi
+done
 
 NOTICES="$APP/Contents/Resources/Notices"
 mkdir -p "$NOTICES"
@@ -118,11 +115,9 @@ for f in "$ROOT"/third_party/*/LICENSE "$ROOT"/third_party/*/COPYING; do
   if [[ -f "$f" ]]; then cp "$f" "$NOTICES/$(basename "$(dirname "$f")").txt"; fi
 done
 for f in "$ROOT"/deps/deepfilter/LICENSE*; do cp "$f" "$NOTICES/DeepFilterNet-$(basename "$f" .txt).txt"; done
-for formula in $(brew deps --union qtbase qtmultimedia qtkeychain onnxruntime fftw) qtbase qtmultimedia qtkeychain onnxruntime fftw; do
-  for f in "$BREW/opt/$formula"/{LICENSE,COPYING,LICENCE,COPYRIGHT}*; do
-    if [[ -f "$f" ]]; then cp "$f" "$NOTICES/$formula-$(basename "$f")"; fi
-  done
-done
+cp "$DEPS"/licenses/* "$NOTICES/"
+mkdir -p "$NOTICES/qt-components"
+cp "$DEPS"/qt/sbom/qt{base,multimedia,svg}-+([0-9.]).spdx "$NOTICES/qt-components/"
 chmod -R u+w "$APP"
 xattr -cr "$APP"
 

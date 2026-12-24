@@ -3,8 +3,9 @@
 #include <memory>
 
 // Notifications from the system, for while the app is in the background. macOS
-// shows them only for a signed app and with the user's permission. On other
-// systems, and in programs without a bundle, all of this does nothing.
+// shows them only for a signed app and with the user's permission, and in programs
+// without a bundle all of this does nothing. Other systems use the tray, without
+// the Tune button.
 class Notifier : public QObject {
     Q_OBJECT
 public:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Draws assets/icon.svg, and on a Mac turns it into assets/shK4-IQ.icns. Run it again after changing the design."""
-import math, pathlib, random, shutil, subprocess, tempfile
+"""Draws assets/icon.svg, and on a Mac turns it into assets/shK4-IQ.icns, .ico and .png. Run it again after changing the design."""
+import math, pathlib, random, shutil, struct, subprocess, tempfile
 
 out = pathlib.Path(__file__).resolve().parent.parent / 'assets'
 rng = random.Random(4)
@@ -46,3 +46,17 @@ if shutil.which('iconutil'):
                 name = iconset / f'icon_{n}x{n}{"@2x" if scale == 2 else ""}.png'
                 subprocess.run(['sips', '-z', str(n * scale), str(n * scale), big, '--out', str(name)], check=True, capture_output=True)
         subprocess.run(['iconutil', '-c', 'icns', str(iconset), '-o', str(out / 'shK4-IQ.icns')], check=True)
+        shutil.copy(iconset / 'icon_128x128@2x.png', out / 'shK4-IQ.png')
+        # For Windows. The drawing has a margin that Mac icons need; crop most of it.
+        images = []
+        for n in (16, 24, 32, 48, 64, 256):
+            name = f'{d}/{n}.png'
+            subprocess.run(['sips', '-c', '864', '864', big, '--out', f'{d}/crop.png'], check=True, capture_output=True)
+            subprocess.run(['sips', '-z', str(n), str(n), f'{d}/crop.png', '--out', name], check=True, capture_output=True)
+            images.append((n, pathlib.Path(name).read_bytes()))
+        at = 6 + 16 * len(images)
+        ico = struct.pack('<3H', 0, 1, len(images))
+        for n, data in images:
+            ico += struct.pack('<4B2H2I', n % 256, n % 256, 0, 0, 1, 32, len(data), at)
+            at += len(data)
+        (out / 'shK4-IQ.ico').write_bytes(ico + b''.join(data for _, data in images))
