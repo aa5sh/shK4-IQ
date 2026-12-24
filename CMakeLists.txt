@@ -101,7 +101,9 @@ else()
   message(STATUS "DeepFilterNet not built; run tools/build_deepfilter.sh to include it")
 endif()
 
-add_executable(shK4-IQ WIN32 MACOSX_BUNDLE
+set(APP_ICON ${PROJECT_SOURCE_DIR}/assets/shK4-IQ.icns)
+set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h

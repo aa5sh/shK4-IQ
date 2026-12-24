@@ -33,6 +33,9 @@ click **Setup…** and enter the radio's address and that password. The radio ac
   second or so after connecting, for each receiver. Without CAT the scale is relative dB. Each point covers one FFT
   bin, so noise reads lower on the spectrum than on the S-meter, which adds up the whole filter.
 
+- **Display** has the waterfall colors, FFT size, speed and levels.
+- **Full screen** (⌃⌘F, or the green button) leaves just the VFOs and the spectrum. **Controls** (⇧⌘C) brings the band
+  buttons, audio strip and status bar back, or hides them in a window too.
 - **SUB** turns on the K4's sub receiver together with its panadapter, which K4-IQ needs to stream it. If SUB shows only
   flat noise, one of the two is off.
 - **Connect when the app opens** is under **Setup…**. It saves the password in the system keychain.

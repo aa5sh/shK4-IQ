@@ -36,6 +36,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *) override;
+    void changeEvent(QEvent *) override;
 
 private:
     void buildSetup();                  // a window
@@ -43,6 +44,8 @@ private:
     QWidget *buildHeader();
     QWidget *buildAudioStrip();
     void showSetup();
+    void buildMenu();
+    void applyLayout();
     void selectVfo(int i);
     void goToBand(int band);
     void showConnection();
@@ -104,7 +107,11 @@ private:
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;
     qint64 m_bandHz[2][kBandCount] = {};    // where each VFO last was on each band
-    QComboBox *m_fftSize, *m_speed;
+    QComboBox *m_fftSize, *m_speed, *m_theme;
+    // Full screen starts with the spectrum alone; each remembers its own choice.
+    QAction *m_controls = nullptr;
+    bool m_showControls[2] = {true, false};     // in a window, full screen
+    QWidget *m_bandRow, *m_audioStrip;
     QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume, *m_nbLevel, *m_wnbLevel;
     QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
     QPushButton *m_follow, *m_nb, *m_wnb, *m_mute;

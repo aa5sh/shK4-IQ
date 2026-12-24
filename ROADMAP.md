@@ -13,8 +13,8 @@ Today four rows of controls sit above the spectrum, and most are set once and le
 - [x] **Connect at start (S)**, if wanted
 - [x] **Display settings in a popover (S):** FFT, speed, average, floor and range behind one button
 - [x] **One audio strip (S):** receiver, volume, mute, noise blankers and noise reduction
-- [ ] **Waterfall color themes (S)**
-- [ ] **App icon and full-screen layout (S)**
+- [x] **Waterfall color themes (S)**
+- [x] **App icon and full-screen layout (S)**
 
 ## 2. Operate from the spectrum
 

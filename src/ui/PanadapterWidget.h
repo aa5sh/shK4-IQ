@@ -18,6 +18,7 @@ struct DisplaySettings {
     int floorDb = -110;         // used when autoFloor is off
     int rangeDb = 60;
     int averaging = 60;         // trace smoothing, 0..95 %
+    int theme = 0;              // waterfall colors, see themes()
 };
 
 // Spectrum trace above a waterfall for one receiver.
@@ -26,6 +27,9 @@ class PanadapterWidget : public QWidget {
     Q_OBJECT
 public:
     PanadapterWidget(const QString &name, QColor color, QWidget *parent = nullptr);
+    // Names to show and to save, in menu order.
+    static QStringList themes();
+    static QPixmap themeSample(int theme, QSize size);
     void addRow(const SpectrumRowPtr &row);
     void setDisplay(const DisplaySettings &s);
     void setVfo(qint64 hz, std::optional<std::pair<int, int>> passband);

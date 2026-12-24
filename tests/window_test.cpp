@@ -84,6 +84,18 @@ private slots:
             QTRY_VERIFY(!second.isVisible());
             sub->click();
             QTRY_VERIFY(sub->isChecked() && second.isVisible());
+
+            // Full screen starts with the spectrum alone, and each layout keeps its own choice.
+            auto *strip = w.findChild<QWidget *>("strip"), *twenty = static_cast<QWidget *>(button(w, "20"));
+            QVERIFY(strip->isVisible() && twenty->isVisible());
+            w.showFullScreen();
+            QTRY_VERIFY(!strip->isVisible() && !twenty->isVisible() && a.isVisible());
+            button(w, "Controls")->click();
+            QVERIFY(strip->isVisible() && twenty->isVisible());
+            button(w, "Controls")->click();
+            QVERIFY(!strip->isVisible());
+            w.showNormal();
+            QTRY_VERIFY(strip->isVisible() && twenty->isVisible() && button(w, "Controls")->isChecked());
             for (auto *c : w.findChildren<QAbstractButton *>())
                 if (c->text() == "Connect when the app opens") c->setChecked(true);
             w.close();

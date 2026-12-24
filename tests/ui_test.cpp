@@ -175,6 +175,17 @@ private slots:
         w.setVfo(14100000, {});                         // turned out of view
         QCOMPARE(doubleClick(w, 546), 14100000);
     }
+    void everyThemeGetsBrighterWithLevel()
+    {
+        const QStringList names = PanadapterWidget::themes();
+        QVERIFY(names.size() > 1);
+        for (int n = 0; n < names.size(); ++n) {
+            const QImage img = PanadapterWidget::themeSample(n, {256, 1}).toImage();
+            QVERIFY2(qGray(img.pixel(0, 0)) < 16, qPrintable(names[n]));
+            for (int i = 32; i < 256; i += 16)
+                QVERIFY2(qGray(img.pixel(i, 0)) >= qGray(img.pixel(i - 32, 0)) - (n ? 0 : 60), qPrintable(names[n]));
+        }
+    }
     static void turn(VfoPanel &w, int power, int dy, Qt::ScrollPhase phase = Qt::NoScrollPhase, bool inverted = false)
     {
         const QPointF p = w.digitRect(power).center();

@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -72,7 +73,8 @@ MainWindow::MainWindow(const QString &settingsFile)
     buildSetup();
     buildDisplay();
     column->addWidget(buildHeader());
-    column->addWidget(buildAudioStrip());
+    m_audioStrip = buildAudioStrip();
+    column->addWidget(m_audioStrip);
     m_split = new QSplitter(Qt::Vertical);
     m_split->setChildrenCollapsible(false);
     for (int i = 0; i < 2; ++i) {
@@ -91,6 +93,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     setCentralWidget(central);
 
     m_skimmer->toggleViewAction()->setText(tr("CW skimmer"));
+    buildMenu();
     connect(m_skimmer->toggleViewAction(), &QAction::toggled, m_skimmer, &SkimmerPanel::setOn);
     connect(m_skimmer, &SkimmerPanel::tuneRequested, this, [this](qint64 hz) {
         if (const int i = receiverFor(hz); i >= 0) tune(i, hz);
@@ -177,6 +180,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_worker.setObjectName("iq");
     m_worker.start();
     loadSettings();
+    applyLayout();
     applyDisplay();
     applyAnalysis();
     applyConditioning();
@@ -271,7 +275,14 @@ void MainWindow::buildDisplay()
     m_floor = slider(-170, -20, -110, tr("Level at the bottom of the display, dB"));
     m_range = slider(20, 120, 60, tr("Displayed range, dB"));
     for (auto *s : {m_average, m_floor, m_range}) s->setFixedWidth(180);
+    m_theme = new QComboBox;
+    m_theme->setIconSize({56, 12});
+    const QStringList themes = PanadapterWidget::themes();
+    for (int i = 0; i < themes.size(); ++i)
+        m_theme->addItem(QIcon(PanadapterWidget::themeSample(i, {112, 24})), themes[i], themes[i]);
+    connect(m_theme, &QComboBox::currentIndexChanged, this, &MainWindow::applyDisplay);
     auto *form = new QFormLayout(m_display);
+    form->addRow(tr("Waterfall colors"), m_theme);
     form->addRow(tr("FFT size"), m_fftSize);
     form->addRow(tr("Speed"), m_speed);
     form->addRow(tr("Averaging"), m_average);
@@ -305,13 +316,20 @@ QWidget *MainWindow::buildHeader()
     m_displayButton->setToolTip(tr("Spectrum and waterfall settings"));
     auto *setup = new QPushButton(tr("Setup…"));
     setup->setToolTip(tr("The radio's address and password, and the sound output"));
+    m_controls = new QAction(tr("Show Controls"), this);
+    m_controls->setCheckable(true);
+    m_controls->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_C);
+    auto *controls = toggle(tr("Controls"), tr("Show or hide the band buttons, audio strip and status bar.\n"
+                                              "The window and full screen each remember their own choice."));
+    connect(controls, &QPushButton::clicked, m_controls, &QAction::setChecked);
+    connect(m_controls, &QAction::toggled, controls, &QPushButton::setChecked);
     top->addWidget(m_dot);
     top->addWidget(m_status);
     top->addWidget(m_connect);
     top->addSpacing(8);
     top->addWidget(m_txLabel);
     top->addStretch();
-    for (QWidget *b : std::initializer_list<QWidget *>{m_skim, spots, m_displayButton, setup}) top->addWidget(b);
+    for (QWidget *b : std::initializer_list<QWidget *>{m_skim, spots, m_displayButton, setup, controls}) top->addWidget(b);
     column->addLayout(top);
 
     auto *vfos = new QHBoxLayout;
@@ -326,7 +344,9 @@ QWidget *MainWindow::buildHeader()
     }
     column->addLayout(vfos);
 
-    auto *bands = new QHBoxLayout;
+    m_bandRow = new QWidget;
+    auto *bands = new QHBoxLayout(m_bandRow);
+    bands->setContentsMargins(0, 0, 0, 0);
     bands->setSpacing(6);
     m_bands = new QButtonGroup(this);
     m_bands->setExclusive(false);       // the radio decides which one is lit
@@ -345,7 +365,7 @@ QWidget *MainWindow::buildHeader()
     auto *full = new QPushButton(tr("Full span"));
     full->setToolTip(tr("Undo zooming and panning"));
     bands->addWidget(full);
-    column->addLayout(bands);
+    column->addWidget(m_bandRow);
 
     connect(m_connect, &QPushButton::clicked, this, [this] {
         const bool ready = !m_host->text().trimmed().isEmpty() && !m_password->text().isEmpty();
@@ -432,6 +452,41 @@ QWidget *MainWindow::buildAudioStrip()
     });
     fillWidths();
     return outer;
+}
+
+void MainWindow::buildMenu()
+{
+    // Not "View": macOS adds a full-screen item of its own to a menu of that name.
+    QMenu *menu = menuBar()->addMenu(tr("Display"));
+    menu->addAction(m_controls);
+    menu->addAction(m_skimmer->toggleViewAction());
+    menu->addAction(tr("Full Span"), QKeySequence(Qt::CTRL | Qt::Key_0), this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
+    menu->addSeparator();
+    menu->addAction(tr("Full Screen"), QKeySequence(QKeySequence::FullScreen), this,
+                    [this] { setWindowState(windowState() ^ Qt::WindowFullScreen); });
+    connect(m_controls, &QAction::toggled, this, [this](bool on) {
+        m_showControls[isFullScreen()] = on;
+        applyLayout();
+    });
+    // While hidden, the status bar still comes up for as long as it has something to say.
+    connect(statusBar(), &QStatusBar::messageChanged, this, [this](const QString &text) {
+        statusBar()->setVisible(m_showControls[isFullScreen()] || !text.isEmpty());
+    });
+}
+
+void MainWindow::applyLayout()
+{
+    const bool on = m_showControls[isFullScreen()];
+    m_controls->setChecked(on);
+    m_bandRow->setVisible(on);
+    m_audioStrip->setVisible(on);
+    statusBar()->setVisible(on || !statusBar()->currentMessage().isEmpty());
+}
+
+void MainWindow::changeEvent(QEvent *e)
+{
+    QMainWindow::changeEvent(e);
+    if (e->type() == QEvent::WindowStateChange && m_controls) applyLayout();
 }
 
 void MainWindow::selectVfo(int i)
@@ -603,6 +658,9 @@ void MainWindow::loadSettings()
     m_autoFloor->setChecked(s.value("autoFloor", true).toBool());
     m_floor->setValue(s.value("floor", -110).toInt());
     m_range->setValue(s.value("range", 60).toInt());
+    m_theme->setCurrentIndex(std::max(0, m_theme->findData(s.value("theme"))));
+    m_showControls[0] = s.value("showControls", true).toBool();
+    m_showControls[1] = s.value("showControlsFullScreen", false).toBool();
     m_wnb->setChecked(s.value("widebandBlanker", false).toBool());
     m_wnbLevel->setValue(s.value("widebandBlankerLevel", 50).toInt());
     // Signals would apply half-loaded settings.
@@ -652,6 +710,9 @@ void MainWindow::saveSettings()
     s.setValue("autoFloor", m_autoFloor->isChecked());
     s.setValue("floor", m_floor->value());
     s.setValue("range", m_range->value());
+    s.setValue("theme", m_theme->currentData());
+    s.setValue("showControls", m_showControls[0]);
+    s.setValue("showControlsFullScreen", m_showControls[1]);
     s.setValue("widebandBlanker", m_wnb->isChecked());
     s.setValue("widebandBlankerLevel", m_wnbLevel->value());
     s.setValue("listen", m_listen->currentData());
@@ -736,7 +797,7 @@ void MainWindow::onIqState(IqClient::State state, const QString &message)
         w->setEnabled(idle);
     if (state != IqClient::State::Streaming) m_streamLabel->clear();
     if (idle) QMetaObject::invokeMethod(m_audio, &AudioEngine::stop);
-    statusBar()->showMessage(message);
+    statusBar()->showMessage(message, state == IqClient::State::Streaming ? 4000 : 0);
     refreshPanels();
 }
 
@@ -799,7 +860,8 @@ void MainWindow::refreshPanels()
 void MainWindow::applyDisplay()
 {
     m_floor->setEnabled(!m_autoFloor->isChecked());
-    const DisplaySettings d{m_autoFloor->isChecked(), m_floor->value(), m_range->value(), m_average->value()};
+    const DisplaySettings d{m_autoFloor->isChecked(), m_floor->value(), m_range->value(), m_average->value(),
+                            m_theme->currentIndex()};
     for (auto *p : m_pan) p->setDisplay(d);
 }
 

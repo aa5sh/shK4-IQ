@@ -17,21 +17,37 @@ const QColor kBackground(9, 14, 24), kPlot(5, 9, 17), kGrid(255, 255, 255, 24), 
 quint8 pack(float db) { return quint8(std::clamp((db + 180.f) * 1.5f, 0.f, 255.f)); }
 double unpack(int v) { return v / 1.5 - 180.; }
 
-const std::array<QRgb, 256> &colorTable()
+using Table = std::array<QRgb, 256>;
+struct Theme {
+    const char *name;
+    std::array<QRgb, 7> stops;          // from the noise floor up, evenly spaced
+};
+constexpr Theme kThemes[] = {
+    {"Classic", {0x040814, 0x0c1c54, 0x1454aa, 0x1eaaa0, 0xc8d246, 0xfa8228, 0xfff5eb}},
+    {"Fire", {0x060309, 0x2a0a45, 0x6b176e, 0xb5305a, 0xec6224, 0xfbb41a, 0xfcffc8}},
+    {"Viridis", {0x070212, 0x25123f, 0x3a4a8a, 0x26758e, 0x24a184, 0x7ad151, 0xfde725}},
+    {"Ice", {0x030812, 0x0a1f3c, 0x12406e, 0x1f6ea6, 0x4aa5d8, 0xa2dcf5, 0xffffff}},
+    {"Grayscale", {0x060606, 0x1c1c1c, 0x3c3c3c, 0x656565, 0x969696, 0xcccccc, 0xffffff}},
+    {"Night red", {0x060101, 0x200404, 0x480808, 0x7c0e0c, 0xb41a14, 0xe23a28, 0xff8a70}}};
+
+const Table &colorTable(int theme)
 {
-    static const auto table = [] {
-        const std::array<std::array<int, 3>, 7> stops{{{4, 8, 20}, {12, 28, 84}, {20, 84, 170},
-            {30, 170, 160}, {200, 210, 70}, {250, 130, 40}, {255, 245, 235}}};
-        std::array<QRgb, 256> t;
-        for (int i = 0; i < 256; ++i) {
-            const double p = i / 255. * (stops.size() - 1);
-            const size_t k = std::min(size_t(p), stops.size() - 2);
-            auto mix = [&](size_t c) { return int(stops[k][c] + (p - double(k)) * (stops[k + 1][c] - stops[k][c])); };
-            t[size_t(i)] = qRgb(mix(0), mix(1), mix(2));
-        }
-        return t;
+    static const auto tables = [] {
+        std::array<Table, std::size(kThemes)> all;
+        for (size_t n = 0; n < all.size(); ++n)
+            for (int i = 0; i < 256; ++i) {
+                const auto &stops = kThemes[n].stops;
+                const double p = i / 255. * (stops.size() - 1);
+                const size_t k = std::min(size_t(p), stops.size() - 2);
+                auto mix = [&](int shift) {
+                    const int from = stops[k] >> shift & 255, to = stops[k + 1] >> shift & 255;
+                    return int(from + (p - double(k)) * (to - from));
+                };
+                all[n][size_t(i)] = qRgb(mix(16), mix(8), mix(0));
+            }
+        return all;
     }();
-    return table;
+    return tables[size_t(std::clamp(theme, 0, int(std::size(kThemes)) - 1))];
 }
 
 QString formatHz(double hz)
@@ -47,6 +63,20 @@ double niceStep(double raw)
     for (double m : {1., 2., 5.}) if (m * p >= raw) return m * p;
     return 10 * p;
 }
+}
+
+QStringList PanadapterWidget::themes()
+{
+    QStringList names;
+    for (const Theme &t : kThemes) names << t.name;
+    return names;
+}
+
+QPixmap PanadapterWidget::themeSample(int theme, QSize size)
+{
+    QImage img(256, 1, QImage::Format_RGB32);
+    for (int i = 0; i < 256; ++i) img.setPixel(i, 0, colorTable(theme)[size_t(i)]);
+    return QPixmap::fromImage(img.scaled(size));
 }
 
 PanadapterWidget::PanadapterWidget(const QString &name, QColor color, QWidget *parent)
@@ -285,10 +315,11 @@ QString PanadapterWidget::levelText(double db) const
 
 void PanadapterWidget::paintRow(int y, const History &h)
 {
-    std::array<QRgb, 256> color;        // level byte to pixel, at current levels
+    Table color;                       // level byte to pixel, at current levels
     const double low = floorDb(), scale = 255. / m_display.rangeDb;
+    const Table &table = colorTable(m_display.theme);
     for (int v = 0; v < 256; ++v)
-        color[size_t(v)] = colorTable()[size_t(std::clamp((unpack(v) - low) * scale, 0., 255.))];
+        color[size_t(v)] = table[size_t(std::clamp((unpack(v) - low) * scale, 0., 255.))];
 
     auto *out = reinterpret_cast<QRgb *>(m_waterfall.scanLine(y));
     const int w = m_waterfall.width(), n = int(h.level.size());
