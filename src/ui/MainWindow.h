@@ -69,6 +69,9 @@ private:
     void notchMenu(qint64 hz, double tolerance, QPoint at);
     void notchesChanged();
     int playbackVfo() const;            // the one the mode menu is about
+    bool listeningTo(int channel) const;
+    bool audioOn() const { return listeningTo(0) || listeningTo(1); }
+    void listenOnlyTo(int channel);     // unless both are playing, or none
     void setRecording(bool on);
     void restartSkimmer();
     QString recordingFolder() const;

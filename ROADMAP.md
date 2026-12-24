@@ -38,7 +38,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **I/Q recording and playback (M):** go back over a band opening, or test the skimmer on it
 - [x] **Notch filters (M):** automatic for carriers, and manual ones placed on the spectrum
 - [x] **CW peak filter (S)**, following the received pitch
-- [ ] **MAIN and SUB together (M)**, one in each ear
+- [x] **MAIN and SUB together (M)**, one in each ear
 - [x] **Remembered noise reduction for each kind of mode (S):** for example DeepFilter for voice, Spectral for CW
 
 ## 4. Skimmer and spots

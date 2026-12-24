@@ -64,6 +64,7 @@ const char *kStyle = R"(
 }
 
 namespace {
+constexpr int kBoth = 2;                                // in the receiver menu, after MAIN and SUB
 constexpr int kModes[] = {1, 2, 3, 7, 6, 9, 5, 4};      // K4 MD values, in menu order
 
 // For each mode the widths to offer and the one to start with.
@@ -188,7 +189,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         });
         connect(m_pan[i], &PanadapterWidget::clicked, this, [this, i](qint64 hz) {
             if (!m_playing) return listenAt(i, hz);
-            if (tunePlayback(i, hz) && m_listen->currentData().toInt() >= 0) m_listen->setCurrentIndex(m_listen->findData(i));
+            if (tunePlayback(i, hz)) listenOnlyTo(i);
         });
     }
     m_pan[1]->hide();           // shown when SUB starts streaming
@@ -204,11 +205,11 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_skimmer, &SkimmerPanel::listenRequested, this, [this](qint64 hz) {
         const int i = receiverFor(hz);
         if (m_playing && i >= 0 && tunePlayback(i, hz)) {
-            if (m_listen->currentData().toInt() >= 0) m_listen->setCurrentIndex(m_listen->findData(i));
-            if (i == playbackVfo()) setPlaybackMode(i, 3, 500);
+            listenOnlyTo(i);
+            if (i == playbackVfo() || listeningTo(i)) setPlaybackMode(i, 3, 500);
             return;
         }
-        if (i < 0 || m_listen->currentData().toInt() < 0 || followsRadio()) return;
+        if (i < 0 || !audioOn() || followsRadio()) return;
         m_mode->setCurrentIndex(m_mode->findData(3));       // CW
         listenAt(i, hz);
     });
@@ -292,7 +293,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_pulseLabel->setText(m_wnb->isChecked() ? tr("WNB %1 pulses/s").arg(n) : QString());
     });
     connect(m_audio, &AudioEngine::tonesChanged, this, [this](int channel, const QList<qint64> &carriers, qint64 peakHz) {
-        for (int i = 0; i < 2; ++i) m_pan[i]->setTones(i == channel ? carriers : QList<qint64>{}, i == channel ? peakHz : 0);
+        m_pan[channel]->setTones(carriers, peakHz);
     });
     connect(m_audio, &AudioEngine::statusChanged, m_audioLabel, &QLabel::setText);
     connect(&m_devices, &QMediaDevices::audioOutputsChanged, this, [this] {
@@ -512,7 +513,7 @@ QWidget *MainWindow::buildHeader()
     for (int i = 0; i < 2; ++i) {
         m_vfo[i] = new VfoPanel(i ? tr("B  SUB") : tr("A  MAIN"), kColors[i]);
         vfos->addWidget(m_vfo[i], 1);
-        connect(m_vfo[i], &VfoPanel::activated, this, [this, i] { selectVfo(i); showMode(); showOffsets(); });
+        connect(m_vfo[i], &VfoPanel::activated, this, [this, i] { selectVfo(i); applyAudio(); showOffsets(); });
         connect(m_vfo[i], &VfoPanel::modeMenuRequested, this, [this, i](QPoint at) { modeMenu(i, at); });
         connect(m_vfo[i], &VfoPanel::filterMenuRequested, this, [this, i](QPoint at) { filterMenu(i, at); });
         connect(m_vfo[i], &VfoPanel::tuneRequested, this, [this, i](qint64 hz) {
@@ -611,7 +612,9 @@ QWidget *MainWindow::buildAudioStrip()
     m_listen->addItem(tr("Audio off"), -1);
     m_listen->addItem("MAIN", 0);
     m_listen->addItem("SUB", 1);
-    m_listen->setToolTip(tr("Receiver to listen to"));
+    m_listen->addItem("MAIN + SUB", kBoth);
+    m_listen->setToolTip(tr("Receiver to listen to. MAIN + SUB plays MAIN in the left ear and SUB in the right,\n"
+                            "and the mode, filter and NR menus are then for the VFO you clicked last."));
     m_mute = toggle(tr("Mute"), tr("Silence the app without losing the volume setting"));
     m_volume = slider(0, 100, 40, tr("Volume"));
     m_nb = toggle(tr("NB"), tr("Noise blanker: cuts out clicks and line noise before the filters.\n"
@@ -671,7 +674,7 @@ QWidget *MainWindow::buildAudioStrip()
         const RadioState &r = radio();
         for (int i = 0; i < 2 && !on; ++i)
             if (r.vfo[i].hz) m_listenHz[i] = r.vfo[i].rxHz();
-        if (const int i = m_listen->currentData().toInt(); !on && i >= 0 && r.vfo[i].hz) {
+        if (const int i = playbackVfo(); !on && audioOn() && r.vfo[i].hz) {
             if (const int k = m_mode->findData(r.vfo[i].mode); k >= 0) m_mode->setCurrentIndex(k);
         }
         applyAudio();
@@ -830,7 +833,18 @@ void MainWindow::closePlayback(bool reconnect)
 int MainWindow::playbackVfo() const
 {
     const int listening = m_listen->currentData().toInt();
-    return listening >= 0 ? listening : m_activeVfo;
+    return listening == 0 || listening == 1 ? listening : m_activeVfo;
+}
+
+bool MainWindow::listeningTo(int i) const
+{
+    const int listening = m_listen->currentData().toInt();
+    return listening == i || listening == kBoth;
+}
+
+void MainWindow::listenOnlyTo(int i)
+{
+    if (audioOn() && !listeningTo(i)) m_listen->setCurrentIndex(m_listen->findData(i));
 }
 
 void MainWindow::updatePlayback()
@@ -1112,7 +1126,7 @@ void MainWindow::labelSpots()
 
 int MainWindow::receiverFor(qint64 hz) const
 {
-    const int first = std::max(0, m_listen->currentData().toInt());     // the one in use, if both could
+    const int first = audioOn() ? playbackVfo() : 0;        // the one in use, if both could
     for (int i : {first, 1 - first})
         if (m_pan[i]->isLive() && std::abs(hz - m_spanCenter[i]) < m_spanRate[i] / 2) return i;
     return -1;
@@ -1129,9 +1143,9 @@ bool MainWindow::tune(int channel, qint64 hz)
 
 void MainWindow::listenAt(int channel, qint64 hz)
 {
-    if (m_listen->currentData().toInt() < 0 || followsRadio()) return;
+    if (!audioOn() || followsRadio()) return;
     m_listenHz[channel] = hz;
-    m_listen->setCurrentIndex(m_listen->findData(channel));
+    listenOnlyTo(channel);
     applyAudio();
 }
 
@@ -1151,9 +1165,6 @@ void MainWindow::applyAudio()
 {
     switchNoiseReduction();
     AudioSettings a;
-    a.channel = m_listen->currentData().toInt();
-    a.nr = NrMethod(m_nr->currentData().toInt());
-    a.strength = float(m_strength->value()) / 100;
     a.blanker = m_nb->isChecked();
     a.blankerLevel = float(m_nbLevel->value()) / 100;
     a.tones = {m_notches, m_autoNotch->isChecked(), m_peak->isChecked()};
@@ -1166,15 +1177,22 @@ void MainWindow::applyAudio()
     m_sync->setVisible(!m_playing);
     showMode();
     m_nbLevel->setEnabled(a.blanker);
-    m_strength->setEnabled(a.nr != NrMethod::Off);
-    if (a.channel >= 0) {
+    m_strength->setEnabled(m_nr->currentData().toInt() != int(NrMethod::Off));
+    bool voice = !audioOn(), cw = !audioOn();
+    for (int i = 0; i < 2; ++i) {
         const RadioState &r = radio();
-        const VfoState &v = r.vfo[a.channel];
-        Tuning &t = a.tuning;
-        t.mode = follow ? v.mode : m_mode->currentData().toInt();
-        t.tuneHz = follow ? v.rxHz() : m_listenHz[a.channel];
+        const VfoState &v = r.vfo[i];
+        const int own = m_mode->currentData().toInt();
+        m_pan[i]->setSnap(!m_snap->isChecked() ? 0 : v.mode, !m_snap->isChecked() ? 0 : follow ? v.mode : own);
+        if (!listeningTo(i) || follow) m_pan[i]->setListening(0, std::nullopt);
+        if (!listeningTo(i)) continue;
+        auto &rx = a.rx[size_t(i)];
+        Tuning &t = rx.tuning;
+        rx.on = true;
+        t.mode = follow ? v.mode : own;
+        t.tuneHz = follow ? v.rxHz() : m_listenHz[i];
         if (r.cwPitchHz) t.cwPitchHz = r.cwPitchHz;
-        const auto pass = follow ? r.passband(a.channel) : std::nullopt;
+        const auto pass = follow ? r.passband(i) : std::nullopt;
         if (pass) {
             std::tie(t.lowHz, t.highHz) = *pass;
         } else {
@@ -1183,16 +1201,16 @@ void MainWindow::applyAudio()
             t.lowHz = upper ? 150 : lower ? -150 - w : -w / 2;
             t.highHz = upper ? 150 + w : lower ? -150 : w / 2;
         }
+        const int kind = nrKind(t.mode);
+        const NrChoice &nr = m_nrFor[size_t(kind < 0 ? m_nrKind : kind)];
+        rx.nr = NrMethod(nr.method);
+        rx.strength = float(nr.strength) / 100;
+        voice |= t.mode == 1 || t.mode == 2 || t.mode == 5;
+        cw |= t.mode == 3 || t.mode == 7;
+        if (!follow) m_pan[i]->setListening(t.tuneHz, std::pair{t.lowHz, t.highHz});
     }
-    const int mode = a.channel < 0 ? 0 : a.tuning.mode;
-    m_autoNotch->setEnabled(a.channel < 0 || mode == 1 || mode == 2 || mode == 5);
-    m_peak->setEnabled(a.channel < 0 || mode == 3 || mode == 7);
-    for (int i = 0; i < 2; ++i) {
-        const bool here = i == a.channel && !follow;
-        const int own = radio().vfo[i].mode;
-        m_pan[i]->setSnap(!m_snap->isChecked() ? 0 : own, !m_snap->isChecked() ? 0 : follow ? own : m_mode->currentData().toInt());
-        m_pan[i]->setListening(here ? a.tuning.tuneHz : 0, std::pair{a.tuning.lowHz, a.tuning.highHz});
-    }
+    m_autoNotch->setEnabled(voice);
+    m_peak->setEnabled(cw);
     QMetaObject::invokeMethod(m_audio, [e = m_audio, a] { e->configure(a); });
 }
 

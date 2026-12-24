@@ -457,6 +457,64 @@ private slots:
         QVERIFY(rms[0] > -14 && rms[0] < -8);
         QVERIFY(std::abs(rms[0] - rms[1]) < .5);
     }
+    void eachReceiverGetsItsOwnEar()
+    {
+        // Every sample says when it was taken, so that the two ears can be compared.
+        constexpr int block = 480;                          // 10 ms
+        const auto samples = [](int k) {
+            std::vector<float> x(block);
+            for (int i = 0; i < block; ++i) x[size_t(i)] = float(k * block + i);
+            return x;
+        };
+        const auto at = [](int k) { return quint64(5000000000 + k * 10000000ll); };
+        EarMixer m;
+        std::vector<Stereo> out;
+        m.add(1, samples(7), at(7), true, out);             // SUB starts first
+        QVERIFY(out.empty());
+        for (int k = 8; k < 20; ++k) {
+            m.add(0, samples(k), at(k), k == 8, out);
+            m.add(1, samples(k), at(k), false, out);
+        }
+        QCOMPARE(int(out.size()), 12 * block);
+        for (const Stereo &s : out) QCOMPARE(s.left, s.right);
+        QCOMPARE(out.front().left, 8.f * block);
+
+        // A lost block of MAIN costs both ears that block, and they stay together.
+        out.clear();
+        m.add(1, samples(20), at(20), false, out);
+        for (int k = 21; k < 30; ++k) {
+            m.add(0, samples(k), at(k), k == 21, out);
+            m.add(1, samples(k), at(k), false, out);
+        }
+        QCOMPARE(int(out.size()), 9 * block);
+        for (const Stereo &s : out) QCOMPARE(s.left, s.right);
+
+        // SUB goes away: MAIN is soon in both ears, with nothing lost. Then it comes back.
+        out.clear();
+        for (int k = 30; k < 70; ++k) m.add(0, samples(k), at(k), false, out);
+        QVERIFY(m.missing(1) && !m.missing(0));
+        QCOMPARE(int(out.size()), 40 * block);
+        for (const Stereo &s : out) QCOMPARE(s.left, s.right);
+        out.clear();
+        for (int k = 70; k < 80; ++k) {
+            m.add(1, std::vector<float>(block, -1.f), at(k), k == 70, out);
+            m.add(0, samples(k), at(k), false, out);
+        }
+        QVERIFY(!m.missing(1));
+        QCOMPARE(int(out.size()), 10 * block);
+        QCOMPARE(out.back().right, -1.f);
+        QCOMPARE(out.back().left, float(80 * block - 1));
+
+        // Clocks that have nothing to do with each other: paired as they arrive.
+        m.reset();
+        out.clear();
+        for (int k = 0; k < 20; ++k) {
+            m.add(0, samples(k), at(k), k == 0, out);
+            m.add(1, samples(k), at(k + 100000), k == 0, out);
+        }
+        QVERIFY(!m.missing(0) && !m.missing(1));
+        QCOMPARE(int(out.size()), 20 * block);
+    }
     void driftBufferHoldsItsReserve_data()
     {
         QTest::addColumn<double>("ppm");
@@ -466,7 +524,7 @@ private slots:
     void driftBufferHoldsItsReserve()
     {
         QFETCH(double, ppm);
-        DriftBuffer b;
+        DriftBuffer<float> b;
         const int block = 1024, target = 5000;
         std::vector<float> x(block), sink(block * 2);
         double due = 0;

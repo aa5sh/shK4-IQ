@@ -174,6 +174,21 @@ private slots:
             QVERIFY(!shift->isEnabled());
             mode->setCurrentText("USB");
             QTRY_COMPARE(width->currentText(), "2000 Hz");
+            // Both receivers: the menus are for the VFO clicked last, here A in USB and B in CW.
+            QComboBox *listen = nullptr;
+            for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("MAIN + SUB") >= 0) listen = c;
+            QVERIFY(listen);
+            listen->setCurrentText("MAIN + SUB");
+            QTest::mouseClick(&a, Qt::LeftButton, {}, {5, 60});
+            QCOMPARE(mode->currentText(), "USB");
+            QCOMPARE(nr->currentData().toInt(), 2);
+            QTest::mouseClick(&b, Qt::LeftButton, {}, {5, 60});
+            QCOMPARE(mode->currentText(), "CW");
+            QCOMPARE(nr->currentData().toInt(), 1);
+            QCOMPARE(strength->value(), 70);
+            listen->setCurrentText("MAIN");
+            QCOMPARE(mode->currentText(), "USB");
+            QCOMPARE(nr->currentData().toInt(), 2);
             // Off: the menus are this app's alone.
             button(w, "Sync K4")->click();
             QVERIFY(!shift->isVisible());

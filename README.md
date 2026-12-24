@@ -85,7 +85,12 @@ tune to it.
 
 ## Listen
 
-Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain down, since the PC audio arrives a little later.
+Choose MAIN, SUB or both at the left of the audio strip. Turn the K4's own AF gain down, since the PC audio arrives a
+little later.
+
+- **MAIN + SUB** plays MAIN in the left ear and SUB in the right, for example the DX and the callers in split. The radio's
+  SUB must be on. Each uses its own mode, filter and NR. The menus in the strip are for the VFO you clicked last. With
+  only one receiver streaming, it plays in both ears.
 
 - **Sync K4** uses the radio's VFO, RIT, mode and filter, and works both ways: change the mode, filter width or shift
   here and the K4 follows, or change them on the K4 and the app follows. Turn it off to click anywhere in the spectrum

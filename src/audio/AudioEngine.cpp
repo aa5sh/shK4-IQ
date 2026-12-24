@@ -5,41 +5,41 @@
 namespace {
 constexpr int kRate = Demodulator::kRate;
 constexpr int kSinkSamples = kRate / 20;        // 50 ms inside the sink
-constexpr int kFrameBytes = 2 * sizeof(float);
+constexpr int kFrameBytes = sizeof(Stereo);
+constexpr int kMissing = kRate * 3 / 10;        // so much of one receiver without the other
 }
 
-void DriftBuffer::push(const std::vector<float> &x, int target, int alreadyQueued)
+void EarMixer::add(int ch, const std::vector<float> &x, quint64 startNs, bool gap, std::vector<Stereo> &out)
 {
-    if (size() > 4 * target) {                  // stalled output: skip ahead
-        m_pos = m_data.size() - size_t(target);
-        m_average = -1;
+    const int other = 1 - ch;
+    if (gap || m_missing[ch]) {
+        m_waiting[ch].clear();
+        m_align = true;
     }
-    m_data.erase(m_data.begin(), m_data.begin() + std::ptrdiff_t(m_pos));
-    m_pos = 0;
+    m_missing[ch] = false;
+    m_waiting[ch].insert(m_waiting[ch].end(), x.begin(), x.end());
+    m_endNs[ch] = qint64(startNs) + qint64(x.size()) * 1000000000 / kRate;
 
-    const double fill = size() + alreadyQueued + double(x.size()) / 2;
-    m_average = m_average < 0 ? fill : m_average + .02 * (fill - m_average);
-    m_ratio = 1 + std::clamp(.02 * (m_average - target) / target, -.005, .005);
-
-    for (float s : x) {
-        m_h[0] = m_h[1]; m_h[1] = m_h[2]; m_h[2] = m_h[3]; m_h[3] = s;
-        for (; m_phase < 1; m_phase += m_ratio) {   // cubic Hermite between h1 and h2
-            const float t = float(m_phase);
-            const float c1 = .5f * (m_h[2] - m_h[0]);
-            const float c2 = m_h[0] - 2.5f * m_h[1] + 2 * m_h[2] - .5f * m_h[3];
-            const float c3 = .5f * (m_h[3] - m_h[0]) + 1.5f * (m_h[1] - m_h[2]);
-            m_data.push_back(((c3 * t + c2) * t + c1) * t + m_h[1]);
-        }
-        m_phase -= 1;
+    if (m_align && !m_waiting[0].empty() && !m_waiting[1].empty()) {
+        // One of them began earlier: drop what the other has no match for.
+        const auto start = [this](int i) { return m_endNs[i] - qint64(m_waiting[i].size()) * 1000000000 / kRate; };
+        const int early = start(0) < start(1) ? 0 : 1;
+        qint64 extra = (start(1 - early) - start(early)) * kRate / 1000000000;
+        if (extra > kMissing) extra = 0;        // not the same clock: go by arrival
+        auto &w = m_waiting[early];
+        w.erase(w.begin(), w.begin() + std::ptrdiff_t(std::min(extra, qint64(w.size()))));
+        m_align = w.empty();
     }
-}
-
-int DriftBuffer::read(float *out, int n)
-{
-    n = std::min(n, size());
-    std::copy_n(m_data.begin() + std::ptrdiff_t(m_pos), n, out);
-    m_pos += size_t(n);
-    return n;
+    if (m_waiting[ch].size() > size_t(kMissing)) m_missing[other] = true;
+    if (m_missing[other]) {
+        for (float v : m_waiting[ch]) out.push_back({v, v});
+        m_waiting[0].clear();
+        m_waiting[1].clear();
+        return;
+    }
+    const size_t n = std::min(m_waiting[0].size(), m_waiting[1].size());
+    for (size_t i = 0; i < n; ++i) out.push_back({m_waiting[0][i], m_waiting[1][i]});
+    for (auto &w : m_waiting) w.erase(w.begin(), w.begin() + std::ptrdiff_t(n));
 }
 
 AudioEngine::AudioEngine(QObject *parent) : QObject(parent), m_pump(this)
@@ -52,22 +52,25 @@ AudioEngine::AudioEngine(QObject *parent) : QObject(parent), m_pump(this)
 void AudioEngine::configure(const AudioSettings &s)
 {
     const bool reopen = m_sink && s.device != m_settings.device;
-    const bool switched = s.channel != m_settings.channel;
+    const bool switched = s.rx[0].on != m_settings.rx[0].on || s.rx[1].on != m_settings.rx[1].on;
     m_settings = s;
-    if (s.channel < 0) {
+    if (!s.rx[0].on && !s.rx[1].on) {
         stop();
         setStatus(tr("Audio off"));
         return;
     }
-    if (switched) m_buffer.clear();
     if (reopen || switched) stop();
-    m_chain.setTuning(s.tuning);
-    m_chain.setTones(s.tones);
-    m_chain.setNoiseBlanker(s.blanker, s.blankerLevel);
     m_statusCountdown = 0;
-    const bool cw = s.tuning.mode == 3 || s.tuning.mode == 7;
-    m_bypassed = cw && NoiseReducer::speechOnly(s.nr);
-    m_chain.setNoiseReduction(m_bypassed ? NrMethod::Off : s.nr, s.strength);
+    for (int i = 0; i < 2; ++i) {
+        const auto &r = s.rx[size_t(i)];
+        const bool cw = r.tuning.mode == 3 || r.tuning.mode == 7;
+        m_bypassed[i] = r.on && cw && NoiseReducer::speechOnly(r.nr);
+        m_chain[i].setNoiseReduction(!r.on || m_bypassed[i] ? NrMethod::Off : r.nr, r.strength);
+        if (!r.on) continue;
+        m_chain[i].setTuning(r.tuning);
+        m_chain[i].setTones(s.tones);
+        m_chain[i].setNoiseBlanker(s.blanker, s.blankerLevel);
+    }
 }
 
 void AudioEngine::stop()
@@ -77,10 +80,14 @@ void AudioEngine::stop()
     if (m_sink) m_sink->stop();
     m_sink.reset();
     m_buffer.clear();
+    m_ears.reset();
     m_primed = false;
     m_gain = 0;
     m_status.clear();
-    reportTones({}, 0);
+    for (int i = 0; i < 2; ++i) {
+        m_outside[i] = false;
+        reportTones(i, {}, 0);
+    }
 }
 
 void AudioEngine::openSink()
@@ -114,27 +121,47 @@ int AudioEngine::queued() const
 
 void AudioEngine::process(const IqFramePtr &frame)
 {
-    if (frame->channel != m_settings.channel) return;
+    const int ch = frame->channel;
+    if (ch < 0 || ch > 1 || !m_settings.rx[size_t(ch)].on) return;
     if (!m_sink) {
         openSink();
         if (!m_sink) return;
     }
     m_block.clear();
-    const bool inside = m_chain.process(*frame, m_block);
-    const auto carriers = m_chain.tones().carriers();
-    reportTones(QList<qint64>(carriers.begin(), carriers.end()), inside ? m_chain.tones().peakHz() : 0);
-    if ((m_statusCountdown -= int(m_block.size())) <= 0) {      // once a second
+    const bool inside = m_chain[ch].process(*frame, m_block);
+    m_outside[ch] = !inside;
+    const auto carriers = m_chain[ch].tones().carriers();
+    reportTones(ch, QList<qint64>(carriers.begin(), carriers.end()), inside ? m_chain[ch].tones().peakHz() : 0);
+    m_mixed.clear();
+    if (m_settings.both()) m_ears.add(ch, m_block, frame->timestampNs, frame->discontinuity, m_mixed);
+    else for (float v : m_block) m_mixed.push_back({v, v});
+    if (m_mixed.empty()) return;            // until its partner arrives
+    if ((m_statusCountdown -= int(m_mixed.size())) <= 0) {      // once a second
         m_statusCountdown = kRate;
-        QString text = !inside ? tr("Audio: tuned outside the received span")
-                     : m_bypassed ? tr("Audio on (this NR is for voice, bypassed in CW)") : tr("Audio on");
-        if (m_settings.blanker && inside)
-            text += tr("    NB muting %1%").arg(100 * double(m_chain.blanked()), 0, 'f', 1);
-        setStatus(text);
+        showStatus();
     }
     // Enough reserve for one network block plus jitter.
     m_target = int(m_block.size()) + kRate / 12;
-    m_buffer.push(m_block, m_target, queued());
+    m_buffer.push(m_mixed, m_target, queued());
     pump();
+}
+
+void AudioEngine::showStatus()
+{
+    static const char *names[] = {"MAIN", "SUB"};
+    const bool both = m_settings.both();
+    const int one = m_settings.rx[0].on ? 0 : 1;
+    QString text = tr("Audio on");
+    if (both && (m_ears.missing(0) || m_ears.missing(1)))
+        text = tr("Audio on: only %1 is streaming").arg(names[m_ears.missing(0)]);
+    else if (both && m_outside[0] != m_outside[1])
+        text = tr("Audio: %1 is tuned outside the received span").arg(names[m_outside[1]]);
+    else if (m_outside[one]) text = tr("Audio: tuned outside the received span");
+    else if (m_bypassed[0] || m_bypassed[1]) text = tr("Audio on (this NR is for voice, bypassed in CW)");
+    if (m_settings.blanker && !m_outside[one])
+        text += tr("    NB muting %1%").arg(100 * double(std::max(m_settings.rx[0].on ? m_chain[0].blanked() : 0,
+                                                                  m_settings.rx[1].on ? m_chain[1].blanked() : 0)), 0, 'f', 1);
+    setStatus(text);
 }
 
 void AudioEngine::pump()
@@ -144,30 +171,31 @@ void AudioEngine::pump()
         if (m_buffer.size() < m_target) return;
         m_primed = true;
     }
-    float mono[1024], stereo[2048];
+    Stereo block[1024];
     const float volume = 2.5f * m_settings.volume * m_settings.volume;
     while (true) {
-        const int room = std::min(int(m_sink->bytesFree()) / kFrameBytes, int(std::size(mono)));
-        const int n = room > 0 ? m_buffer.read(mono, room) : 0;
+        const int room = std::min(int(m_sink->bytesFree()) / kFrameBytes, int(std::size(block)));
+        const int n = room > 0 ? m_buffer.read(block, room) : 0;
         if (n == 0) break;
         for (int i = 0; i < n; ++i) {
             m_gain += .002f * (volume - m_gain);
-            stereo[2 * i] = stereo[2 * i + 1] = std::tanh(mono[i] * m_gain);
+            block[i] = {std::tanh(block[i].left * m_gain), std::tanh(block[i].right * m_gain)};
         }
-        m_io->write(reinterpret_cast<const char *>(stereo), n * kFrameBytes);
+        m_io->write(reinterpret_cast<const char *>(block), n * kFrameBytes);
     }
     // Ran dry (transmitting, or a network stall): rebuild the reserve first.
     if (m_buffer.size() == 0 && queued() == 0) m_primed = false;
 }
 
-void AudioEngine::reportTones(const QList<qint64> &carriers, qint64 peakHz)
+void AudioEngine::reportTones(int ch, const QList<qint64> &carriers, qint64 peakHz)
 {
-    bool same = carriers.size() == m_carriers.size() && !peakHz == !m_peakHz && std::abs(peakHz - m_peakHz) < 5;
-    for (qsizetype i = 0; same && i < carriers.size(); ++i) same = std::abs(carriers[i] - m_carriers[i]) < 5;
+    QList<qint64> &known = m_carriers[ch];
+    bool same = carriers.size() == known.size() && !peakHz == !m_peakHz[ch] && std::abs(peakHz - m_peakHz[ch]) < 5;
+    for (qsizetype i = 0; same && i < carriers.size(); ++i) same = std::abs(carriers[i] - known[i]) < 5;
     if (same) return;
-    m_carriers = carriers;
-    m_peakHz = peakHz;
-    emit tonesChanged(m_settings.channel, carriers, peakHz);
+    known = carriers;
+    m_peakHz[ch] = peakHz;
+    emit tonesChanged(ch, carriers, peakHz);
 }
 
 void AudioEngine::setStatus(const QString &text)
