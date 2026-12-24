@@ -62,12 +62,13 @@ struct Band {
         std::normal_distribution<float> g(0, float(kNoise));
         for (C &v : x) v = {g(rng), g(rng)};
     }
-    QList<CwSpot> skim(const SkimmerSettings &settings) const
+    QList<CwSpot> skim(const SkimmerSettings &settings, const QList<qint64> &preferred = {}) const
     {
         CwSkimmer s;
         QList<CwSpot> last;
         QObject::connect(&s, &CwSkimmer::spotsChanged, &s, [&](const QList<CwSpot> &l) { last = l; });
         s.configure(settings);
+        s.prefer(preferred);
         constexpr size_t kBlock = 4096;
         for (size_t at = 0; at + kBlock <= x.size(); at += kBlock) {
             auto f = std::make_shared<IqFrame>();
@@ -209,6 +210,19 @@ private slots:
         }
         QCOMPARE(wrong, 0);
         QVERIFY2(shown >= 8, qPrintable(QString("%1 of %2").arg(shown).arg(seen)));
+    }
+    void decodesTheTunedStationBeyondTheLimit()
+    {
+        SkimmerSettings s;
+        s.on = s.light = true;
+        s.maxSignals = 1;
+        Band band(25, 48000);
+        for (const auto &[offset, call, snr] : {std::tuple{-5000., "W1AW", 35.}, {5000., "AA5SH", 20.}})
+            addTone(band.x, band.kRate, offset, band.amplitude(snr), keying(std::string("CQ CQ DE ") + call + " " + call + " K", 25, 25, .5));
+        QCOMPARE(band.skim(s).size(), 1);
+        const auto spots = band.skim(s, {Band::kCenter + 5040});
+        QCOMPARE(spots.size(), 2);
+        QCOMPARE(spots[1].call, "AA5SH");
     }
     void decodesFromTheStartAfterAPause()
     {

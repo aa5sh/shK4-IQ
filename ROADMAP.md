@@ -48,7 +48,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Notifications while the app is in the background (S)**, once it is signed
 - [x] **Highlight what is needed (L):** new country, band or mode, from QLog or an exported log
 - [ ] **Who hears me (S):** Reverse Beacon reports of your own call
-- [ ] **Decoded text for the station being listened to (S)**, in a line under the spectrum
+- [x] **Decoded text for the station being listened to (S)**, in a line under the spectrum
 - [ ] **RTTY and FT8 decoding across the span (L)**
 
 ## 5. Sharing it

@@ -194,6 +194,11 @@ MainWindow::MainWindow(const QString &settingsFile)
     }
     m_pan[1]->hide();           // shown when SUB starts streaming
     column->addWidget(m_split, 1);
+    for (int i = 0; i < 2; ++i) {
+        m_decoded[i] = new DecodedLine(i ? "SUB" : "MAIN", kColors[i]);
+        m_decoded[i]->hide();
+        column->addWidget(m_decoded[i]);
+    }
     setCentralWidget(central);
 
     m_skimmer->toggleViewAction()->setText(tr("CW skimmer"));
@@ -223,6 +228,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_skim->setText(spots.isEmpty() ? tr("CW skimmer") : tr("CW skimmer  %1").arg(spots.size()));
         if (m_spotsLive) m_spots.offer(spots);
         labelSpots();
+        showDecoded();
     });
     m_labelTimer.setInterval(2000);     // cluster spots arrive in bursts
     connect(&m_labelTimer, &QTimer::timeout, this, &MainWindow::labelSpots);
@@ -597,6 +603,7 @@ QWidget *MainWindow::buildHeader()
     });
     connect(m_skim, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on); });
     connect(m_skimmer->toggleViewAction(), &QAction::toggled, m_skim, &QPushButton::setChecked);
+    connect(m_skim, &QPushButton::toggled, this, &MainWindow::showDecoded);
     connect(m_bands, &QButtonGroup::idClicked, this, &MainWindow::goToBand);
     connect(full, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
     selectVfo(0);
@@ -1167,6 +1174,33 @@ void MainWindow::listenAt(int channel, qint64 hz)
     applyAudio();
 }
 
+void MainWindow::showDecoded()
+{
+    const bool own = audioOn() && !followsRadio();
+    QList<qint64> at;
+    for (int i = 0; i < 2; ++i) {
+        const VfoState &v = radio().vfo[i];
+        const int mode = own ? m_mode->currentData().toInt() : v.mode;
+        const qint64 hz = own ? m_listenHz[i] : v.rxHz();
+        const bool on = m_skim->isChecked() && hz > 0 && (mode == 3 || mode == 7) && (audioOn() ? listeningTo(i) : i == m_activeVfo);
+        m_decoded[i]->setVisible(on);
+        if (!on) continue;
+        at.push_back(hz);
+        const int width = own ? m_width->currentData().toInt() : v.bandwidthHz;
+        std::optional<CwSpot> best;             // the nearest one that can be heard
+        qint64 distance = std::clamp(width / 2, 50, 250) + 1;
+        for (const CwSpot &s : m_heard)
+            if (std::abs(s.hz - hz) < distance && !s.text.isEmpty()) {
+                distance = std::abs(s.hz - hz);
+                best = s;
+            }
+        m_decoded[i]->show(best, best ? SkimmerPanel::color(*best) : QColor());
+    }
+    if (at == m_preferred) return;
+    m_preferred = at;
+    QMetaObject::invokeMethod(m_skimmer->skimmer(), [k = m_skimmer->skimmer(), at] { k->prefer(at); });
+}
+
 void MainWindow::switchNoiseReduction()
 {
     m_nrFor[size_t(m_nrKind)] = {m_nr->currentData().toInt(), m_strength->value()};
@@ -1229,6 +1263,7 @@ void MainWindow::applyAudio()
     }
     m_autoNotch->setEnabled(voice);
     m_peak->setEnabled(cw);
+    showDecoded();
     QMetaObject::invokeMethod(m_audio, [e = m_audio, a] { e->configure(a); });
 }
 

@@ -16,6 +16,7 @@
 #include <QSettings>
 #include <QThread>
 #include <array>
+#include "ui/DecodedLine.h"
 
 class QButtonGroup;
 class QCheckBox;
@@ -99,6 +100,7 @@ private:
     void fillDevices();
     void listenAt(int channel, qint64 hz);
     void applyAudio();
+    void showDecoded();                 // the text of the station being listened to
     void switchNoiseReduction();        // to what was last used in this kind of mode
     int receiverFor(qint64 hz) const;   // whose span holds it; -1 if neither
     bool tune(int channel, qint64 hz);
@@ -183,6 +185,8 @@ private:
     QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
     QSpinBox *m_shift, *m_offset;
     QWidget *m_vfoTools;
+    DecodedLine *m_decoded[2];
+    QList<qint64> m_preferred;          // what the skimmer was last told is listened to
     QPushButton *m_splitButton, *m_rit, *m_xit, *m_clearOffset;
     QPushButton *m_sync, *m_nb, *m_wnb, *m_mute;
     QLabel *m_dot, *m_status, *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel, *m_pulseLabel;

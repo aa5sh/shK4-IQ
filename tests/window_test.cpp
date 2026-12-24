@@ -46,6 +46,46 @@ private slots:
             if (qEnvironmentVariableIsSet("GRAB_SMALL")) QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_SMALL") + QString::number(width) + ".png"));
         }
     }
+    void decodedTextFollowsTheVfo()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0", "--rate", "48000", "--cw"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        {
+            QSettings s(dir.filePath("t.ini"), QSettings::IniFormat);
+            s.setValue("skimmerDecoder", "ggmorse");        // no download
+            s.setValue("listen", 0);
+            s.setValue("volumeLevel", 0);
+        }
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        auto *main = w.findChild<DecodedLine *>("decodedMAIN"), *sub = w.findChild<DecodedLine *>("decodedSUB");
+        auto *cat = w.findChild<CatClient *>();
+        QVERIFY(main && sub && cat && !main->isVisible());
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].mode == 3, 10000);
+        QVERIFY(!main->isVisible());                        // the skimmer is off
+        button(w, "CW skimmer")->click();
+        QVERIFY(main->isVisible() && !sub->isVisible() && !main->spot());
+        QVERIFY(cat->tune(0, 14044000));                    // the strongest station
+        const auto reads = [](DecodedLine *l, const char *call) { return l->spot() && l->spot()->call == call; };
+        QTRY_VERIFY_WITH_TIMEOUT(reads(main, "VE9XYZ"), 25000);
+        QVERIFY(main->spot()->text.contains("VE9XYZ") && main->spot()->wpm > 0);
+        QVERIFY(cat->tune(0, 14041000));                    // nobody there
+        QTRY_VERIFY(!main->spot());
+        QVERIFY(main->isVisible());
+        for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("MAIN + SUB") >= 0) c->setCurrentText("MAIN + SUB");
+        QVERIFY(cat->tune(1, 14044100));                    // near enough to be heard
+        QTRY_VERIFY(sub->isVisible() && reads(sub, "VE9XYZ"));
+        QVERIFY(!main->spot());
+        for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("LSB") >= 0) c->setCurrentText("USB");
+        QTRY_COMPARE(int(main->isVisible()) + int(sub->isVisible()), 1);        // one of them is not in CW now
+        w.close();
+    }
     void bandButtonsAndWheelTuneTheRadio()
     {
         QProcess sim;

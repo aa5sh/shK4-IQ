@@ -143,6 +143,8 @@ on the spectrum, and a list shows frequency, speed, signal-to-noise ratio (in 50
 - **Cyan** calls are in the [Super Check Partial](https://www.supercheckpartial.com) database, so the copy is very
   likely right. **Amber** calls only look like callsigns. Many real stations are not in the database.
 - Double-click a name or a row to tune there. With **Sync K4** off, one click listens there in CW.
+- **The text of the station you are tuned to** runs in a line under the spectrum, in CW, with its callsign and speed. With
+  **MAIN + SUB** there is one for each. That station is decoded even when the limit is reached.
 - **DeepCW** is a neural decoder that copies down to about the noise level in a CW filter. In our simulation 40
   stations took about 2.5 cores of an M4. **ggmorse** took 0.3 but needs better signals.
 - **CW segments only** skips the voice and digital parts of the bands. The limit sets how many signals are decoded at

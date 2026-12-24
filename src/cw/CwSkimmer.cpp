@@ -123,12 +123,14 @@ void CwSkimmer::match(int rx, const std::vector<CwCandidate> &found)
     int active = activeCount();
     m_waiting = 0;
     for (const CwCandidate &c : found) {
+        const bool full = active >= m_settings.maxSignals
+            && std::none_of(m_preferred.begin(), m_preferred.end(), [&](qint64 hz) { return std::abs(double(hz) - c.hz) < 100; });
         Track *t = nullptr;
         for (Track &k : m_tracks)
             if (std::abs(k.hz - c.hz) < kSame && (!t || std::abs(k.hz - c.hz) < std::abs(t->hz - c.hz))) t = &k;
         if (t && t->rx != rx && t->active) continue;        // the other receiver has it
         if (t && !t->active) {                              // back again
-            if (active >= m_settings.maxSignals || t->busy) { ++m_waiting; continue; }
+            if (full || t->busy) { ++m_waiting; continue; }
             t->rx = rx;
             t->active = true;
             t->filter.reset();
@@ -137,7 +139,7 @@ void CwSkimmer::match(int rx, const std::vector<CwCandidate> &found)
         }
         if (!t) {
             if (std::any_of(m_ignored.begin(), m_ignored.end(), [&](auto &i) { return std::abs(i.hz - c.hz) < 40; })) continue;
-            if (active >= m_settings.maxSignals) { ++m_waiting; continue; }
+            if (full) { ++m_waiting; continue; }
             Track n{};
             n.id = m_nextId++;
             n.rx = rx;

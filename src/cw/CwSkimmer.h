@@ -40,6 +40,8 @@ public:
 public slots:
     void configure(const SkimmerSettings &s);
     void process(const IqFramePtr &frame);
+    // Signals here are decoded whatever the limit.
+    void prefer(const QList<qint64> &hz) { m_preferred = hz; }
     void restart() { clear(); publish(); }      // the signals now come from elsewhere
 signals:
     void spotsChanged(const QList<CwSpot> &spots);
@@ -85,6 +87,7 @@ private:
     Receiver m_rx[2];
     std::list<Track> m_tracks;
     std::vector<Ignored> m_ignored;
+    QList<qint64> m_preferred;
     QThreadPool m_pool;
     quint64 m_nextId = 1;
     int m_jobs = 0, m_waiting = 0, m_late = 0;
