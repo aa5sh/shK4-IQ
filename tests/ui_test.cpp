@@ -163,7 +163,7 @@ private slots:
         SpotCenter center;
         SpotDialog d(&center);
         SpotSettings v;
-        v.nodes = {{true, "Local", "localhost:1", {}}, {false, "Other", "example.invalid:7300", "AA5SH-2"}};
+        v.nodes = {{true, "Local", "127.0.0.1:1", {}}, {false, "Other", "example.invalid:7300", "AA5SH-2"}};
         d.fill(v);
         d.show();
         QSignalSpy saved(&d, &SpotDialog::saved);
@@ -184,7 +184,8 @@ private slots:
         QCOMPARE(saved.size(), 1);
         QCOMPARE(center.settings().login, "AA5SH");
         QCOMPARE(center.settings().nodes, v.nodes);
-        QTRY_VERIFY(center.nodeStatus("Local").contains("trying again"));
+        // Windows takes some seconds to report a refused connection.
+        QTRY_VERIFY_WITH_TIMEOUT(center.nodeStatus("Local").contains("trying again"), 20000);
         QCOMPARE(center.nodeStatus("Other"), QString());
 
         QTemporaryDir dir;

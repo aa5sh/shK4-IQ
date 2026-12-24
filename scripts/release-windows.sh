@@ -20,7 +20,19 @@ cmake --build "$BUILD" --config Release --parallel
 
 echo '== Test'
 export PATH="$DEPS/qt/bin:$DEPS/onnxruntime/lib:$PATH"
-ctest --test-dir "$BUILD" -C Release -j2 --output-on-failure
+FAILED=
+if ! ctest --test-dir "$BUILD" -C Release -j2 --output-on-failure; then
+  # ctest gets no text from some of them on Windows, so have it written to files.
+  # Packing goes on, to find any problem there in the same run.
+  FAILED="$(cut -d: -f2 "$BUILD/Testing/Temporary/LastTestsFailed.log" | tr -d '\r')"
+  for name in $FAILED; do
+    test=("$name")
+    if [[ ! -f "$BUILD/$name.exe" ]]; then test=(core_test "$name"); fi
+    echo "== $name once more"
+    (cd "$BUILD" && QT_QPA_PLATFORM=offscreen "./${test[0]}.exe" "${test[@]:1}" -o "$name.txt,txt") || echo "exit code $?"
+    cat "$BUILD/$name.txt" || true
+  done
+fi
 
 echo '== Pack'
 VERSION="$(sed -n 's/^project(shK4IQ VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
@@ -56,4 +68,5 @@ for _ in $(seq 60); do if grep -q ready "$SIM" 2>/dev/null; then break; fi; slee
 [[ -s "$BUILD/window.png" ]] || { echo 'The packed app did not start.' >&2; exit 1; }
 
 (cd "$DIST" && cmake -E tar cf "$NAME.zip" --format=zip "$NAME" && sha256sum "$NAME.zip" >"$NAME.zip.sha256")
+if [[ -n "$FAILED" ]]; then echo "Failed tests:" $FAILED >&2; exit 1; fi
 echo "== Ready: $APP.zip ($(du -h "$APP.zip" | cut -f1))"
