@@ -22,25 +22,30 @@ DeepFilterNet is optional and built separately, from source, in a minute or two:
 ## Use
 
 On the K4, set a password under **Fn → IQ → Setup → Access / Password**, then tap **Enable stream**. In the app,
-enter the radio's address and that password. The radio accepts one IQ client at a time, so close other viewers.
+click **Setup…** and enter the radio's address and that password. The radio accepts one IQ client at a time, so close other viewers.
 
-- Wheel zooms, drag or horizontal scroll pans, **Full span** resets.
+- **Wheel over the spectrum or waterfall** tunes that receiver's VFO in the K4's own tuning step, shown in its panel.
+- Pinch or ⌘ + wheel (Ctrl on Windows and Linux) zooms, drag or horizontal scroll pans, **Full span** resets.
+- **Wheel over a frequency digit** to tune that digit. Click a VFO's panel to choose which one the **band buttons**
+  move. Each button returns to where that VFO last was on the band.
 - Double-click tunes the K4 (VFO A on MAIN, VFO B on SUB) to the nearest 10 Hz. It is refused during transmit.
 - Levels read in S units (S9 = -73 dBm, 6 dB per unit). The app matches the I/Q level to the K4's S-meter over CAT a
   second or so after connecting, for each receiver. Without CAT the scale is relative dB. Each point covers one FFT
   bin, so noise reads lower on the spectrum than on the S-meter, which adds up the whole filter.
 
-**SUB shows only flat noise?** Turn on SUB's panadapter on the K4 as well as the sub receiver itself.
+- **SUB** turns on the K4's sub receiver together with its panadapter, which K4-IQ needs to stream it. If SUB shows only
+  flat noise, one of the two is off.
+- **Connect when the app opens** is under **Setup…**. It saves the password in the system keychain.
 
 ## Listen
 
-Choose MAIN or SUB under **Listen**. Turn the K4's own AF gain down, since the PC audio arrives a little later.
+Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain down, since the PC audio arrives a little later.
 
 - **Follow K4** uses the radio's VFO, RIT, mode and filter. Untick it to click anywhere in the spectrum and listen
   there, with the mode and width chosen in the app, without retuning the radio.
 - **NB** cuts clicks, sparks and power-line noise out of the I/Q before filtering. The status bar shows how much is
   being muted. Turn the level down if strong signals start to sound rough.
-- **WNB**, on the display row, is the stronger blanker. It finds pulses across the whole span even under strong
+- **WNB** is the stronger blanker. It finds pulses across the whole span even under strong
   signals, and rebuilds the damaged samples instead of muting them. It also clears pulse streaks from the waterfall.
   With WNB on, NB is rarely needed.
 - **NR** methods can be switched while listening:

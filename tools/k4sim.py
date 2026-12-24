@@ -25,7 +25,7 @@ class Radio:
     def __init__(self):
         self.lock = threading.Lock()
         self.v = {'FA': 14074000, 'FB': 14030000, 'FI': 14080000, 'FI$': 14040000, 'MD': 2, 'MD$': 3,
-                  'BW': 270, 'BW$': 50, 'IS': 150, 'IS$': 60, 'CW': 60, 'SB': 1, 'TQ': 0,
+                  'BW': 270, 'BW$': 50, 'IS': 150, 'IS$': 60, 'CW': 60, 'SB': 1, '#DPM': 2, 'VT': 12, 'VT$': 13, 'TQ': 0,
                   'RT': 0, 'RT$': 0, 'RO': 0, 'RO$': 0}
 
     def answer(self, cmd):
@@ -41,7 +41,7 @@ class Radio:
             if arg:
                 self.v[name] = int(arg)
                 return ''
-            width = {'FA': 11, 'FB': 11, 'FI': 11, 'BW': 4, 'IS': 4, 'CW': 2}.get(name.rstrip('$'), 1)
+            width = {'FA': 11, 'FB': 11, 'FI': 11, 'BW': 4, 'IS': 4, 'CW': 2, 'VT': 2}.get(name.rstrip('$'), 1)
             return f'{name}{self.v[name]:0{width}d};'
 
 
@@ -195,6 +195,8 @@ class Server:
             if self.radio.v['TQ']:
                 continue
             for c, data in enumerate(self.data):
+                if c and not (self.radio.v['SB'] and self.radio.v['#DPM'] == 2):
+                    continue
                 at = (seq - 1) * self.block % len(data)
                 center = self.radio.v['FI$' if c else 'FI']
                 s.sendall(HEADER.pack(b'K4IQ', c, width, seq == 1, rate, center, seq, time.monotonic_ns(),

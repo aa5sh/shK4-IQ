@@ -21,7 +21,7 @@ struct DisplaySettings {
 };
 
 // Spectrum trace above a waterfall for one receiver.
-// Wheel zooms, drag pans, double-click asks to tune.
+// Wheel and double-click ask to tune, pinch or Cmd/Ctrl + wheel zooms, drag pans.
 class PanadapterWidget : public QWidget {
     Q_OBJECT
 public:
@@ -46,11 +46,13 @@ public:
 
 signals:
     void tuneRequested(qint64 hz);      // double-click
+    void stepRequested(int steps);      // wheel
     void clicked(qint64 hz);            // press and release without dragging
 
 protected:
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
+    bool event(QEvent *) override;      // pinch
     void wheelEvent(QWheelEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
@@ -70,6 +72,7 @@ private:
     double hzAt(double x) const;
     double xAt(double hz) const;
     void setView(double low, double span);
+    void zoom(double x, double factor); // keeps the frequency at x in place
     void rebuildWaterfall();
     void paintRow(int y, const History &h);
     double floorDb() const { return m_display.autoFloor ? m_autoFloor - 6 : m_display.floorDb; }
@@ -105,4 +108,5 @@ private:
     std::optional<double> m_dragHz;
     QPointF m_pressed;
     bool m_dragged = false;
+    int m_wheel = 0;                    // part of a step
 };

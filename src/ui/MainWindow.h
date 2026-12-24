@@ -7,12 +7,17 @@
 #include "ui/PanadapterWidget.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
+#include "ui/Bands.h"
+#include "ui/VfoPanel.h"
 #include <QMainWindow>
 #include <QMediaDevices>
 #include <QSettings>
 #include <QThread>
 
+class QButtonGroup;
 class QCheckBox;
+class QDialog;
+class QFrame;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -33,10 +38,14 @@ protected:
     void closeEvent(QCloseEvent *) override;
 
 private:
-    QWidget *buildConnectionBar();
-    QWidget *buildDisplayBar();
-    QWidget *buildRadioBar();
-    QWidget *buildAudioBar();
+    void buildSetup();                  // a window
+    void buildDisplay();                // drops down from its button
+    QWidget *buildHeader();
+    QWidget *buildAudioStrip();
+    void showSetup();
+    void selectVfo(int i);
+    void goToBand(int band);
+    void showConnection();
     void loadSettings();
     void saveSettings();
     void toggleConnection();
@@ -55,11 +64,12 @@ private:
     void listenAt(int channel, qint64 hz);
     void applyAudio();
     int receiverFor(qint64 hz) const;   // whose span holds it; -1 if neither
-    void tune(int channel, qint64 hz);
+    bool tune(int channel, qint64 hz);
     void showSpots();
     void labelSpots();
     QString certKey() const;
     void loadPassword();
+    void passwordLoaded(const QString &password);
     void storePassword();
 
     std::unique_ptr<QSettings> m_settings;
@@ -85,11 +95,18 @@ private:
     int m_spanRate[2] = {0, 0};
     QLineEdit *m_host, *m_password;
     QSpinBox *m_iqPort, *m_catPort;
-    QCheckBox *m_remember = nullptr, *m_useCat, *m_autoFloor;
-    QPushButton *m_connect;
+    QCheckBox *m_remember = nullptr, *m_useCat, *m_autoFloor, *m_autoConnect;
+    bool m_connectAtStart = false;
+    QDialog *m_setup;
+    QFrame *m_display;
+    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_sub;
+    QButtonGroup *m_bands;
+    VfoPanel *m_vfo[2];
+    int m_activeVfo = 0;
+    qint64 m_bandHz[2][kBandCount] = {};    // where each VFO last was on each band
     QComboBox *m_fftSize, *m_speed;
     QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume, *m_nbLevel, *m_wnbLevel;
     QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
-    QCheckBox *m_follow, *m_nb, *m_wnb;
-    QLabel *m_vfoLabel[2], *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel, *m_pulseLabel;
+    QPushButton *m_follow, *m_nb, *m_wnb, *m_mute;
+    QLabel *m_dot, *m_status, *m_txLabel, *m_catLabel, *m_streamLabel, *m_audioLabel, *m_pulseLabel;
 };

@@ -1,0 +1,61 @@
+# Roadmap
+
+Ideas for shK4-IQ, in suggested order. Size is a rough guess: S is small, M is a feature like the noise blanker, L is
+one like the CW skimmer.
+
+## 1. A better front panel
+
+Today four rows of controls sit above the spectrum, and most are set once and left alone.
+
+- [x] **New header (M):** a panel for each VFO with large frequency digits, mode, filter, a moving S-meter and a clear
+      TX light
+- [x] **Connection out of the way (S):** host, ports and password in a window; one status dot
+- [x] **Connect at start (S)**, if wanted
+- [x] **Display settings in a popover (S):** FFT, speed, average, floor and range behind one button
+- [x] **One audio strip (S):** receiver, volume, mute, noise blankers and noise reduction
+- [ ] **Waterfall color themes (S)**
+- [ ] **App icon and full-screen layout (S)**
+
+## 2. Operate from the spectrum
+
+These send commands to the radio, so each is checked against the K4 manual, and none acts while transmitting.
+
+- [x] **Tune with the wheel (S)** over a frequency digit
+- [x] **Tune with the wheel over the spectrum (S)**, in the radio's own step
+- [x] **SUB button (S):** sub receiver and its panadapter together
+- [x] **Band buttons (S):** each returns to the last frequency used there
+- [ ] **Snap to signal (S):** a click near a CW signal lands exactly on it
+- [ ] **Drag the filter edges (M)** to change the K4's width and shift
+- [ ] **Mode, A/B, split and RIT controls (M)**
+- [ ] **Band plan strip (S)** under the frequency scale: CW, digital and voice segments
+- [ ] **Peak hold and time marks on the waterfall (S)**
+
+## 3. Better listening
+
+- [ ] **Record button (M):** audio before and after noise reduction, for tuning it on real signals
+- [ ] **I/Q recording and playback (M):** go back over a band opening, or test the skimmer on it
+- [ ] **Notch filters (M):** automatic for carriers, and manual ones placed on the spectrum
+- [ ] **CW peak filter (S)**, following the received pitch
+- [ ] **MAIN and SUB together (M)**, one in each ear
+- [ ] **Remembered settings for each mode (S):** for example DeepFilter for voice, Spectral for CW
+
+## 4. Skimmer and spots
+
+- [ ] **Spot filters (M):** by band, mode, and where the spotter is
+- [ ] **Alerts (M):** a sound or notification for chosen calls, prefixes or parks
+- [ ] **Highlight what is needed (L):** new country, band or mode, from an exported log
+- [ ] **Who hears me (S):** Reverse Beacon reports of your own call
+- [ ] **Decoded text for the station being listened to (S)**, in a line under the spectrum
+- [ ] **RTTY and FT8 decoding across the span (L)**
+
+## 5. Sharing it
+
+- [ ] **Ready-to-run Mac app (M):** libraries and their licenses bundled, then signed and notarized with
+      AA5SH's Apple Developer account
+- [ ] **Automatic builds and tests on GitHub (M)**, then Windows and Linux
+- [ ] **Screenshots and a quick start in the README (S)**, before making the repository public
+
+## Still to confirm on the air
+
+- WNB on real impulse noise
+- DeepFilter on weak live voices

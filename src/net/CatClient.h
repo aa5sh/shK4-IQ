@@ -13,6 +13,7 @@ struct VfoState {
     std::optional<int> dbm;             // SMH
     bool rit = false;
     int ritHz = 0;
+    int stepHz = 0;                     // of the tuning knob; 0 until reported
     qint64 rxHz() const { return hz + (rit ? ritHz : 0); }
     bool operator==(const VfoState &) const = default;
 };
@@ -20,6 +21,8 @@ struct RadioState {
     VfoState vfo[2];                    // A/MAIN, B/SUB
     int cwPitchHz = 0;
     bool subOn = false;
+    int panadapters = -1;               // #DPM: 0 = A only, 1 = B only, 2 = both, -1 = not reported
+    bool subShown() const { return subOn && (panadapters == 2 || panadapters < 0); }
     bool transmitting = false;
     bool operator==(const RadioState &) const = default;
 
@@ -49,6 +52,9 @@ public:
     QString rawFilterReplies() const { return QString::fromLatin1(m_raw[0] + "; " + m_raw[1]); }
     // Sets VFO A (0) or B (1). Refused when offline or transmitting.
     bool tune(int vfoIndex, qint64 hz);
+    // The sub receiver together with its panadapter, which K4-IQ needs to stream
+    // it. Off leaves only A's panadapter. Refused like tune().
+    bool showSub(bool on);
 
 signals:
     void onlineChanged(bool online, const QString &message);

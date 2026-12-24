@@ -86,6 +86,13 @@ private slots:
         QVERIFY(s.subOn && s.transmitting);
         QCOMPARE(*s.passband(0), std::pair(150, 2850));
         QCOMPARE(*s.passband(1), std::pair(-250, 250));
+        QCOMPARE(s.vfo[0].stepHz, 0);
+        QVERIFY(s.apply("VT12") && s.apply("VT$33") && !s.apply("VT92"));
+        QCOMPARE(s.vfo[0].stepHz, 10);
+        QCOMPARE(s.vfo[1].stepHz, 1000);
+        QVERIFY(s.subShown());                  // the panadapters are not known yet
+        QVERIFY(s.apply("#DPM0") && !s.subShown());
+        QVERIFY(s.apply("#DPM2") && s.subShown());
         s.apply("MD1");
         QCOMPARE(*s.passband(0), std::pair(-2850, -150));
         s.apply("IS 1400");             // K3 form, Hz

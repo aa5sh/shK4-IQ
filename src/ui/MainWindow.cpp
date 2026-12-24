@@ -1,7 +1,10 @@
 #include "ui/MainWindow.h"
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -31,13 +34,24 @@ QSlider *slider(int low, int high, int value, const QString &tip)
     s->setToolTip(tip);
     return s;
 }
-QHBoxLayout *bar(QWidget *w)
+QPushButton *toggle(const QString &text, const QString &tip)
 {
-    auto *l = new QHBoxLayout(w);
-    l->setContentsMargins(10, 4, 10, 4);
-    l->setSpacing(8);
-    return l;
+    auto *b = new QPushButton(text);
+    b->setCheckable(true);
+    b->setToolTip(tip);
+    return b;
 }
+const char *kStyle = R"(
+#central { background: #0d1524; }
+#strip { background: #131e32; border: 1px solid #26344d; border-radius: 8px; }
+#central QLabel { color: #e4ebf5; }
+#central QLabel#dim { color: #93a5c1; }
+#central QPushButton { background: #1f2d47; color: #c9d6ea; border: 1px solid #1f2d47; border-radius: 6px; padding: 4px 10px; }
+#central QPushButton:hover { border-color: #46608f; }
+#central QPushButton:focus { border-color: #5d7fbd; }
+#central QPushButton:pressed { background: #2a3a58; }
+#central QPushButton:checked { background: #085041; color: #9fe1cb; border-color: #0f6e56; }
+)";
 }
 
 MainWindow::MainWindow(const QString &settingsFile)
@@ -52,16 +66,24 @@ MainWindow::MainWindow(const QString &settingsFile)
     auto *column = new QVBoxLayout(central);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
-    column->addWidget(buildConnectionBar());
-    column->addWidget(buildDisplayBar());
-    column->addWidget(buildAudioBar());
-    column->addWidget(buildRadioBar());
+    central->setObjectName("central");
+    central->setAttribute(Qt::WA_StyledBackground);
+    central->setStyleSheet(kStyle);
+    buildSetup();
+    buildDisplay();
+    column->addWidget(buildHeader());
+    column->addWidget(buildAudioStrip());
     m_split = new QSplitter(Qt::Vertical);
     m_split->setChildrenCollapsible(false);
     for (int i = 0; i < 2; ++i) {
         m_pan[i] = new PanadapterWidget(i ? "SUB" : "MAIN", kColors[i]);
         m_split->addWidget(m_pan[i]);
         connect(m_pan[i], &PanadapterWidget::tuneRequested, this, [this, i](qint64 hz) { tune(i, hz); });
+        connect(m_pan[i], &PanadapterWidget::stepRequested, this, [this, i](int steps) {
+            const VfoState &v = m_cat.state().vfo[i];
+            if (!v.hz) tune(i, 0);              // says why not
+            else m_vfo[i]->nudge(qint64(steps) * (v.stepHz ? v.stepHz : 10));
+        });
         connect(m_pan[i], &PanadapterWidget::clicked, this, [this, i](qint64 hz) { listenAt(i, hz); });
     }
     m_pan[1]->hide();           // shown when SUB starts streaming
@@ -81,6 +103,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(m_skimmer, &SkimmerPanel::spotsChanged, this, [this](const QList<CwSpot> &spots) {
         m_heard = spots;
+        m_skim->setText(spots.isEmpty() ? tr("CW skimmer") : tr("CW skimmer  %1").arg(spots.size()));
         m_spots.offer(spots);
         labelSpots();
     });
@@ -145,7 +168,7 @@ MainWindow::MainWindow(const QString &settingsFile)
                                    .arg(mbps, 0, 'f', 2).arg(dropped).arg(clipped));
     });
     connect(&m_cat, &CatClient::onlineChanged, this,
-            [this](bool, const QString &message) { m_catLabel->setText(message); applyAudio(); });
+            [this](bool, const QString &message) { m_catLabel->setText(message); showConnection(); applyAudio(); });
     connect(&m_cat, &CatClient::stateChanged, this, &MainWindow::onRadioState);
     auto *tick = new QTimer(this);
     connect(tick, &QTimer::timeout, this, &MainWindow::refreshPanels);
@@ -173,13 +196,13 @@ MainWindow::~MainWindow()
     m_worker.wait();
 }
 
-QWidget *MainWindow::buildConnectionBar()
+void MainWindow::buildSetup()
 {
-    auto *w = new QWidget;
-    auto *l = bar(w);
+    m_setup = new QDialog(this);
+    m_setup->setWindowTitle(tr("Setup"));
     m_host = new QLineEdit;
     m_host->setPlaceholderText(tr("K4 address"));
-    m_host->setMinimumWidth(150);
+    m_host->setMinimumWidth(240);
     m_iqPort = new QSpinBox;
     m_catPort = new QSpinBox;
     for (auto *p : {m_iqPort, m_catPort}) {
@@ -190,142 +213,212 @@ QWidget *MainWindow::buildConnectionBar()
     m_password->setEchoMode(QLineEdit::Password);
     m_password->setPlaceholderText(tr("IQ password"));
     m_password->setToolTip(tr("Set on the K4 under Fn → IQ → Setup → Access / Password"));
-    m_useCat = new QCheckBox(tr("CAT"));
-    m_useCat->setToolTip(tr("Read and tune the VFOs over the K4's CAT port"));
-    m_connect = new QPushButton(tr("Connect"));
-    l->addWidget(new QLabel(tr("Host")));
-    l->addWidget(m_host, 1);
-    l->addWidget(new QLabel(tr("IQ port")));
-    l->addWidget(m_iqPort);
-    l->addWidget(m_password, 1);
+    m_useCat = new QCheckBox(tr("Read and tune the VFOs (CAT)"));
+    m_device = new QComboBox;
+    fillDevices();
+    auto *form = new QFormLayout(m_setup);
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    form->addRow(tr("K4 address"), m_host);
+    form->addRow(tr("Password"), m_password);
 #ifdef HAVE_KEYCHAIN
-    m_remember = new QCheckBox(tr("Remember"));
+    m_remember = new QCheckBox(tr("Remember the password"));
     m_remember->setToolTip(tr("Store the password in the system keychain after a successful login"));
-    l->addWidget(m_remember);
+    form->addRow(QString(), m_remember);
 #endif
-    l->addWidget(m_useCat);
-    l->addWidget(m_catPort);
-    l->addWidget(m_connect);
-    connect(m_connect, &QPushButton::clicked, this, &MainWindow::toggleConnection);
-    connect(m_password, &QLineEdit::returnPressed, this, &MainWindow::toggleConnection);
-    return w;
+    m_autoConnect = new QCheckBox(tr("Connect when the app opens"));
+    form->addRow(QString(), m_autoConnect);
+#ifdef HAVE_KEYCHAIN
+    // It needs the password, which is otherwise stored only at login.
+    connect(m_autoConnect, &QCheckBox::toggled, this, [this](bool on) { if (on) m_remember->setChecked(true); });
+    connect(m_remember, &QCheckBox::toggled, this, [this](bool on) {
+        if (!on) m_autoConnect->setChecked(false);
+        else if (m_iqState == IqClient::State::Streaming) storePassword();
+    });
+#endif
+    form->addRow(tr("IQ port"), m_iqPort);
+    form->addRow(QString(), m_useCat);
+    form->addRow(tr("CAT port"), m_catPort);
+    form->addRow(tr("Sound output"), m_device);
+    auto *buttons = new QDialogButtonBox;
+    m_setupConnect = buttons->addButton(tr("Connect"), QDialogButtonBox::AcceptRole);
+    m_setupConnect->setDefault(true);
+    buttons->addButton(QDialogButtonBox::Close);
+    form->addRow(buttons);
+    connect(m_setupConnect, &QPushButton::clicked, this, &MainWindow::toggleConnection);
+    connect(buttons, &QDialogButtonBox::rejected, m_setup, [this] { saveSettings(); m_setup->hide(); });
+    connect(m_device, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
 }
 
-QWidget *MainWindow::buildDisplayBar()
+void MainWindow::showSetup()
 {
-    auto *w = new QWidget;
-    auto *l = bar(w);
+    m_setup->show();
+    m_setup->raise();
+    m_setup->activateWindow();
+    (m_host->text().trimmed().isEmpty() ? m_host : m_password)->setFocus();
+}
+
+void MainWindow::buildDisplay()
+{
+    m_display = new QFrame(this, Qt::Popup);
+    m_display->setAttribute(Qt::WA_NoMouseReplay);      // so its button closes it too
+    m_display->setFrameShape(QFrame::StyledPanel);
     m_fftSize = new QComboBox;
     for (int n = 1024; n <= 32768; n *= 2) m_fftSize->addItem(QString::number(n), n);
     m_speed = new QComboBox;
     for (int r : {10, 20, 30, 60}) m_speed->addItem(tr("%1 rows/s").arg(r), r);
     m_average = slider(0, 95, 60, tr("Trace averaging"));
-    m_autoFloor = new QCheckBox(tr("Auto floor"));
-    m_autoFloor->setToolTip(tr("Follow the noise floor"));
+    m_autoFloor = new QCheckBox(tr("Follow the noise floor"));
     m_floor = slider(-170, -20, -110, tr("Level at the bottom of the display, dB"));
     m_range = slider(20, 120, 60, tr("Displayed range, dB"));
-    auto *full = new QPushButton(tr("Full span"));
-    l->addWidget(new QLabel(tr("FFT")));
-    l->addWidget(m_fftSize);
-    l->addWidget(new QLabel(tr("Speed")));
-    l->addWidget(m_speed);
-    l->addWidget(new QLabel(tr("Average")));
-    l->addWidget(m_average);
-    l->addWidget(m_autoFloor);
-    l->addWidget(m_floor);
-    l->addWidget(new QLabel(tr("Range")));
-    l->addWidget(m_range);
-    m_wnb = new QCheckBox(tr("WNB"));
-    m_wnb->setToolTip(tr("Wideband noise blanker: finds pulses across the whole span, even under strong signals,\n"
-                         "and repairs them before both the spectrum and the audio."));
-    m_wnbLevel = slider(0, 100, 50, tr("Wideband blanker level"));
-    l->addSpacing(12);
-    l->addWidget(m_wnb);
-    l->addWidget(m_wnbLevel);
-    l->addStretch();
-    auto *skim = new QCheckBox(tr("CW skimmer"));
-    skim->setToolTip(tr("Find and decode every CW signal in the span"));
-    l->addWidget(skim);
-    auto *spots = new QPushButton(tr("Spots…"));
-    spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
-    connect(spots, &QPushButton::clicked, this, &MainWindow::showSpots);
-    l->addWidget(spots);
-    connect(skim, &QCheckBox::toggled, this, [this](bool on) { m_skimmer->setVisible(on); });
-    connect(m_skimmer->toggleViewAction(), &QAction::toggled, skim, &QCheckBox::setChecked);
-    connect(m_wnb, &QCheckBox::toggled, this, &MainWindow::applyConditioning);
-    connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyConditioning);
-    l->addWidget(full);
+    for (auto *s : {m_average, m_floor, m_range}) s->setFixedWidth(180);
+    auto *form = new QFormLayout(m_display);
+    form->addRow(tr("FFT size"), m_fftSize);
+    form->addRow(tr("Speed"), m_speed);
+    form->addRow(tr("Averaging"), m_average);
+    form->addRow(tr("Range"), m_range);
+    form->addRow(tr("Floor"), m_autoFloor);
+    form->addRow(QString(), m_floor);
     for (auto *c : {m_fftSize, m_speed}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAnalysis);
     for (auto *s : {m_average, m_floor, m_range}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyDisplay);
     connect(m_autoFloor, &QCheckBox::toggled, this, &MainWindow::applyDisplay);
-    connect(full, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
-    return w;
 }
 
-QWidget *MainWindow::buildRadioBar()
+QWidget *MainWindow::buildHeader()
 {
     auto *w = new QWidget;
-    auto *l = bar(w);
+    auto *column = new QVBoxLayout(w);
+    column->setContentsMargins(10, 8, 10, 0);
+    column->setSpacing(8);
+
+    auto *top = new QHBoxLayout;
+    top->setSpacing(8);
+    m_dot = new QLabel;
+    m_dot->setFixedSize(10, 10);
+    m_status = new QLabel;
+    m_status->setObjectName("dim");
+    m_txLabel = new QLabel(tr("TX"));
+    m_connect = new QPushButton(tr("Connect"));
+    m_skim = toggle(tr("CW skimmer"), tr("Find and decode every CW signal in the span"));
+    auto *spots = new QPushButton(tr("Spots…"));
+    spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
+    m_displayButton = new QPushButton(tr("Display"));
+    m_displayButton->setToolTip(tr("Spectrum and waterfall settings"));
+    auto *setup = new QPushButton(tr("Setup…"));
+    setup->setToolTip(tr("The radio's address and password, and the sound output"));
+    top->addWidget(m_dot);
+    top->addWidget(m_status);
+    top->addWidget(m_connect);
+    top->addSpacing(8);
+    top->addWidget(m_txLabel);
+    top->addStretch();
+    for (QWidget *b : std::initializer_list<QWidget *>{m_skim, spots, m_displayButton, setup}) top->addWidget(b);
+    column->addLayout(top);
+
+    auto *vfos = new QHBoxLayout;
+    vfos->setSpacing(8);
     for (int i = 0; i < 2; ++i) {
-        m_vfoLabel[i] = new QLabel;
-        m_vfoLabel[i]->setTextFormat(Qt::RichText);
-        l->addWidget(m_vfoLabel[i]);
-        l->addSpacing(24);
+        m_vfo[i] = new VfoPanel(i ? tr("B  SUB") : tr("A  MAIN"), kColors[i]);
+        vfos->addWidget(m_vfo[i], 1);
+        connect(m_vfo[i], &VfoPanel::activated, this, [this, i] { selectVfo(i); });
+        connect(m_vfo[i], &VfoPanel::tuneRequested, this, [this, i](qint64 hz) {
+            if (!tune(i, hz)) m_vfo[i]->cancelTuning();
+        });
     }
-    l->addStretch();
-    m_txLabel = new QLabel(tr(" TX "));
-    m_txLabel->setStyleSheet("background:#c62839;color:white;font-weight:bold;border-radius:3px;padding:2px 8px");
-    l->addWidget(m_txLabel);
+    column->addLayout(vfos);
+
+    auto *bands = new QHBoxLayout;
+    bands->setSpacing(6);
+    m_bands = new QButtonGroup(this);
+    m_bands->setExclusive(false);       // the radio decides which one is lit
+    for (int i = 0; i < kBandCount; ++i) {
+        auto *b = toggle(kBands[i].name, tr("%1 meters, where you last were on it").arg(kBands[i].name));
+        m_bands->addButton(b, i);
+        bands->addWidget(b);
+    }
+    bands->addStretch();
+    m_sub = toggle(tr("SUB"), tr("Turn the K4's sub receiver on or off, together with its panadapter"));
+    bands->addWidget(m_sub);
+    connect(m_sub, &QPushButton::clicked, this, [this](bool on) {
+        m_sub->setChecked(m_cat.state().subShown());    // changes when the radio has done it
+        if (!m_cat.showSub(on)) tune(1, 0);             // says why not
+    });
+    auto *full = new QPushButton(tr("Full span"));
+    full->setToolTip(tr("Undo zooming and panning"));
+    bands->addWidget(full);
+    column->addLayout(bands);
+
+    connect(m_connect, &QPushButton::clicked, this, [this] {
+        const bool ready = !m_host->text().trimmed().isEmpty() && !m_password->text().isEmpty();
+        if (m_iqState == IqClient::State::Stopped && !ready) showSetup();
+        else toggleConnection();
+    });
+    connect(setup, &QPushButton::clicked, this, &MainWindow::showSetup);
+    connect(spots, &QPushButton::clicked, this, &MainWindow::showSpots);
+    connect(m_displayButton, &QPushButton::clicked, this, [this] {
+        m_display->adjustSize();
+        const QPoint corner = m_displayButton->mapToGlobal(QPoint(m_displayButton->width(), m_displayButton->height() + 4));
+        m_display->move(corner - QPoint(m_display->width(), 0));
+        m_display->show();
+    });
+    connect(m_skim, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on); });
+    connect(m_skimmer->toggleViewAction(), &QAction::toggled, m_skim, &QPushButton::setChecked);
+    connect(m_bands, &QButtonGroup::idClicked, this, &MainWindow::goToBand);
+    connect(full, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
+    selectVfo(0);
     return w;
 }
 
-QWidget *MainWindow::buildAudioBar()
+QWidget *MainWindow::buildAudioStrip()
 {
-    auto *w = new QWidget;
-    auto *l = bar(w);
+    auto *outer = new QWidget;
+    auto *margin = new QVBoxLayout(outer);
+    margin->setContentsMargins(10, 8, 10, 8);
+    auto *w = new QFrame;
+    w->setObjectName("strip");
+    margin->addWidget(w);
+    auto *l = new QHBoxLayout(w);
+    l->setContentsMargins(10, 6, 10, 6);
+    l->setSpacing(8);
     m_listen = new QComboBox;
-    m_listen->addItem(tr("Off"), -1);
+    m_listen->addItem(tr("Audio off"), -1);
     m_listen->addItem("MAIN", 0);
     m_listen->addItem("SUB", 1);
-    m_follow = new QCheckBox(tr("Follow K4"));
-    m_follow->setToolTip(tr("Listen where the K4 is tuned, with its mode and filter.\n"
-                            "Off: click the spectrum to listen anywhere in it without retuning the radio."));
+    m_listen->setToolTip(tr("Receiver to listen to"));
+    m_mute = toggle(tr("Mute"), tr("Silence the app without losing the volume setting"));
+    m_volume = slider(0, 100, 40, tr("Volume"));
+    m_nb = toggle(tr("NB"), tr("Noise blanker: cuts out clicks and line noise before the filters.\n"
+                               "Works on the audio, not the spectrum."));
+    m_nbLevel = slider(0, 100, 50, tr("Noise blanker level. Turn it down if strong signals sound rough"));
+    m_wnb = toggle(tr("WNB"), tr("Wideband noise blanker: finds pulses across the whole span, even under strong signals,\n"
+                                 "and repairs them before both the spectrum and the audio."));
+    m_wnbLevel = slider(0, 100, 50, tr("Wideband blanker level"));
+    m_nr = new QComboBox;
+    m_nr->setToolTip(tr("Noise reduction method"));
+    for (NrMethod m : allNrMethods)
+        if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
+    m_strength = slider(0, 100, 50, tr("Noise reduction strength"));
+    for (auto *s : {m_nbLevel, m_wnbLevel}) s->setFixedWidth(60);
+    m_follow = toggle(tr("Follow K4"), tr("Listen where the K4 is tuned, with its mode and filter.\n"
+                                          "Off: click the spectrum to listen anywhere in it without retuning the radio."));
     m_mode = new QComboBox;
     for (int mode : {1, 2, 3, 5, 4}) m_mode->addItem(RadioState::modeName(mode), mode);
     m_width = new QComboBox;
-    m_nr = new QComboBox;
-    for (NrMethod m : allNrMethods)
-        if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
-    m_nb = new QCheckBox(tr("NB"));
-    m_nb->setToolTip(tr("Noise blanker: cuts out clicks and line noise before the filters.\n"
-                        "Works on the audio, not the spectrum."));
-    m_nbLevel = slider(0, 100, 50, tr("Noise blanker level. Turn it down if strong signals sound rough"));
-    m_strength = slider(0, 100, 50, tr("Noise reduction strength"));
-    m_volume = slider(0, 100, 40, tr("Volume"));
-    m_device = new QComboBox;
-    m_device->setToolTip(tr("Sound output"));
-    m_device->setMaximumWidth(190);
-    fillDevices();
-    l->addWidget(new QLabel(tr("Listen")));
-    l->addWidget(m_listen);
-    l->addWidget(m_follow);
-    l->addWidget(m_mode);
-    l->addWidget(m_width);
-    l->addWidget(m_nb);
-    l->addWidget(m_nbLevel);
+    for (QWidget *c : std::initializer_list<QWidget *>{m_listen, m_volume, m_mute}) l->addWidget(c);
+    l->addSpacing(10);
+    for (QWidget *c : std::initializer_list<QWidget *>{m_nb, m_nbLevel, m_wnb, m_wnbLevel}) l->addWidget(c);
+    l->addSpacing(10);
     l->addWidget(new QLabel(tr("NR")));
     l->addWidget(m_nr);
     l->addWidget(m_strength);
-    l->addWidget(new QLabel(tr("Volume")));
-    l->addWidget(m_volume);
     l->addStretch();
-    l->addWidget(m_device);
+    for (QWidget *c : std::initializer_list<QWidget *>{m_mode, m_width, m_follow}) l->addWidget(c);
     connect(m_mode, &QComboBox::currentIndexChanged, this, [this] { fillWidths(); applyAudio(); });
-    for (auto *c : {m_listen, m_width, m_nr, m_device})
-        connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
-    connect(m_nb, &QCheckBox::toggled, this, &MainWindow::applyAudio);
+    for (auto *c : {m_listen, m_width, m_nr}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
+    for (auto *b : {m_nb, m_mute}) connect(b, &QPushButton::toggled, this, &MainWindow::applyAudio);
     for (auto *s : {m_nbLevel, m_strength, m_volume}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyAudio);
-    connect(m_follow, &QCheckBox::toggled, this, [this](bool on) {
+    connect(m_wnb, &QPushButton::toggled, this, &MainWindow::applyConditioning);
+    connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyConditioning);
+    connect(m_follow, &QPushButton::toggled, this, [this](bool on) {
         // Start from where the radio is, so unticking changes nothing audible.
         const RadioState &r = m_cat.state();
         for (int i = 0; i < 2 && !on; ++i)
@@ -338,7 +431,35 @@ QWidget *MainWindow::buildAudioBar()
         applyAudio();
     });
     fillWidths();
-    return w;
+    return outer;
+}
+
+void MainWindow::selectVfo(int i)
+{
+    m_activeVfo = i;
+    for (int k = 0; k < 2; ++k) m_vfo[k]->setActive(k == i);
+    const int band = bandOf(m_cat.state().vfo[i].hz);
+    for (QAbstractButton *b : m_bands->buttons()) b->setChecked(m_bands->id(b) == band);
+}
+
+void MainWindow::goToBand(int band)
+{
+    const VfoState &v = m_cat.state().vfo[m_activeVfo];
+    const bool here = bandOf(v.hz) == band;
+    selectVfo(m_activeVfo);             // lit again when the radio gets there
+    if (here) return;
+    const bool voice = v.mode == 1 || v.mode == 2 || v.mode == 4 || v.mode == 5;
+    const qint64 last = m_bandHz[m_activeVfo][band];
+    tune(m_activeVfo, last ? last : voice ? kBands[band].voice : kBands[band].cw);
+}
+
+void MainWindow::showConnection()
+{
+    const bool up = m_iqState == IqClient::State::Streaming, idle = m_iqState == IqClient::State::Stopped;
+    const char *color = up && (m_cat.isOnline() || !m_useCat->isChecked()) ? "#5dcaa5" : idle ? "#55647e" : "#ef9f27";
+    m_dot->setStyleSheet(QStringLiteral("background:%1;border-radius:5px").arg(color));
+    m_status->setText(idle ? tr("Not connected") : !up ? tr("Connecting…")
+                      : m_cat.isOnline() || !m_useCat->isChecked() ? tr("K4 connected") : tr("K4 connected, no CAT"));
 }
 
 void MainWindow::fillWidths()
@@ -412,11 +533,12 @@ int MainWindow::receiverFor(qint64 hz) const
     return -1;
 }
 
-void MainWindow::tune(int channel, qint64 hz)
+bool MainWindow::tune(int channel, qint64 hz)
 {
-    if (!m_cat.tune(channel, hz))
-        statusBar()->showMessage(m_cat.state().transmitting ? tr("Not tuning while the K4 is transmitting")
+    if (m_cat.tune(channel, hz)) return true;
+    statusBar()->showMessage(m_cat.state().transmitting ? tr("Not tuning while the K4 is transmitting")
                                                             : tr("Tuning needs the CAT connection"), 4000);
+    return false;
 }
 
 void MainWindow::listenAt(int channel, qint64 hz)
@@ -435,13 +557,13 @@ void MainWindow::applyAudio()
     a.strength = float(m_strength->value()) / 100;
     a.blanker = m_nb->isChecked();
     a.blankerLevel = float(m_nbLevel->value()) / 100;
-    a.volume = float(m_volume->value()) / 100;
+    a.volume = m_mute->isChecked() ? 0 : float(m_volume->value()) / 100;
     for (const QAudioDevice &d : QMediaDevices::audioOutputs())
         if (d.id() == m_device->currentData().toByteArray()) a.device = d;
 
     const bool follow = followsRadio();
-    m_mode->setEnabled(!follow);
-    m_width->setEnabled(!follow);
+    m_mode->setVisible(!follow);
+    m_width->setVisible(!follow);
     m_nbLevel->setEnabled(a.blanker);
     m_strength->setEnabled(a.nr != NrMethod::Off);
     if (a.channel >= 0) {
@@ -501,6 +623,13 @@ void MainWindow::loadSettings()
     for (QObject *o : std::initializer_list<QObject *>{m_listen, m_follow, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel})
         o->blockSignals(false);
     if (m_remember) m_remember->setChecked(s.value("remember", false).toBool());
+    m_autoConnect->setChecked(s.value("autoConnect", false).toBool());
+    m_connectAtStart = m_autoConnect->isChecked();
+    for (int i = 0; i < 2; ++i)
+        for (int b = 0; b < kBandCount; ++b) {
+            const qint64 hz = s.value(QStringLiteral("bands/%1%2").arg(i ? "B" : "A").arg(kBands[b].name)).toLongLong();
+            if (bandOf(hz) == b) m_bandHz[i][b] = hz;
+        }
     m_skimmer->load(s);
     m_spots.apply(SpotDialog::load(s));
     if (m_spots.settings().onSpectrum) m_labelTimer.start();
@@ -516,6 +645,7 @@ void MainWindow::saveSettings()
     s.setValue("iqPort", m_iqPort->value());
     s.setValue("catPort", m_catPort->value());
     s.setValue("useCat", m_useCat->isChecked());
+    s.setValue("autoConnect", m_autoConnect->isChecked());
     s.setValue("fftSize", m_fftSize->currentData());
     s.setValue("rowsPerSecond", m_speed->currentData());
     s.setValue("average", m_average->value());
@@ -534,6 +664,9 @@ void MainWindow::saveSettings()
     s.setValue("blanker", m_nb->isChecked());
     s.setValue("blankerLevel", m_nbLevel->value());
     s.setValue("audioDevice", m_device->currentData());
+    for (int i = 0; i < 2; ++i)
+        for (int b = 0; b < kBandCount; ++b)
+            if (m_bandHz[i][b]) s.setValue(QStringLiteral("bands/%1%2").arg(i ? "B" : "A").arg(kBands[b].name), m_bandHz[i][b]);
     m_skimmer->save(s);
     SpotDialog::save(s, m_spots.settings());
     if (m_remember) s.setValue("remember", m_remember->isChecked());
@@ -570,10 +703,12 @@ void MainWindow::beginConnection()
 {
     const QString host = m_host->text().trimmed();
     if (host.isEmpty()) {
-        m_host->setFocus();
+        showSetup();
         statusBar()->showMessage(tr("Enter the K4's address"), 4000);
         return;
     }
+    m_connectAtStart = false;
+    m_setup->hide();
     saveSettings();
     for (auto *p : m_pan) p->clear();
     m_pan[1]->hide();
@@ -595,7 +730,8 @@ void MainWindow::onIqState(IqClient::State state, const QString &message)
     m_iqState = state;
     m_iqMessage = message;
     const bool idle = state == IqClient::State::Stopped;
-    m_connect->setText(idle ? tr("Connect") : tr("Disconnect"));
+    for (auto *b : {m_connect, m_setupConnect}) b->setText(idle ? tr("Connect") : tr("Disconnect"));
+    showConnection();
     for (QWidget *w : std::initializer_list<QWidget *>{m_host, m_iqPort, m_password, m_useCat, m_catPort})
         w->setEnabled(idle);
     if (state != IqClient::State::Streaming) m_streamLabel->clear();
@@ -609,6 +745,7 @@ void MainWindow::onIqFailed(IqClient::Failure why, const QString &message)
     m_cat.stop();
     if (why != IqClient::Failure::CertificateChanged) {
         QMessageBox::warning(this, tr("K4-IQ connection"), message);
+        showSetup();
         return;
     }
     const auto answer = QMessageBox::warning(
@@ -627,20 +764,18 @@ void MainWindow::onRadioState(const RadioState &s)
 {
     for (int i = 0; i < 2; ++i) {
         const VfoState &v = s.vfo[i];
-        m_vfoLabel[i]->setVisible(v.hz > 0);
-        QString text = QStringLiteral("<span style='color:%1'>VFO %2</span> &nbsp;<b style='font-size:18pt'>%3.%4.%5</b>"
-                                      " &nbsp;%6").arg(kColors[i].name(), i ? "B" : "A").arg(v.hz / 1000000)
-            .arg(v.hz / 1000 % 1000, 3, 10, QChar('0')).arg(v.hz % 1000, 3, 10, QChar('0'))
-            .arg(RadioState::modeName(v.mode));
-        if (v.rit) text += QStringLiteral(" &nbsp;RIT %1%2").arg(v.ritHz >= 0 ? "+" : "").arg(v.ritHz);
-        if (v.bandwidthHz) text += QStringLiteral(" &nbsp;%1 Hz").arg(v.bandwidthHz);
-        if (v.dbm && (i == 0 || s.subOn)) text += QStringLiteral(" &nbsp;<b>%1</b>").arg(RadioState::sUnits(*v.dbm));
-        m_vfoLabel[i]->setText(text);
-        m_vfoLabel[i]->setToolTip(tr("Filter pitch as sent by the K4: %1").arg(m_cat.rawFilterReplies()));
+        m_vfo[i]->setState(v, !s.transmitting && (i == 0 || s.subOn));
+        m_vfo[i]->setToolTip(v.hz ? tr("Wheel over a digit tunes it. Click to choose the VFO for the band buttons.\n"
+                                       "Filter pitch as sent by the K4: %1").arg(m_cat.rawFilterReplies()) : QString());
+        if (const int band = bandOf(v.hz); band >= 0) m_bandHz[i][band] = v.hz;
         m_pan[i]->setVfo(v.rxHz(), s.passband(i));
         if (v.dbm && !s.transmitting && (i == 0 || s.subOn)) m_pan[i]->calibrate(*v.dbm);
     }
-    m_txLabel->setVisible(s.transmitting);
+    selectVfo(m_activeVfo);
+    m_sub->setChecked(s.subShown());
+    // Always there, so that nothing moves when it lights.
+    m_txLabel->setStyleSheet(s.transmitting ? "background:#c62839;color:white;font-weight:bold;border-radius:6px;padding:4px 10px"
+                                            : "background:#131e32;color:#55647e;font-weight:bold;border-radius:6px;padding:4px 10px");
     for (int i = 0; i < 2; ++i)         // somewhere sensible to start without CAT
         if (!m_listenHz[i] && s.vfo[i].hz) m_listenHz[i] = s.vfo[i].rxHz();
     if (followsRadio()) applyAudio();
@@ -682,6 +817,17 @@ void MainWindow::applyAnalysis()
                                          r = m_speed->currentData().toInt()] { e->configure(n, r); });
 }
 
+void MainWindow::passwordLoaded(const QString &password)
+{
+    if (m_password->text().isEmpty()) m_password->setText(password);
+    if (!m_connectAtStart || m_iqState != IqClient::State::Stopped) return;
+    m_connectAtStart = false;
+    if (m_password->text().isEmpty())
+        statusBar()->showMessage(tr("Not connected at start: the password is not saved. Connect once to save it."), 8000);
+    else
+        beginConnection();
+}
+
 #ifdef HAVE_KEYCHAIN
 void MainWindow::loadPassword()
 {
@@ -689,7 +835,7 @@ void MainWindow::loadPassword()
     auto *job = new QKeychain::ReadPasswordJob("com.aa5sh.shk4iq", this);
     job->setKey(m_host->text());
     connect(job, &QKeychain::Job::finished, this, [this, job] {
-        if (!job->error() && m_password->text().isEmpty()) m_password->setText(job->textData());
+        passwordLoaded(job->error() ? QString() : job->textData());
     });
     job->start();
 }
@@ -706,6 +852,10 @@ void MainWindow::storePassword()
     job->start();
 }
 #else
-void MainWindow::loadPassword() {}
+// Without a keychain the password can come from the environment.
+void MainWindow::loadPassword()
+{
+    QTimer::singleShot(0, this, [this] { passwordLoaded(qEnvironmentVariable("K4IQ_PASSWORD")); });
+}
 void MainWindow::storePassword() {}
 #endif

@@ -36,8 +36,8 @@ std::optional<std::pair<int, int>> RadioState::passband(int i) const
 
 bool RadioState::apply(const QByteArray &r)
 {
-    // <letters>[$]<value>, where $ selects VFO B / SUB.
-    qsizetype n = 0;
+    // [#]<letters>[$]<value>, where $ selects VFO B / SUB.
+    qsizetype n = r.startsWith('#');
     while (n < r.size() && r[n] >= 'A' && r[n] <= 'Z') ++n;
     const QByteArray cmd = r.left(n);
     const int sub = n < r.size() && r[n] == '$';
@@ -60,6 +60,13 @@ bool RadioState::apply(const QByteArray &r)
     else if (cmd == "CW") cwPitchHz = int(value) * 10;
     else if (cmd == "SMH") v.dbm = int(value);
     else if (cmd == "SB") subOn = value != 0;
+    else if (cmd == "#DPM") panadapters = int(value);
+    else if (cmd == "VT") {             // the step as a power of ten, then the mode it is for
+        const int power = arg.isEmpty() ? -1 : arg[0] - '0';
+        if (power < 0 || power > 5) return false;
+        v.stepHz = 1;
+        for (int i = 0; i < power; ++i) v.stepHz *= 10;
+    }
     else if (cmd == "TQ") transmitting = value != 0;
     else return false;
     return true;
@@ -133,7 +140,7 @@ void CatClient::poll()
     if (m_awaiting && m_sincePoll.elapsed() < 1000) return;
     QByteArray q = "FA;FB;";
     if (m_tick++ % 5 == 0)
-        q += "SB;MD;MD$;BW;BW$;IS;IS$;CW;";
+        q += "SB;#DPM;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;";
     q += "RT;RO;SMH;";
     if (m_state.subOn) q += "RT$;RO$;SMH$;";
     q += "TQ;";                 // its reply marks the end of the batch
@@ -164,6 +171,13 @@ bool CatClient::tune(int i, qint64 hz)
 {
     if (!m_online || m_state.transmitting || hz < 100000 || hz > 54000000) return false;
     m_socket.write((i ? "FB" : "FA") + QByteArray::number(hz).rightJustified(11, '0') + ';');
+    return true;
+}
+
+bool CatClient::showSub(bool on)
+{
+    if (!m_online || m_state.transmitting) return false;
+    m_socket.write(on ? "SB1;#DPM2;SB;#DPM;" : "SB0;#DPM0;SB;#DPM;");
     return true;
 }
 

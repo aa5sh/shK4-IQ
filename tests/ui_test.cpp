@@ -3,7 +3,9 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include "ui/Bands.h"
 #include "ui/PanadapterWidget.h"
+#include "ui/VfoPanel.h"
 #include <QSignalSpy>
 #include <QTest>
 #include <QWheelEvent>
@@ -27,9 +29,10 @@ class UiTest : public QObject {
         QTest::mouseDClick(&w, Qt::LeftButton, {}, {x, 100});
         return s.isEmpty() ? -1 : s[0][0].toLongLong();
     }
-    static void wheel(PanadapterWidget &w, int x, int dy)
+    static void wheel(PanadapterWidget &w, int x, int dy, Qt::KeyboardModifiers keys = Qt::ControlModifier,
+                      Qt::ScrollPhase phase = Qt::NoScrollPhase)
     {
-        QWheelEvent e({double(x), 100}, w.mapToGlobal(QPointF(x, 100)), {}, {0, dy}, {}, {}, Qt::NoScrollPhase, false);
+        QWheelEvent e({double(x), 100}, w.mapToGlobal(QPointF(x, 100)), {}, {0, dy}, {}, keys, phase, false);
         QApplication::sendEvent(&w, &e);
     }
 private slots:
@@ -149,6 +152,82 @@ private slots:
         for (int i = int(50 * dpr); i < int(1040 * dpr); ++i)
             if (qGray(img.pixel(i, y)) > best) best = qGray(img.pixel(i, y)), x = i;
         QVERIFY2(std::abs(x / dpr - kPeakX) <= 1.5, qPrintable(QString::number(x / dpr)));
+    }
+    void plainWheelStepsAndTheViewFollows()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);
+        w.show();
+        w.addRow(row(14080000));
+        QSignalSpy s(&w, &PanadapterWidget::stepRequested);
+        wheel(w, 646, 60, {});
+        QCOMPARE(s.size(), 0);
+        wheel(w, 646, 60, {});
+        wheel(w, 646, -240, {});
+        wheel(w, 646, 1200, {}, Qt::ScrollMomentum);
+        QCOMPARE(s.size(), 2);
+        QCOMPARE(s[0][0].toInt(), 1);
+        QCOMPARE(s[1][0].toInt(), -2);
+        QCOMPARE(doubleClick(w, 646), 14099200);        // and did not zoom
+        for (int i = 0; i < 10; ++i) wheel(w, 546, 120);
+        w.setVfo(14080000, {});
+        QCOMPARE(doubleClick(w, 546), 14080000);
+        w.setVfo(14100000, {});                         // turned out of view
+        QCOMPARE(doubleClick(w, 546), 14100000);
+    }
+    static void turn(VfoPanel &w, int power, int dy, Qt::ScrollPhase phase = Qt::NoScrollPhase, bool inverted = false)
+    {
+        const QPointF p = w.digitRect(power).center();
+        QWheelEvent e(p, w.mapToGlobal(p), {}, {0, dy}, {}, {}, phase, inverted);
+        QApplication::sendEvent(&w, &e);
+    }
+    void wheelTurnsTheDigitUnderIt()
+    {
+        VfoPanel w("A", Qt::green);
+        w.resize(400, 112);
+        QSignalSpy s(&w, &VfoPanel::tuneRequested);
+        turn(w, 3, 120);
+        QCOMPARE(s.size(), 0);                  // no radio
+        VfoState v;
+        v.hz = 7034500;
+        w.setState(v, true);
+        turn(w, 3, 120);
+        QCOMPARE(s.takeFirst()[0].toLongLong(), 7035500);
+        // Quick turns add up although the radio has not answered, in few commands.
+        for (int i = 0; i < 10; ++i) turn(w, 2, 120);
+        QCOMPARE(w.shownHz(), 7036500);
+        w.setState(v, true);                    // a late report must not undo them
+        QCOMPARE(w.shownHz(), 7036500);
+        QTRY_COMPARE(s.size(), 1);
+        QCOMPARE(s.takeFirst()[0].toLongLong(), 7036500);
+        v.hz = 7036500;
+        w.setState(v, true);
+        // Carries, part steps, "natural" scrolling and coasting
+        turn(w, 4, -120);
+        QCOMPARE(w.shownHz(), 7026500);
+        turn(w, 4, -60);
+        QCOMPARE(w.shownHz(), 7026500);
+        turn(w, 4, -60);
+        QCOMPARE(w.shownHz(), 7016500);
+        turn(w, 4, -120, Qt::NoScrollPhase, true);
+        QCOMPARE(w.shownHz(), 7026500);
+        turn(w, 4, 1200, Qt::ScrollMomentum);
+        QCOMPARE(w.shownHz(), 7026500);
+        turn(w, 7, 1200);                       // beyond the K4's range
+        QCOMPARE(w.shownHz(), 7026500);
+        // A radio that never goes there is believed in the end.
+        QTRY_COMPARE_WITH_TIMEOUT(w.shownHz(), 7036500, 3000);
+        turn(w, 0, 120);
+        w.cancelTuning();
+        QCOMPARE(w.shownHz(), 7036500);
+    }
+    void bandsHoldTheirStartingPoints()
+    {
+        for (int i = 0; i < kBandCount; ++i) {
+            QCOMPARE(bandOf(kBands[i].cw), i);
+            QCOMPARE(bandOf(kBands[i].voice), i);
+        }
+        QCOMPARE(bandOf(9000000), -1);
     }
 };
 QTEST_MAIN(UiTest)

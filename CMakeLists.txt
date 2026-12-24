@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.7.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.8.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -106,6 +106,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
   src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
+  src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/Bands.h
   ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
 if(Qt6Keychain_FOUND)
@@ -148,8 +149,17 @@ if(BUILD_TESTING)
   add_test(NAME cw_test COMMAND cw_test)
 
   add_executable(ui_test tests/ui_test.cpp src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
-    src/ui/SpotDialog.cpp src/ui/SpotDialog.h)
+    src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)
   target_link_libraries(ui_test PRIVATE k4core Qt6::Widgets Qt6::Test)
   add_test(NAME ui_test COMMAND ui_test)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+
+  add_executable(window_test tests/window_test.cpp src/ui/MainWindow.cpp src/ui/MainWindow.h
+    src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h
+    src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)
+  target_link_libraries(window_test PRIVATE k4core Qt6::Widgets Qt6::Test)
+  target_compile_definitions(window_test PRIVATE
+    PYTHON="${Python3_EXECUTABLE}" K4SIM="${PROJECT_SOURCE_DIR}/tools/k4sim.py")
+  add_test(NAME window_test COMMAND window_test)
+  set_tests_properties(window_test PROPERTIES TIMEOUT 60 ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endif()

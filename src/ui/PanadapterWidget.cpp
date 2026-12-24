@@ -52,6 +52,7 @@ double niceStep(double raw)
 PanadapterWidget::PanadapterWidget(const QString &name, QColor color, QWidget *parent)
     : QWidget(parent), m_name(name), m_idleText(tr("Not connected")), m_color(color)
 {
+    setObjectName(name);
     setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setCursor(Qt::CrossCursor);
@@ -121,7 +122,11 @@ void PanadapterWidget::setDisplay(const DisplaySettings &s)
 void PanadapterWidget::setVfo(qint64 hz, std::optional<std::pair<int, int>> passband)
 {
     if (Marker m{hz, passband}; !(m == m_vfo)) {
+        // Zoomed in, the view goes along when the VFO is turned out of it.
+        auto inView = [this](qint64 f) { return f > m_viewLow && f < m_viewLow + m_viewSpan; };
+        const bool left = !m_fullSpan && hz != m_vfo.hz && inView(m_vfo.hz) && !inView(hz);
         m_vfo = m;
+        if (left) setView(double(hz) - m_viewSpan / 2, m_viewSpan);
         update();
     }
 }
@@ -441,18 +446,41 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
     }
 }
 
-void PanadapterWidget::wheelEvent(QWheelEvent *e)
+void PanadapterWidget::zoom(double x, double factor)
 {
     if (!m_row) return;
-    const QPoint d = e->angleDelta();
-    if (std::abs(d.x()) > std::abs(d.y())) {
-        setView(m_viewLow - m_viewSpan * d.x() / 1200., m_viewSpan);
-    } else if (d.y()) {
-        const double at = hzAt(e->position().x()), k = std::pow(.85, d.y() / 120.);
-        const double span = std::clamp(m_viewSpan * k, kMinSpan, double(m_row->rate));
-        setView(at - (at - m_viewLow) * span / m_viewSpan, span);
+    const double at = hzAt(x), span = std::clamp(m_viewSpan * factor, kMinSpan, double(m_row->rate));
+    setView(at - (at - m_viewLow) * span / m_viewSpan, span);
+}
+
+bool PanadapterWidget::event(QEvent *e)
+{
+    if (e->type() == QEvent::NativeGesture) {
+        const auto *g = static_cast<QNativeGestureEvent *>(e);
+        if (g->gestureType() == Qt::ZoomNativeGesture) {
+            zoom(g->position().x(), 1 / std::clamp(1 + g->value(), .5, 2.));
+            return true;
+        }
     }
+    return QWidget::event(e);
+}
+
+void PanadapterWidget::wheelEvent(QWheelEvent *e)
+{
     e->accept();
+    if (!m_row) return;
+    const QPoint d = e->angleDelta();
+    if (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) {
+        zoom(e->position().x(), std::pow(.85, d.y() / 120.));
+    } else if (std::abs(d.x()) > std::abs(d.y())) {
+        setView(m_viewLow - m_viewSpan * d.x() / 1200., m_viewSpan);
+    } else if (e->phase() != Qt::ScrollMomentum) {      // coasting must not turn the radio
+        if (e->phase() == Qt::ScrollBegin) m_wheel = 0;
+        m_wheel += e->inverted() ? -d.y() : d.y();
+        const int steps = m_wheel / 120;
+        m_wheel -= steps * 120;
+        if (steps) emit stepRequested(steps);
+    }
 }
 
 void PanadapterWidget::mousePressEvent(QMouseEvent *e)
