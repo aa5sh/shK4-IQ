@@ -20,7 +20,7 @@ You need:
 
 - a K4 with [K4-IQ](https://github.com/worldwidedx/K4-IQ) installed. Its own README says which radios it supports.
 - an Apple silicon Mac with macOS 13.3 or later (version 0.14.0 needs 27.2), or a 64-bit Windows 10 or 11 PC, on the
-  same network as the radio, preferably both by cable. The Windows version is new and has not been used with a radio yet.
+  same network as the radio, preferably both by cable. The Windows version is new and less tested.
 
 **1. Get the app.** If there is a disk image under [Releases](https://github.com/aa5sh/shK4-IQ/releases), open it and drag
 shK4-IQ to Applications. On Windows, unpack the zip file and run `shK4-IQ.exe` in it. It is not signed, so Windows may

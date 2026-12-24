@@ -197,6 +197,9 @@ void VfoPanel::paintEvent(QPaintEvent *)
 
     // Digits
     QFont big = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+#ifdef Q_OS_WIN
+    big.setFamily("Consolas");          // instead of the thin Courier New
+#endif
     big.setPixelSize(34);
     p.setFont(big);
     const qint64 hz = shownHz();
