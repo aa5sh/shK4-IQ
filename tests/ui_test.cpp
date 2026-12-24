@@ -6,6 +6,8 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include "net/Bands.h"
+#include "net/BandPlan.h"
+#include "net/Bands.h"
 #include "ui/PanadapterWidget.h"
 #include "ui/VfoPanel.h"
 #include <QSignalSpy>
@@ -62,6 +64,45 @@ private slots:
         QCOMPARE(doubleClick(w, 646), 14099200);
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
+    }
+    void bandPlanFitsTheBands()
+    {
+        qint64 last = 0;
+        QList<qint64> covered(kBandCount);
+        for (const PlanSegment &s : kBandPlan) {
+            QVERIFY(s.low >= last && s.high > s.low);
+            last = s.high;
+            const int band = bandOf(s.low);
+            QVERIFY(band >= 0 && bandOf(s.high) == band);
+            covered[band] += s.high - s.low;
+        }
+        for (int i = 0; i < kBandCount; ++i)            // 60 m is channels
+            QCOMPARE(covered[i], QLatin1String(kBands[i].name) == QLatin1String("60") ? 4 * 2800 + 15000 : kBands[i].high - kBands[i].low);
+    }
+    void showsTheBandPlan()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);            // 192 Hz per pixel, from x = 46
+        w.show();
+        w.addRow(row(14080000));
+        const auto strip = [&w](qint64 center, qint64 hz) {     // the lower edge, clear of the names
+            const int trace = (400 - 28 - 34) * 2 / 5;
+            const QImage i = w.grab().toImage();
+            const double k = i.width() / 1054.;
+            return i.pixelColor(int((546 + double(hz - center) / 192) * k), int((28 + trace + 20 + 11) * k));
+        };
+        DisplaySettings d;
+        d.bandPlan = true;
+        w.setDisplay(d);
+        const QColor cw = strip(14080000, 14040000), digital = strip(14080000, 14090000), phone = strip(14080000, 14165000);
+        QVERIFY(cw != digital && digital != phone && phone != cw);
+        QCOMPARE(strip(14080000, 14069000), cw);
+        QCOMPARE(strip(14080000, 14071000), digital);
+        QCOMPARE(strip(14080000, 14149000), cw);
+        QCOMPARE(strip(14080000, 14151000), phone);
+        QVERIFY(strip(14080000, 13995000) != cw);               // outside the band there is none
+        QCOMPARE(strip(14080000, 13995000), strip(14080000, 13990000));
+        QCOMPARE(doubleClick(w, 646), 14099200);                // tuning is as before
     }
     void warnsOfOverload()
     {

@@ -1,4 +1,5 @@
 #include "ui/PanadapterWidget.h"
+#include "net/BandPlan.h"
 #include "dsp/SnapToSignal.h"
 #include <QMap>
 #include <QGuiApplication>
@@ -12,7 +13,7 @@
 #include <cmath>
 
 namespace {
-constexpr int kLeft = 46, kTop = 28, kAxis = 20, kRight = 8;
+constexpr int kLeft = 46, kTop = 28, kAxis = 20, kPlan = 14, kRight = 8;
 constexpr double kMinSpan = 2000;
 constexpr size_t kMaxHistoryBins = 8192, kMaxHistoryRows = 1600;
 const QColor kBackground(9, 14, 24), kPlot(5, 9, 17), kGrid(255, 255, 255, 24), kText(150, 168, 190);
@@ -92,15 +93,20 @@ PanadapterWidget::PanadapterWidget(const QString &name, QColor color, QWidget *p
     setCursor(Qt::CrossCursor);
 }
 
+int PanadapterWidget::axisHeight() const
+{
+    return kAxis + (m_display.bandPlan ? kPlan : 0);
+}
+
 QRect PanadapterWidget::traceRect() const
 {
-    const int body = height() - kTop - kAxis;
+    const int body = height() - kTop - axisHeight();
     return {kLeft, kTop, std::max(1, width() - kLeft - kRight), std::max(1, body * 2 / 5)};
 }
 QRect PanadapterWidget::waterfallRect() const
 {
     const QRect t = traceRect();
-    const int y = t.bottom() + 1 + kAxis;
+    const int y = t.bottom() + 1 + axisHeight();
     return {t.left(), y, t.width(), std::max(1, height() - y - 4)};
 }
 double PanadapterWidget::hzAt(double x) const
@@ -446,6 +452,8 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
                            QString::number(hz / 1e6, 'f', decimals));
         }
 
+        if (m_display.bandPlan) drawBandPlan(p);
+
         // Peak of the bins under each device pixel; interpolated when zoomed in.
         const double edge = m_row->lowEdgeHz(), bin = m_row->binHz();
         const int n = int(m_average.size()), px = std::max(2, int(trace.width() * devicePixelRatioF()));
@@ -544,6 +552,27 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         p.setPen(QColor(225, 233, 243));
         p.drawText(trace, Qt::AlignCenter, m_idleText);
     }
+}
+
+void PanadapterWidget::drawBandPlan(QPainter &p) const
+{
+    static const QColor colors[] = {{38, 104, 168}, {132, 78, 168}, {44, 122, 84}, {150, 108, 36}, {74, 88, 110}};
+    const QString names[] = {tr("CW"), tr("Digital"), tr("Phone"), tr("Beacons"), tr("All modes")};
+    const QRectF strip(traceRect().left(), traceRect().bottom() + 1 + kAxis, traceRect().width(), kPlan - 2);
+    p.save();
+    QFont tiny = font();
+    tiny.setPointSizeF(font().pointSizeF() * .75);
+    p.setFont(tiny);
+    for (const PlanSegment &s : kBandPlan) {
+        const double a = std::max(strip.left(), xAt(double(s.low))), b = std::min(strip.right(), xAt(double(s.high)));
+        if (b <= a) continue;
+        const QRectF part(a, strip.top(), std::max(1., b - a - 1), strip.height());     // a gap between neighbors
+        p.fillRect(part, colors[int(s.use)]);
+        p.setPen(QColor(235, 241, 248));
+        if (p.fontMetrics().horizontalAdvance(names[int(s.use)]) + 8 <= part.width())
+            p.drawText(part, Qt::AlignCenter, names[int(s.use)]);
+    }
+    p.restore();
 }
 
 void PanadapterWidget::setNotches(const std::vector<Notch> &notches)

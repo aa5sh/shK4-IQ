@@ -76,6 +76,9 @@ tune to it.
   in the span. On the K4, under **Fn → IQ**, set **Sample format** to **24 bit** and tap **Apply**. That leaves 18 dB more
   room and takes 9.2 instead of 6.1 Mbps per receiver at 192 kS/s. **16-bit gain** at **Low** also works, without the
   extra traffic.
+- The strip under the frequencies shows where CW, digital modes and phone are found in the US. Phone starts where the
+  FCC's rules let it; the digital segments follow the ARRL band plan and the usual FT8 and FT4 frequencies. It shows how
+  the bands are used, not what your license allows. **Band plan (US)** under **Display** turns it off.
 - **Display** has the waterfall colors, FFT size, speed and levels.
 - **Full screen** (⌃⌘F, or the green button) leaves just the VFOs and the spectrum. **Controls** (⇧⌘C) brings the band
   buttons, audio strip and status bar back, or hides them in a window too.

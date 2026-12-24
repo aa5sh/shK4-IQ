@@ -22,6 +22,7 @@ struct DisplaySettings {
     int rangeDb = 60;
     int averaging = 60;         // trace smoothing, 0..95 %
     int theme = 0;              // waterfall colors, see themes()
+    bool bandPlan = false;      // a strip under the frequencies, see kBandPlan
 };
 
 // Spectrum trace above a waterfall for one receiver.
@@ -105,6 +106,8 @@ private:
     std::optional<qint64> spotAt(QPointF at) const;
     QRect traceRect() const;
     QRect waterfallRect() const;
+    int axisHeight() const;             // between them: the frequencies, and the band plan
+    void drawBandPlan(QPainter &p) const;
     double hzAt(double x) const;
     double xAt(double hz) const;
     void setView(double low, double span);

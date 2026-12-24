@@ -99,7 +99,7 @@ add_library(k4core STATIC
   src/net/CatClient.cpp src/net/CatClient.h
   src/net/IqRecording.cpp src/net/IqRecording.h
   src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
-  src/net/OwnReports.cpp src/net/OwnReports.h src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h
+  src/net/OwnReports.cpp src/net/OwnReports.h src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h src/net/BandPlan.h
   src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
   src/log/Countries.cpp src/log/Countries.h src/log/LogBook.cpp src/log/LogBook.h
   src/dsp/Fft.h

@@ -29,7 +29,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Snap to signal (S):** a click near a CW signal lands exactly on it
 - [x] **Drag the filter edges (M)** to change the K4's width and shift
 - [x] **Mode, A/B, split and RIT controls (M)**
-- [ ] **Band plan strip (S)** under the frequency scale: CW, digital and voice segments
+- [x] **Band plan strip (S)** under the frequency scale: CW, digital and voice segments
 - [ ] **Peak hold and time marks on the waterfall (S)**
 
 ## 3. Better listening

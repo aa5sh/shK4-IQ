@@ -479,8 +479,13 @@ void MainWindow::buildDisplay()
     m_snap->setToolTip(tr("Tune exactly to the CW, SSB or AM signal that is clicked. The dotted line shows where that is.\n"
                           "Hold Option (Alt) to tune where the pointer is instead."));
     connect(m_snap, &QCheckBox::toggled, this, &MainWindow::applyAudio);
+    m_plan = new QCheckBox(tr("Band plan (US)"));
+    m_plan->setToolTip(tr("A strip under the frequencies with the CW, digital and phone segments.\n"
+                          "It shows how the bands are used, not what your license allows."));
+    connect(m_plan, &QCheckBox::toggled, this, &MainWindow::applyDisplay);
     auto *form = new QFormLayout(m_display);
     form->addRow(QString(), m_snap);
+    form->addRow(QString(), m_plan);
     form->addRow(tr("Waterfall colors"), m_theme);
     form->addRow(tr("FFT size"), m_fftSize);
     form->addRow(tr("Speed"), m_speed);
@@ -1372,6 +1377,7 @@ void MainWindow::loadSettings()
     m_floor->setValue(s.value("floor", -110).toInt());
     m_range->setValue(s.value("range", 60).toInt());
     m_theme->setCurrentIndex(std::max(0, m_theme->findData(s.value("theme"))));
+    m_plan->setChecked(s.value("bandPlan", true).toBool());
     m_snap->setChecked(s.value("snap", true).toBool());
     m_showControls[0] = s.value("showControls", true).toBool();
     m_showControls[1] = s.value("showControlsFullScreen", false).toBool();
@@ -1439,6 +1445,7 @@ void MainWindow::saveSettings()
     s.setValue("floor", m_floor->value());
     s.setValue("range", m_range->value());
     s.setValue("theme", m_theme->currentData());
+    s.setValue("bandPlan", m_plan->isChecked());
     s.setValue("snap", m_snap->isChecked());
     s.setValue("showControls", m_showControls[0]);
     s.setValue("showControlsFullScreen", m_showControls[1]);
@@ -1612,7 +1619,7 @@ void MainWindow::applyDisplay()
 {
     m_floor->setEnabled(!m_autoFloor->isChecked());
     const DisplaySettings d{m_autoFloor->isChecked(), m_floor->value(), m_range->value(), m_average->value(),
-                            m_theme->currentIndex()};
+                            m_theme->currentIndex(), m_plan->isChecked()};
     for (auto *p : m_pan) p->setDisplay(d);
 }
 
