@@ -232,10 +232,11 @@ void PanadapterWidget::drawMarker(QPainter &p, const Marker &m, QColor line, QCo
     p.restore();
 }
 
-void PanadapterWidget::setTransmit(qint64 hz)
+void PanadapterWidget::setTransmit(qint64 hz, std::optional<std::pair<int, int>> passband)
 {
-    if (hz == m_txHz) return;
-    m_txHz = hz;
+    const Marker m{hz, passband};
+    if (m == m_tx) return;
+    m_tx = m;
     update();
 }
 
@@ -462,6 +463,8 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         p.setRenderHint(QPainter::Antialiasing, false);
 
         drawTones(p);
+        // Where this receiver is tuned to it as well, its own shading is enough.
+        if (m_tx.hz != m_vfo.hz) drawMarker(p, m_tx, Qt::transparent, QColor(255, 90, 110, 60));
         drawMarker(p, m_vfo, QColor(255, 90, 110), QColor(255, 255, 255, 40));
         if (m_handles && m_vfo.hz && m_vfo.passband) {
             const double a = xAt(double(m_vfo.hz + m_vfo.passband->first)), b = xAt(double(m_vfo.hz + m_vfo.passband->second));
@@ -477,7 +480,7 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         drawMarker(p, m_listening, QColor(255, 226, 110), QColor(255, 226, 110, 45));
         p.setFont(small);
         drawSpots(p);
-        if (const double x = xAt(double(m_txHz)); m_txHz && x > trace.left() && x < trace.right()) {
+        if (const double x = xAt(double(m_tx.hz)); m_tx.hz && x > trace.left() && x < trace.right()) {
             const QColor red(255, 90, 110);
             p.setPen(QPen(red, 1.5, Qt::DashLine));
             p.drawLine(QPointF(x, trace.top()), QPointF(x, fall.bottom()));

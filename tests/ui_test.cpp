@@ -63,6 +63,27 @@ private slots:
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
     }
+    void transmitFilterIsShaded()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);
+        w.show();
+        w.addRow(row(14080000));
+        const auto redness = [&w](int x) {
+            const QImage i = w.grab().toImage();
+            const QColor c = i.pixelColor(QPoint(x, 100) * i.devicePixelRatio());
+            return c.red() - c.blue();
+        };
+        w.setVfo(14080000, std::pair{0, 9600});
+        const int plain = redness(671), own = redness(571);
+        w.setTransmit(14099200, std::pair{0, 9600});            // x = 646 to 696
+        QVERIFY(redness(671) > plain + 20);
+        QCOMPARE(redness(571), own);
+        QCOMPARE(redness(720), plain);
+        w.setTransmit(14080000, std::pair{0, 9600});            // the same place: not shaded twice
+        QCOMPARE(redness(571), own);
+        QCOMPARE(redness(671), plain);
+    }
     void filterEdgesDrag()
     {
         PanadapterWidget w("MAIN", Qt::green);

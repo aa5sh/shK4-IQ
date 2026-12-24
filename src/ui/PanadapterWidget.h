@@ -39,8 +39,9 @@ public:
     void setFilterHandles(bool on, bool symmetric);
     // A second marker for what the PC is listening to, when that is not the VFO.
     void setListening(qint64 hz, std::optional<std::pair<int, int>> passband);
-    // Where the radio would transmit, when that is not the VFO shown. 0: no mark.
-    void setTransmit(qint64 hz);
+    // Where the radio would transmit, in split or with XIT, and the filter of the
+    // VFO it does so with. 0: no mark.
+    void setTransmit(qint64 hz, std::optional<std::pair<int, int>> passband);
     // The user's notches, the automatic ones and the CW peak filter (0: off).
     void setNotches(const std::vector<Notch> &notches);
     void setTones(const QList<qint64> &carriers, qint64 peakHz);
@@ -124,10 +125,10 @@ private:
         bool operator==(const Marker &) const = default;
     };
     void drawMarker(QPainter &p, const Marker &m, QColor line, QColor band) const;
-    Marker m_vfo, m_listening;
+    Marker m_vfo, m_listening, m_tx;
     std::vector<Notch> m_notches;
     QList<qint64> m_carriers;
-    qint64 m_peakHz = 0, m_txHz = 0;
+    qint64 m_peakHz = 0;
     QList<SpotLabel> m_spots;
     std::vector<std::pair<QRectF, qint64>> m_spotBoxes;     // as last drawn
     QElapsedTimer m_sinceRow;

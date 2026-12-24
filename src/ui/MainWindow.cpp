@@ -1409,7 +1409,7 @@ void MainWindow::onRadioState(const RadioState &s)
     for (int i = 0; i < 2; ++i) {
         const bool here = !m_playing && i == s.txVfo();
         m_vfo[i]->setTransmit(here && s.split, here && s.xit);
-        m_pan[i]->setTransmit(!m_playing && (s.split || s.xit) ? s.txHz() : 0);
+        m_pan[i]->setTransmit(!m_playing && (s.split || s.xit) ? s.txHz() : 0, s.passband(s.txVfo()));
     }
     selectVfo(m_activeVfo);
     showOffsets();
