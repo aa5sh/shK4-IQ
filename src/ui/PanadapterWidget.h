@@ -41,6 +41,8 @@ public:
     // the K4's filter gives the offset from stream dB to dBm, whatever the
     // K4-IQ gain, preamp or attenuator. The scale then reads in S units.
     void calibrate(int dbm);
+    // The level inside the VFO's filter, once the scale is calibrated.
+    std::optional<int> filterDbm() const;
     std::optional<double> dbmOffset() const { return m_dbmOffset; }
     void setIdleText(const QString &text);
     void showFullSpan();

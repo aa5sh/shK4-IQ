@@ -289,6 +289,13 @@ std::optional<double> PanadapterWidget::filterPowerDb() const
     return 10 * std::log10(sum / 2.0);  // the FFT window spreads power over 2.0 bins
 }
 
+std::optional<int> PanadapterWidget::filterDbm() const
+{
+    const auto power = filterPowerDb();
+    if (!power || !m_dbmOffset) return {};
+    return qRound(*power + *m_dbmOffset);
+}
+
 void PanadapterWidget::calibrate(int dbm)
 {
     const auto power = filterPowerDb();

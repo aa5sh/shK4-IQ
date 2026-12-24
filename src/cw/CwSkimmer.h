@@ -40,6 +40,7 @@ public:
 public slots:
     void configure(const SkimmerSettings &s);
     void process(const IqFramePtr &frame);
+    void restart() { clear(); publish(); }      // the signals now come from elsewhere
 signals:
     void spotsChanged(const QList<CwSpot> &spots);
     void statusChanged(const QString &text);

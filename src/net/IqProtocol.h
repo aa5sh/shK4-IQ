@@ -18,6 +18,7 @@ struct IqFrame {
     quint32 clips = 0;
     bool discontinuity = false;   // samples do not follow the previous frame
     std::vector<std::complex<float>> samples;
+    QByteArray raw;               // header and payload as received, for recording
 };
 using IqFramePtr = std::shared_ptr<const IqFrame>;
 Q_DECLARE_METATYPE(IqFramePtr)
@@ -42,4 +43,6 @@ std::optional<Header> parseHeader(const char *p);
 // Little-endian interleaved I,Q. Scaled so 1.0 is 16-bit full scale at the
 // K4-IQ "Normal" gain, whatever the sample width, so levels stay comparable.
 std::vector<std::complex<float>> decode(int width, const char *p, int bytes);
+// raw is the header with its payload.
+std::shared_ptr<IqFrame> makeFrame(const Header &h, const QByteArray &raw);
 }

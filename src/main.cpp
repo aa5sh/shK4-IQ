@@ -11,7 +11,7 @@ int main(int argc, char **argv)
     QApplication::setOrganizationName("AA5SH");
     QApplication::setOrganizationDomain("aa5sh.com");
     QApplication::setApplicationName("shK4-IQ");
-    QApplication::setApplicationVersion("0.8.0");
+    QApplication::setApplicationVersion("0.9.0");
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
 #endif
@@ -24,6 +24,7 @@ int main(int argc, char **argv)
     args.addOptions({{"connect", "Connect at startup to <host>.", "host"},
                      {"iq-port", "K4-IQ port.", "port", "10484"},
                      {"cat-port", "CAT port.", "port", "9200"},
+                     {"play", "Play a recording instead of connecting.", "file"},
                      {"settings", "Use this settings file instead of the user's.", "file"},
                      {"set", "Preset a saved setting, for example listen=0. Repeatable.", "key=value"},
                      {"grab", "Save a picture of the window to <file>, then quit.", "file"},
@@ -41,6 +42,7 @@ int main(int argc, char **argv)
     if (args.isSet("connect"))
         window.connectTo(args.value("connect"), args.value("iq-port").toInt(), args.value("cat-port").toInt(),
                          qEnvironmentVariable("K4IQ_PASSWORD"));
+    if (args.isSet("play")) window.playFile(args.value("play"));
     if (args.isSet("grab"))
         QTimer::singleShot(args.value("grab-after").toInt(), &window, [&] {
             const bool ok = window.grab().save(args.value("grab"));

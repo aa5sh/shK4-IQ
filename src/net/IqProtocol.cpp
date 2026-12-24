@@ -51,4 +51,20 @@ std::vector<std::complex<float>> decode(int width, const char *p, int bytes)
     }
     return out;
 }
+
+std::shared_ptr<IqFrame> makeFrame(const Header &h, const QByteArray &raw)
+{
+    auto frame = std::make_shared<IqFrame>();
+    frame->channel = h.channel;
+    frame->bits = 8 * h.width;
+    frame->rate = h.rate;
+    frame->centerHz = h.centerHz;
+    frame->sequence = h.sequence;
+    frame->timestampNs = h.timestampNs;
+    frame->clips = h.clips;
+    frame->discontinuity = h.discontinuity;
+    frame->samples = decode(h.width, raw.constData() + kHeaderSize, h.payloadBytes);
+    frame->raw = raw;
+    return frame;
+}
 }

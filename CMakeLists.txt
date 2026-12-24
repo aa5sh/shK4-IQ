@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.8.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,6 +58,7 @@ add_library(k4core STATIC
   src/net/ScramClient.cpp src/net/ScramClient.h
   src/net/IqClient.cpp src/net/IqClient.h
   src/net/CatClient.cpp src/net/CatClient.h
+  src/net/IqRecording.cpp src/net/IqRecording.h
   src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
   src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
   src/dsp/Fft.h
@@ -149,6 +150,10 @@ if(BUILD_TESTING)
   add_executable(cw_test tests/cw_test.cpp)
   target_link_libraries(cw_test PRIVATE k4core Qt6::Test)
   add_test(NAME cw_test COMMAND cw_test)
+
+  add_executable(recording_test tests/recording_test.cpp)
+  target_link_libraries(recording_test PRIVATE k4core Qt6::Test)
+  add_test(NAME recording_test COMMAND recording_test)
 
   add_executable(ui_test tests/ui_test.cpp src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)

@@ -212,26 +212,19 @@ bool IqClient::readFrame()
 {
     if (!m_header) {
         if (m_socket->bytesAvailable() < IqProtocol::kHeaderSize) return false;
-        m_header = IqProtocol::parseHeader(m_socket->read(IqProtocol::kHeaderSize).constData());
+        m_rawHeader = m_socket->read(IqProtocol::kHeaderSize);
+        m_header = IqProtocol::parseHeader(m_rawHeader.constData());
         if (!m_header) {
             retry(tr("Lost sync with the stream"));
             return false;
         }
     }
     if (m_socket->bytesAvailable() < m_header->payloadBytes) return false;
-    const QByteArray payload = m_socket->read(m_header->payloadBytes);
+    const QByteArray raw = m_rawHeader + m_socket->read(m_header->payloadBytes);
     const IqProtocol::Header h = *m_header;
     m_header.reset();
 
-    auto frame = std::make_shared<IqFrame>();
-    frame->channel = h.channel;
-    frame->bits = 8 * h.width;
-    frame->rate = h.rate;
-    frame->centerHz = h.centerHz;
-    frame->sequence = h.sequence;
-    frame->timestampNs = h.timestampNs;
-    frame->clips = h.clips;
-    frame->discontinuity = h.discontinuity;
+    const auto frame = IqProtocol::makeFrame(h, raw);
     auto &last = m_lastSeq[h.channel];
     if (last && h.sequence != *last + 1) {
         frame->discontinuity = true;
@@ -242,8 +235,7 @@ bool IqClient::readFrame()
     }
     last = h.sequence;
     m_clipped += h.clips;
-    m_bytes += quint64(IqProtocol::kHeaderSize + payload.size());
-    frame->samples = IqProtocol::decode(h.width, payload.constData(), int(payload.size()));
+    m_bytes += quint64(raw.size());
     emit frameReceived(frame);
     return true;
 }

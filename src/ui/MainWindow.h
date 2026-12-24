@@ -4,6 +4,7 @@
 #include "dsp/SpectrumEngine.h"
 #include "net/CatClient.h"
 #include "net/IqClient.h"
+#include "net/IqRecording.h"
 #include "ui/PanadapterWidget.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
@@ -32,6 +33,7 @@ public:
     explicit MainWindow(const QString &settingsFile = {});
     ~MainWindow() override;
     // For scripted runs: overrides the saved connection and connects.
+    void playFile(const QString &path);
     void connectTo(const QString &host, int iqPort, int catPort, const QString &password);
 
 protected:
@@ -45,6 +47,21 @@ private:
     QWidget *buildAudioStrip();
     void showSetup();
     void buildMenu();
+    QWidget *buildPlaybackBar();
+    void choosePlayback();
+    void closePlayback(bool reconnect);
+    void leaveRecordedTuning();
+    bool tunePlayback(int channel, qint64 hz);
+    void setPlaybackMode(int mode, int width);
+    void updatePlayback();
+    void showPlaybackMode();
+    int playbackVfo() const;            // the one the mode menu is about
+    void setRecording(bool on);
+    void restartSkimmer();
+    QString recordingFolder() const;
+    // The radio's state: live, or as it was recorded.
+    const RadioState &radio() const { return m_playing ? m_played : m_cat.state(); }
+    bool streaming() const { return m_playing || m_iqState == IqClient::State::Streaming; }
     void applyLayout();
     void selectVfo(int i);
     void goToBand(int band);
@@ -83,6 +100,25 @@ private:
     AudioEngine *m_audio;       // lives on m_worker
     QMediaDevices m_devices;
     CatClient m_cat;
+    IqPlayer *m_player;         // lives on m_worker
+    QThread m_disk;
+    IqRecorder *m_recorder;     // lives on m_disk
+    // In playback: what the radio did, the user's own tuning, and the one in use.
+    RadioState m_recorded, m_played;
+    VfoState m_ownTuning[2];
+    bool m_asRecorded = true;
+    QVariant m_liveMode, m_liveWidth;   // of the menus, to go back to
+    QPushButton *m_asRecordedButton;
+    bool m_playing = false;     // a recording is open, even if paused
+    bool m_paused = false, m_reconnect = false, m_recording = false;
+    // Spots go to the logger only while the skimmer has heard nothing but the radio.
+    bool m_spotsLive = true;
+    int m_skimmerRun = 0;
+    QFrame *m_playbackBar;
+    QPushButton *m_record, *m_playPause;
+    QSlider *m_position;
+    QLabel *m_playedName, *m_time;
+    double m_duration = 0;
     qint64 m_listenHz[2] = {0, 0};      // used when not following the K4
     IqClient::State m_iqState = IqClient::State::Stopped;
     QString m_iqMessage;

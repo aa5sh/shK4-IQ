@@ -4,6 +4,10 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -44,20 +48,22 @@ QPushButton *toggle(const QString &text, const QString &tip)
 }
 const char *kStyle = R"(
 #central { background: #0d1524; }
-#strip { background: #131e32; border: 1px solid #26344d; border-radius: 8px; }
+#strip, #playback { background: #131e32; border: 1px solid #26344d; border-radius: 8px; }
 #central QLabel { color: #e4ebf5; }
 #central QLabel#dim { color: #93a5c1; }
 #central QPushButton { background: #1f2d47; color: #c9d6ea; border: 1px solid #1f2d47; border-radius: 6px; padding: 4px 10px; }
 #central QPushButton:hover { border-color: #46608f; }
 #central QPushButton:focus { border-color: #5d7fbd; }
 #central QPushButton:pressed { background: #2a3a58; }
+#central QPushButton#record:checked { background: #7a1a26; color: #ffd9dc; border-color: #c62839; }
 #central QPushButton:checked { background: #085041; color: #9fe1cb; border-color: #0f6e56; }
 )";
 }
 
 MainWindow::MainWindow(const QString &settingsFile)
     : m_settings(settingsFile.isEmpty() ? new QSettings : new QSettings(settingsFile, QSettings::IniFormat)),
-      m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine)
+      m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine),
+      m_player(new IqPlayer), m_recorder(new IqRecorder)
 {
     setWindowTitle("shK4-IQ");
     m_skimmer = new SkimmerPanel(this);
@@ -75,6 +81,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     column->addWidget(buildHeader());
     m_audioStrip = buildAudioStrip();
     column->addWidget(m_audioStrip);
+    column->addWidget(buildPlaybackBar());
     m_split = new QSplitter(Qt::Vertical);
     m_split->setChildrenCollapsible(false);
     for (int i = 0; i < 2; ++i) {
@@ -82,11 +89,14 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_split->addWidget(m_pan[i]);
         connect(m_pan[i], &PanadapterWidget::tuneRequested, this, [this, i](qint64 hz) { tune(i, hz); });
         connect(m_pan[i], &PanadapterWidget::stepRequested, this, [this, i](int steps) {
-            const VfoState &v = m_cat.state().vfo[i];
+            const VfoState &v = radio().vfo[i];
             if (!v.hz) tune(i, 0);              // says why not
             else m_vfo[i]->nudge(qint64(steps) * (v.stepHz ? v.stepHz : 10));
         });
-        connect(m_pan[i], &PanadapterWidget::clicked, this, [this, i](qint64 hz) { listenAt(i, hz); });
+        connect(m_pan[i], &PanadapterWidget::clicked, this, [this, i](qint64 hz) {
+            if (!m_playing) return listenAt(i, hz);
+            if (tunePlayback(i, hz) && m_listen->currentData().toInt() >= 0) m_listen->setCurrentIndex(m_listen->findData(i));
+        });
     }
     m_pan[1]->hide();           // shown when SUB starts streaming
     column->addWidget(m_split, 1);
@@ -100,6 +110,11 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(m_skimmer, &SkimmerPanel::listenRequested, this, [this](qint64 hz) {
         const int i = receiverFor(hz);
+        if (m_playing && i >= 0 && tunePlayback(i, hz)) {
+            if (m_listen->currentData().toInt() >= 0) m_listen->setCurrentIndex(m_listen->findData(i));
+            if (i == playbackVfo()) setPlaybackMode(3, 500);
+            return;
+        }
         if (i < 0 || m_listen->currentData().toInt() < 0 || followsRadio()) return;
         m_mode->setCurrentIndex(m_mode->findData(3));       // CW
         listenAt(i, hz);
@@ -107,7 +122,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_skimmer, &SkimmerPanel::spotsChanged, this, [this](const QList<CwSpot> &spots) {
         m_heard = spots;
         m_skim->setText(spots.isEmpty() ? tr("CW skimmer") : tr("CW skimmer  %1").arg(spots.size()));
-        m_spots.offer(spots);
+        if (m_spotsLive) m_spots.offer(spots);
         labelSpots();
     });
     m_labelTimer.setInterval(2000);     // cluster spots arrive in bursts
@@ -126,6 +141,51 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_conditioner->moveToThread(&m_worker);
     m_engine->moveToThread(&m_worker);
     m_audio->moveToThread(&m_worker);
+    m_player->moveToThread(&m_worker);
+    m_recorder->moveToThread(&m_disk);
+    connect(&m_worker, &QThread::finished, m_player, &QObject::deleteLater);
+    connect(&m_disk, &QThread::finished, m_recorder, &QObject::deleteLater);
+    connect(m_player, &IqPlayer::frameReceived, m_conditioner, &IqConditioner::process);
+    connect(m_player, &IqPlayer::stateChanged, this, [this](const RadioState &s) {
+        if (!m_playing) return;
+        m_recorded = s;
+        updatePlayback();
+    });
+    connect(m_player, &IqPlayer::opened, this, [this](double duration, const QDateTime &made) {
+        m_duration = duration;
+        m_position->setMaximum(std::max(1, int(duration * 10)));
+        if (made.isValid()) m_playedName->setText(m_playedName->text() + "    " + QLocale().toString(made.toLocalTime(), QLocale::ShortFormat));
+    });
+    connect(m_player, &IqPlayer::failed, this, [this](const QString &message) {
+        closePlayback(true);
+        QMessageBox::warning(this, tr("Playback"), message);
+    });
+    connect(m_player, &IqPlayer::positionChanged, this, [this](double at) {
+        const auto text = [](double s) { return QStringLiteral("%1:%2").arg(int(s) / 60).arg(int(s) % 60, 2, 10, QChar('0')); };
+        m_time->setText(tr("%1 / %2").arg(text(at), text(m_duration)));
+        if (m_position->isSliderDown()) return;
+        const QSignalBlocker quiet(m_position);
+        m_position->setValue(int(at * 10));
+    });
+    connect(m_player, &IqPlayer::playingChanged, this, [this](bool on) {
+        m_paused = !on;
+        m_playPause->setText(on ? tr("Pause") : tr("Play"));
+        refreshPanels();
+    });
+    connect(m_iq, &IqClient::frameReceived, m_recorder, &IqRecorder::process);
+    connect(&m_cat, &CatClient::stateChanged, m_recorder, &IqRecorder::setState);
+    connect(m_recorder, &IqRecorder::progress, this, [this](double seconds, qint64 bytes) {
+        if (m_recording)
+            m_record->setText(tr("● %1:%2  %3").arg(int(seconds) / 60).arg(int(seconds) % 60, 2, 10, QChar('0'))
+                                  .arg(QLocale().formattedDataSize(bytes, 0, QLocale::DataSizeSIFormat)));
+    });
+    connect(m_recorder, &IqRecorder::stopped, this, [this](const QString &path, const QString &problem) {
+        m_recording = false;
+        m_record->setChecked(false);
+        m_record->setText(tr("Record"));
+        if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
+        else QMessageBox::warning(this, tr("Recording"), tr("Recording stopped: %1").arg(problem));
+    });
     connect(&m_worker, &QThread::finished, m_iq, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_engine, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_audio, &QObject::deleteLater);
@@ -145,7 +205,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         applyAudio();
     });
     connect(m_engine, &SpectrumEngine::rowReady, this, [this](const SpectrumRowPtr &row) {
-        if (m_iqState != IqClient::State::Streaming) return;    // late rows after Disconnect
+        if (!streaming()) return;    // late rows after Disconnect
         if (m_pan[row->channel]->isHidden()) {
             m_pan[row->channel]->show();
             m_split->setSizes({10000, 10000});      // share the height equally
@@ -153,6 +213,11 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_pan[row->channel]->addRow(row);
         m_spanCenter[row->channel] = row->centerHz;
         m_spanRate[row->channel] = row->rate;
+        if (m_playing) {
+            // Recorded without CAT: start in the middle.
+            if (m_asRecorded && !m_recorded.vfo[row->channel].hz) leaveRecordedTuning();
+            return;
+        }
         // Retuned to another band while listening on the PC: start at the center.
         qint64 &hz = m_listenHz[row->channel];
         if (std::abs(hz - row->centerHz) > row->rate / 2) {
@@ -172,13 +237,15 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(&m_cat, &CatClient::onlineChanged, this,
             [this](bool, const QString &message) { m_catLabel->setText(message); showConnection(); applyAudio(); });
-    connect(&m_cat, &CatClient::stateChanged, this, &MainWindow::onRadioState);
+    connect(&m_cat, &CatClient::stateChanged, this, [this](const RadioState &s) { if (!m_playing) onRadioState(s); });
     auto *tick = new QTimer(this);
     connect(tick, &QTimer::timeout, this, &MainWindow::refreshPanels);
     tick->start(500);
 
     m_worker.setObjectName("iq");
     m_worker.start();
+    m_disk.setObjectName("recorder");
+    m_disk.start();
     loadSettings();
     applyLayout();
     applyDisplay();
@@ -194,7 +261,12 @@ MainWindow::~MainWindow()
     m_skimmer->disconnect(this);
     m_skimmer->toggleViewAction()->disconnect(m_skimmer);
     m_labelTimer.stop();
+    m_recorder->disconnect(this);
     QMetaObject::invokeMethod(m_iq, &IqClient::stop, Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(m_player, &IqPlayer::close, Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(m_recorder, &IqRecorder::stop, Qt::BlockingQueuedConnection);
+    m_disk.quit();
+    m_disk.wait();
     QMetaObject::invokeMethod(m_audio, &AudioEngine::stop, Qt::BlockingQueuedConnection);
     m_worker.quit();
     m_worker.wait();
@@ -309,6 +381,12 @@ QWidget *MainWindow::buildHeader()
     m_status->setObjectName("dim");
     m_txLabel = new QLabel(tr("TX"));
     m_connect = new QPushButton(tr("Connect"));
+    m_record = toggle(tr("Record"), tr("Save the I/Q from the radio, everything in both spans, to play again later"));
+    m_record->setObjectName("record");
+    auto *play = new QPushButton(tr("Play…"));
+    play->setToolTip(tr("Open a recording and use the app on it as if it were live"));
+    connect(m_record, &QPushButton::clicked, this, &MainWindow::setRecording);
+    connect(play, &QPushButton::clicked, this, &MainWindow::choosePlayback);
     m_skim = toggle(tr("CW skimmer"), tr("Find and decode every CW signal in the span"));
     auto *spots = new QPushButton(tr("Spots…"));
     spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
@@ -329,7 +407,7 @@ QWidget *MainWindow::buildHeader()
     top->addSpacing(8);
     top->addWidget(m_txLabel);
     top->addStretch();
-    for (QWidget *b : std::initializer_list<QWidget *>{m_skim, spots, m_displayButton, setup, controls}) top->addWidget(b);
+    for (QWidget *b : std::initializer_list<QWidget *>{m_record, play, m_skim, spots, m_displayButton, setup, controls}) top->addWidget(b);
     column->addLayout(top);
 
     auto *vfos = new QHBoxLayout;
@@ -359,8 +437,8 @@ QWidget *MainWindow::buildHeader()
     m_sub = toggle(tr("SUB"), tr("Turn the K4's sub receiver on or off, together with its panadapter"));
     bands->addWidget(m_sub);
     connect(m_sub, &QPushButton::clicked, this, [this](bool on) {
-        m_sub->setChecked(m_cat.state().subShown());    // changes when the radio has done it
-        if (!m_cat.showSub(on)) tune(1, 0);             // says why not
+        m_sub->setChecked(radio().subShown());    // changes when the radio has done it
+        if (m_playing || !m_cat.showSub(on)) tune(1, 0);             // says why not
     });
     auto *full = new QPushButton(tr("Full span"));
     full->setToolTip(tr("Undo zooming and panning"));
@@ -432,15 +510,23 @@ QWidget *MainWindow::buildAudioStrip()
     l->addWidget(m_strength);
     l->addStretch();
     for (QWidget *c : std::initializer_list<QWidget *>{m_mode, m_width, m_follow}) l->addWidget(c);
-    connect(m_mode, &QComboBox::currentIndexChanged, this, [this] { fillWidths(); applyAudio(); });
-    for (auto *c : {m_listen, m_width, m_nr}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
+    connect(m_mode, &QComboBox::currentIndexChanged, this, [this] {
+        fillWidths();
+        if (m_playing) setPlaybackMode(m_mode->currentData().toInt(), m_width->currentData().toInt());
+        else applyAudio();
+    });
+    connect(m_width, &QComboBox::currentIndexChanged, this, [this] {
+        if (m_playing) setPlaybackMode(m_mode->currentData().toInt(), m_width->currentData().toInt());
+        else applyAudio();
+    });
+    for (auto *c : {m_listen, m_nr}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
     for (auto *b : {m_nb, m_mute}) connect(b, &QPushButton::toggled, this, &MainWindow::applyAudio);
     for (auto *s : {m_nbLevel, m_strength, m_volume}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyAudio);
     connect(m_wnb, &QPushButton::toggled, this, &MainWindow::applyConditioning);
     connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyConditioning);
     connect(m_follow, &QPushButton::toggled, this, [this](bool on) {
         // Start from where the radio is, so unticking changes nothing audible.
-        const RadioState &r = m_cat.state();
+        const RadioState &r = radio();
         for (int i = 0; i < 2 && !on; ++i)
             if (r.vfo[i].hz) m_listenHz[i] = r.vfo[i].rxHz();
         if (const int i = m_listen->currentData().toInt(); !on && i >= 0 && r.vfo[i].hz) {
@@ -474,6 +560,218 @@ void MainWindow::buildMenu()
     });
 }
 
+QWidget *MainWindow::buildPlaybackBar()
+{
+    auto *outer = new QWidget;
+    auto *margin = new QVBoxLayout(outer);
+    margin->setContentsMargins(10, 0, 10, 0);
+    m_playbackBar = new QFrame;
+    m_playbackBar->setObjectName("playback");
+    margin->addWidget(m_playbackBar);
+    auto *l = new QHBoxLayout(m_playbackBar);
+    l->setContentsMargins(10, 6, 10, 6);
+    m_playPause = new QPushButton(tr("Pause"));
+    m_position = new QSlider(Qt::Horizontal);
+    m_position->setTracking(false);         // moves on release, not all the way there
+    m_time = new QLabel;
+    m_playedName = new QLabel;
+    m_playedName->setObjectName("dim");
+    m_asRecordedButton = toggle(tr("As recorded"), tr("Tune where the radio was at the time. Off as soon as you tune or change mode."));
+    connect(m_asRecordedButton, &QPushButton::clicked, this, [this](bool on) {
+        if (!on) return leaveRecordedTuning();
+        m_asRecorded = true;
+        updatePlayback();
+    });
+    auto *close = new QPushButton(tr("Back to live"));
+    l->addWidget(m_playPause);
+    l->addWidget(m_position, 1);
+    l->addWidget(m_time);
+    l->addSpacing(10);
+    l->addWidget(m_playedName);
+    l->addWidget(m_asRecordedButton);
+    l->addWidget(close);
+    connect(m_playPause, &QPushButton::clicked, this, [this] {
+        QMetaObject::invokeMethod(m_player, m_paused ? &IqPlayer::play : &IqPlayer::pause);
+    });
+    connect(m_position, &QSlider::valueChanged, this, [this](int v) {
+        restartSkimmer();
+        QMetaObject::invokeMethod(m_player, [p = m_player, v] { p->seek(v / 10.); });
+    });
+    connect(close, &QPushButton::clicked, this, [this] { closePlayback(true); });
+    m_playbackBar->hide();
+    return outer;
+}
+
+QString MainWindow::recordingFolder() const
+{
+    const QString standard = QStandardPaths::writableLocation(QStandardPaths::MusicLocation) + "/shK4-IQ";
+    return m_settings->value("recordingFolder", standard).toString();
+}
+
+void MainWindow::setRecording(bool on)
+{
+    if (on == m_recording) return;
+    if (!on) {
+        m_recording = false;
+        QMetaObject::invokeMethod(m_recorder, &IqRecorder::stop);
+        return;
+    }
+    if (m_playing || m_iqState != IqClient::State::Streaming) {
+        m_record->setChecked(false);
+        statusBar()->showMessage(tr("Connect to the radio to record from it"), 4000);
+        return;
+    }
+    const QDir folder(recordingFolder());
+    folder.mkpath(".");
+    const qint64 hz = m_spanCenter[0] ? m_spanCenter[0] : m_spanCenter[1];
+    const QString name = QStringLiteral("%1 %2 MHz.k4iq").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"))
+                             .arg(double(hz) / 1e6, 0, 'f', 3);
+    m_recording = true;
+    m_record->setChecked(true);
+    QMetaObject::invokeMethod(m_recorder, [r = m_recorder, path = folder.filePath(name), s = m_cat.state()] { r->start(path, s); });
+}
+
+void MainWindow::choosePlayback()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Play a recording"), recordingFolder(),
+                                                      tr("I/Q recordings (*.k4iq)"));
+    if (!path.isEmpty()) playFile(path);
+}
+
+void MainWindow::playFile(const QString &path)
+{
+    if (!m_playing) m_reconnect = m_iqState != IqClient::State::Stopped;
+    if (m_reconnect && !m_playing) endConnection();
+    m_connectAtStart = false;
+    if (!m_playing) {
+        m_liveMode = m_mode->currentData();
+        m_liveWidth = m_width->currentData();
+    }
+    m_playing = true;
+    m_paused = false;
+    m_asRecorded = true;
+    m_recorded = m_played = {};
+    for (int i = 0; i < 2; ++i) m_spanCenter[i] = m_spanRate[i] = 0;
+    restartSkimmer();
+    for (auto *p : m_pan) p->clear();
+    m_pan[1]->hide();
+    m_playedName->setText(QFileInfo(path).completeBaseName());
+    m_playbackBar->show();
+    showConnection();
+    onRadioState(m_played);
+    applyAudio();
+    labelSpots();
+    QMetaObject::invokeMethod(m_player, [p = m_player, path] { p->open(path); });
+}
+
+void MainWindow::closePlayback(bool reconnect)
+{
+    if (!m_playing) return;
+    // Blocking, so that everything it sent is on its way before the skimmer restarts.
+    QMetaObject::invokeMethod(m_player, &IqPlayer::close, Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(m_audio, &AudioEngine::stop);
+    m_playing = m_paused = false;
+    m_playbackBar->hide();
+    {
+        const QSignalBlocker a(m_mode), b(m_width);
+        m_mode->setCurrentIndex(std::max(0, m_mode->findData(m_liveMode)));
+        fillWidths();
+        if (const int k = m_width->findData(m_liveWidth); k >= 0) m_width->setCurrentIndex(k);
+    }
+    restartSkimmer();
+    for (auto *p : m_pan) p->clear();
+    onRadioState(m_cat.state());
+    applyAudio();
+    showConnection();
+    if (reconnect && m_reconnect) beginConnection();
+}
+
+int MainWindow::playbackVfo() const
+{
+    const int listening = m_listen->currentData().toInt();
+    return listening >= 0 ? listening : m_activeVfo;
+}
+
+void MainWindow::updatePlayback()
+{
+    m_played = m_recorded;
+    if (!m_played.cwPitchHz) m_played.cwPitchHz = 600;
+    for (int i = 0; i < 2 && !m_asRecorded; ++i) {
+        m_played.vfo[i] = m_ownTuning[i];
+        m_played.vfo[i].stepHz = m_recorded.vfo[i].stepHz;
+        m_played.vfo[i].dbm = m_pan[i]->filterDbm();        // the recorded meter was for elsewhere
+    }
+    m_asRecordedButton->setChecked(m_asRecorded);
+    onRadioState(m_played);
+}
+
+void MainWindow::leaveRecordedTuning()
+{
+    if (!m_asRecorded) return;
+    m_asRecorded = false;
+    for (int i = 0; i < 2; ++i) {
+        VfoState &v = m_ownTuning[i] = m_recorded.vfo[i];
+        v.hz = v.hz ? v.rxHz() : m_spanCenter[i];
+        v.rit = false;
+        if (!v.mode) v.mode = 2;
+        if (!v.bandwidthHz) v.bandwidthHz = 2700;
+        if (!v.pitchHz) v.pitchHz = v.mode == 3 || v.mode == 7 ? 600 : 150 + v.bandwidthHz / 2;
+    }
+    updatePlayback();
+}
+
+bool MainWindow::tunePlayback(int channel, qint64 hz)
+{
+    if (!m_spanRate[channel] || std::abs(hz - m_spanCenter[channel]) >= m_spanRate[channel] / 2) {
+        statusBar()->showMessage(hz ? tr("That is outside what was recorded") : tr("The radio itself does not change during playback"), 5000);
+        return false;
+    }
+    leaveRecordedTuning();
+    m_ownTuning[channel].hz = hz;
+    updatePlayback();
+    return true;
+}
+
+void MainWindow::setPlaybackMode(int mode, int width)
+{
+    leaveRecordedTuning();
+    VfoState &v = m_ownTuning[playbackVfo()];
+    v.mode = mode;
+    v.bandwidthHz = width;
+    v.pitchHz = mode == 3 ? m_played.cwPitchHz : 150 + width / 2;
+    updatePlayback();
+}
+
+void MainWindow::showPlaybackMode()
+{
+    const VfoState &v = m_played.vfo[playbackVfo()];
+    const int shown = v.mode == 6 ? 2 : v.mode == 9 ? 1 : v.mode == 7 ? 3 : v.mode;     // DATA, DATA-R, CW-R
+    const int k = m_mode->findData(shown);
+    if (k < 0 || (k == m_mode->currentIndex() && m_width->currentData().toInt() == v.bandwidthHz)) return;
+    const QSignalBlocker a(m_mode), b(m_width);
+    m_mode->setCurrentIndex(k);
+    fillWidths();
+    int at = m_width->findData(v.bandwidthHz);
+    if (at < 0) {                       // a width of the radio's that the menu lacks
+        at = 0;
+        while (at < m_width->count() && m_width->itemData(at).toInt() < v.bandwidthHz) ++at;
+        m_width->insertItem(at, tr("%1 Hz").arg(v.bandwidthHz), v.bandwidthHz);
+    }
+    m_width->setCurrentIndex(at);
+}
+
+void MainWindow::restartSkimmer()
+{
+    // Its messages arrive in order: once this one comes back, none about the old signals can follow.
+    m_spotsLive = false;
+    const int run = ++m_skimmerRun;
+    CwSkimmer *k = m_skimmer->skimmer();
+    QMetaObject::invokeMethod(k, [this, k, run] {
+        k->restart();
+        QMetaObject::invokeMethod(this, [this, run] { if (run == m_skimmerRun) m_spotsLive = !m_playing; });
+    });
+}
+
 void MainWindow::applyLayout()
 {
     const bool on = m_showControls[isFullScreen()];
@@ -493,13 +791,13 @@ void MainWindow::selectVfo(int i)
 {
     m_activeVfo = i;
     for (int k = 0; k < 2; ++k) m_vfo[k]->setActive(k == i);
-    const int band = bandOf(m_cat.state().vfo[i].hz);
+    const int band = bandOf(radio().vfo[i].hz);
     for (QAbstractButton *b : m_bands->buttons()) b->setChecked(m_bands->id(b) == band);
 }
 
 void MainWindow::goToBand(int band)
 {
-    const VfoState &v = m_cat.state().vfo[m_activeVfo];
+    const VfoState &v = radio().vfo[m_activeVfo];
     const bool here = bandOf(v.hz) == band;
     selectVfo(m_activeVfo);             // lit again when the radio gets there
     if (here) return;
@@ -510,6 +808,11 @@ void MainWindow::goToBand(int band)
 
 void MainWindow::showConnection()
 {
+    if (m_playing) {
+        m_dot->setStyleSheet("background:#5aa9ff;border-radius:5px");
+        m_status->setText(tr("Playing a recording"));
+        return;
+    }
     const bool up = m_iqState == IqClient::State::Streaming, idle = m_iqState == IqClient::State::Stopped;
     const char *color = up && (m_cat.isOnline() || !m_useCat->isChecked()) ? "#5dcaa5" : idle ? "#55647e" : "#ef9f27";
     m_dot->setStyleSheet(QStringLiteral("background:%1;border-radius:5px").arg(color));
@@ -541,7 +844,10 @@ void MainWindow::fillDevices()
     m_device->setCurrentIndex(std::max(0, m_device->findData(chosen)));
 }
 
-bool MainWindow::followsRadio() const { return m_follow->isChecked() && m_cat.isOnline(); }
+bool MainWindow::followsRadio() const
+{
+    return m_playing || (m_follow->isChecked() && m_cat.isOnline());
+}
 
 void MainWindow::showSpots()
 {
@@ -570,7 +876,7 @@ void MainWindow::labelSpots()
     QList<SpotLabel> labels;
     for (const CwSpot &s : m_heard)
         if (s.active || !s.call.isEmpty()) labels.push_back({s.hz, s.call, SkimmerPanel::color(s)});
-    if (m_spots.settings().onSpectrum)
+    if (m_spots.settings().onSpectrum && !m_playing)        // the clusters report today's stations
         for (const ClusterSpot &s : m_spots.recent()) {
             if (receiverFor(s.hz) < 0) continue;
             // Not a second time what is already named there.
@@ -590,8 +896,9 @@ int MainWindow::receiverFor(qint64 hz) const
 
 bool MainWindow::tune(int channel, qint64 hz)
 {
+    if (m_playing) return tunePlayback(channel, hz);
     if (m_cat.tune(channel, hz)) return true;
-    statusBar()->showMessage(m_cat.state().transmitting ? tr("Not tuning while the K4 is transmitting")
+    statusBar()->showMessage(radio().transmitting ? tr("Not tuning while the K4 is transmitting")
                                                             : tr("Tuning needs the CAT connection"), 4000);
     return false;
 }
@@ -617,12 +924,14 @@ void MainWindow::applyAudio()
         if (d.id() == m_device->currentData().toByteArray()) a.device = d;
 
     const bool follow = followsRadio();
-    m_mode->setVisible(!follow);
-    m_width->setVisible(!follow);
+    m_mode->setVisible(m_playing || !follow);
+    m_width->setVisible(m_playing || !follow);
+    m_follow->setVisible(!m_playing);
+    if (m_playing) showPlaybackMode();
     m_nbLevel->setEnabled(a.blanker);
     m_strength->setEnabled(a.nr != NrMethod::Off);
     if (a.channel >= 0) {
-        const RadioState &r = m_cat.state();
+        const RadioState &r = radio();
         const VfoState &v = r.vfo[a.channel];
         Tuning &t = a.tuning;
         t.mode = follow ? v.mode : m_mode->currentData().toInt();
@@ -717,8 +1026,8 @@ void MainWindow::saveSettings()
     s.setValue("widebandBlankerLevel", m_wnbLevel->value());
     s.setValue("listen", m_listen->currentData());
     s.setValue("followRadio", m_follow->isChecked());
-    s.setValue("mode", m_mode->currentData());
-    s.setValue("width", m_width->currentData());
+    s.setValue("mode", m_playing ? m_liveMode : m_mode->currentData());
+    s.setValue("width", m_playing ? m_liveWidth : m_width->currentData());
     s.setValue("nrMethod", m_nr->currentData());
     s.setValue("nrStrength", m_strength->value());
     s.setValue("volumeLevel", m_volume->value());
@@ -769,6 +1078,7 @@ void MainWindow::beginConnection()
         return;
     }
     m_connectAtStart = false;
+    closePlayback(false);
     m_setup->hide();
     saveSettings();
     for (auto *p : m_pan) p->clear();
@@ -782,6 +1092,7 @@ void MainWindow::beginConnection()
 
 void MainWindow::endConnection()
 {
+    setRecording(false);
     QMetaObject::invokeMethod(m_iq, &IqClient::stop);
     m_cat.stop();
 }
@@ -796,8 +1107,8 @@ void MainWindow::onIqState(IqClient::State state, const QString &message)
     for (QWidget *w : std::initializer_list<QWidget *>{m_host, m_iqPort, m_password, m_useCat, m_catPort})
         w->setEnabled(idle);
     if (state != IqClient::State::Streaming) m_streamLabel->clear();
-    if (idle) QMetaObject::invokeMethod(m_audio, &AudioEngine::stop);
-    statusBar()->showMessage(message, state == IqClient::State::Streaming ? 4000 : 0);
+    if (idle && !m_playing) QMetaObject::invokeMethod(m_audio, &AudioEngine::stop);
+    if (!m_playing) statusBar()->showMessage(message, state == IqClient::State::Streaming ? 4000 : 0);
     refreshPanels();
 }
 
@@ -828,16 +1139,16 @@ void MainWindow::onRadioState(const RadioState &s)
         m_vfo[i]->setState(v, !s.transmitting && (i == 0 || s.subOn));
         m_vfo[i]->setToolTip(v.hz ? tr("Wheel over a digit tunes it. Click to choose the VFO for the band buttons.\n"
                                        "Filter pitch as sent by the K4: %1").arg(m_cat.rawFilterReplies()) : QString());
-        if (const int band = bandOf(v.hz); band >= 0) m_bandHz[i][band] = v.hz;
+        if (const int band = bandOf(v.hz); band >= 0 && !m_playing) m_bandHz[i][band] = v.hz;
         m_pan[i]->setVfo(v.rxHz(), s.passband(i));
-        if (v.dbm && !s.transmitting && (i == 0 || s.subOn)) m_pan[i]->calibrate(*v.dbm);
+        if (v.dbm && !s.transmitting && (i == 0 || s.subOn) && (!m_playing || m_asRecorded)) m_pan[i]->calibrate(*v.dbm);
     }
     selectVfo(m_activeVfo);
     m_sub->setChecked(s.subShown());
     // Always there, so that nothing moves when it lights.
     m_txLabel->setStyleSheet(s.transmitting ? "background:#c62839;color:white;font-weight:bold;border-radius:6px;padding:4px 10px"
                                             : "background:#131e32;color:#55647e;font-weight:bold;border-radius:6px;padding:4px 10px");
-    for (int i = 0; i < 2; ++i)         // somewhere sensible to start without CAT
+    for (int i = 0; i < 2 && !m_playing; ++i)       // somewhere sensible to start without CAT
         if (!m_listenHz[i] && s.vfo[i].hz) m_listenHz[i] = s.vfo[i].rxHz();
     if (followsRadio()) applyAudio();
     refreshPanels();
@@ -845,8 +1156,9 @@ void MainWindow::onRadioState(const RadioState &s)
 
 void MainWindow::refreshPanels()
 {
-    const QString text = m_iqState != IqClient::State::Streaming ? m_iqMessage.isEmpty() ? tr("Not connected") : m_iqMessage
-                       : m_cat.state().transmitting ? tr("Paused while transmitting")
+    const QString text = m_playing ? m_paused ? tr("Paused") : tr("Playing")
+                       : m_iqState != IqClient::State::Streaming ? m_iqMessage.isEmpty() ? tr("Not connected") : m_iqMessage
+                       : radio().transmitting ? tr("Paused while transmitting")
                                                     : tr("Waiting for I/Q from the radio");
     for (auto *p : m_pan) {
         p->setIdleText(text);
@@ -882,7 +1194,7 @@ void MainWindow::applyAnalysis()
 void MainWindow::passwordLoaded(const QString &password)
 {
     if (m_password->text().isEmpty()) m_password->setText(password);
-    if (!m_connectAtStart || m_iqState != IqClient::State::Stopped) return;
+    if (!m_connectAtStart || m_playing || m_iqState != IqClient::State::Stopped) return;
     m_connectAtStart = false;
     if (m_password->text().isEmpty())
         statusBar()->showMessage(tr("Not connected at start: the password is not saved. Connect once to save it."), 8000);

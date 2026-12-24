@@ -63,6 +63,19 @@ Choose MAIN or SUB at the left of the audio strip. Turn the K4's own AF gain dow
 The neural methods can mistake a real off-air voice for noise. Spectral therefore runs alongside them, and is heard
 instead wherever it finds a signal that the network is erasing. Voice loudness is matched across all methods.
 
+## Record and play back
+
+**Record** saves everything the K4 sends, both receivers' whole spans, with the radio's frequency, mode, filter and
+S-meter. **Play…** opens a recording and the app works on it as if it were live: spectrum, audio, noise reduction,
+blankers and skimmer. Tune, click and change mode or filter as usual, anywhere in the recorded span. **As recorded** goes
+back to where the radio was at the time, and **Back to live** reconnects.
+
+- Files go to `Music/shK4-IQ`. At 192 kS/s and 16 bits, one receiver takes about 46 MB a minute and both take 92 MB.
+  Recording stops by itself when less than 2 GB is left on the disk.
+- Stations heard in a recording are never sent to your logger.
+- The K4 sends no I/Q while transmitting. Such pauses are shortened to a second.
+- `shK4-IQ --play file.k4iq` starts with a recording. The file format is described in `src/net/IqRecording.h`.
+
 ## CW skimmer
 
 Tick **CW skimmer** to find and decode every CW signal in both receivers' spans. Callsigns appear above their signals

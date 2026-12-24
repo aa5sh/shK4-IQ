@@ -54,6 +54,7 @@ private:
     Phase m_phase = Phase::Tls;
     int m_attempt = 0;
     std::optional<IqProtocol::Header> m_header;
+    QByteArray m_rawHeader;
     std::optional<quint64> m_lastSeq[2];
     quint64 m_bytes = 0, m_dropped = 0, m_clipped = 0;
 };

@@ -1,5 +1,7 @@
 #include "ui/MainWindow.h"
 #include <QAbstractButton>
+#include <QComboBox>
+#include <QDir>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
@@ -25,6 +27,7 @@ private slots:
         QCOMPARE(ports.size(), 3);
         QTemporaryDir dir;
         {
+            QSettings(dir.filePath("t.ini"), QSettings::IniFormat).setValue("recordingFolder", dir.path());
             MainWindow w(dir.filePath("t.ini"));
             w.show();
             const auto vfos = w.findChildren<VfoPanel *>();
@@ -113,7 +116,60 @@ private slots:
         MainWindow third(dir.filePath("t.ini"));        // connects by itself
         third.show();
         QTRY_COMPARE_WITH_TIMEOUT(third.findChildren<VfoPanel *>()[0]->shownHz(), 7204970, 10000);
-        QTRY_VERIFY_WITH_TIMEOUT(third.findChild<PanadapterWidget *>("MAIN")->isLive(), 10000);
+        auto &pan = *third.findChild<PanadapterWidget *>("MAIN");
+        QTRY_VERIFY_WITH_TIMEOUT(pan.isLive(), 10000);
+
+        // Record, play it back, and return to the radio.
+        VfoPanel &a = *third.findChildren<VfoPanel *>()[0];
+        auto *record = third.findChild<QAbstractButton *>("record");
+        record->click();
+        QVERIFY(record->isChecked());
+        QTest::qWait(1800);
+        record->click();
+        QTRY_COMPARE(record->text(), "Record");
+        const auto files = QDir(dir.path()).entryList({"*.k4iq"});
+        QCOMPARE(files.size(), 1);
+        button(third, "30")->click();                   // the radio moves on
+        QTRY_COMPARE(a.shownHz(), 10110000);
+        third.playFile(dir.filePath(files[0]));
+        QTRY_COMPARE(a.shownHz(), 7204970);             // where it was then
+        QTRY_VERIFY(pan.isLive());
+        QVERIFY(button(third, "40")->isChecked());
+        button(third, "15")->click();                   // not in the recording
+        record->click();
+        QVERIFY(!record->isChecked());                  // neither tunes nor records
+        QTRY_COMPARE_WITH_TIMEOUT(button(third, "Play") != nullptr, true, 4000);     // at its end
+        QCOMPARE(a.shownHz(), 7204970);
+
+        // Tuning and mode are the user's own from the first change on, until "As recorded".
+        // The simulator's span stays at 14.080 MHz.
+        button(third, "Play")->click();
+        QTRY_VERIFY(pan.isLive());
+        QComboBox *mode = nullptr;
+        for (auto *c : third.findChildren<QComboBox *>()) if (c->findText("LSB") >= 0) mode = c;
+        QVERIFY(mode && mode->isVisible());
+        QCOMPARE(mode->currentText(), "USB");
+        QVERIFY(button(third, "As recorded")->isChecked());
+        emit pan.tuneRequested(14085000);
+        QCOMPARE(a.shownHz(), 14085000);
+        const QPointF q = QRectF(pan.rect()).center();
+        QWheelEvent wheel(q, pan.mapToGlobal(q), {}, {0, 120}, {}, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&pan, &wheel);
+        QCOMPARE(a.shownHz(), 14085010);
+        mode->setCurrentText("CW");
+        QTest::qWait(1200);                             // recorded states go by without undoing it
+        QCOMPARE(a.shownHz(), 14085010);
+        QCOMPARE(mode->currentText(), "CW");
+        emit pan.tuneRequested(14200000);               // not in the recording
+        QCOMPARE(a.shownHz(), 14085010);
+        button(third, "As recorded")->click();
+        QCOMPARE(a.shownHz(), 7204970);
+        QCOMPARE(mode->currentText(), "USB");
+        mode->setCurrentText("LSB");
+        button(third, "Back to live")->click();
+        QCOMPARE(mode->currentText(), "USB");           // the live menu is untouched
+        QTRY_COMPARE_WITH_TIMEOUT(a.shownHz(), 10110000, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(pan.isLive(), 10000);
         sim.closeWriteChannel();
         if (!sim.waitForFinished(3000)) sim.kill(), sim.waitForFinished();
     }
