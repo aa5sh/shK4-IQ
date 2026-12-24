@@ -1,4 +1,5 @@
 #include "ui/SkimmerPanel.h"
+#include "ui/FlowLayout.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -48,19 +49,19 @@ SkimmerPanel::SkimmerPanel(QWidget *parent) : QDockWidget(tr("CW skimmer"), pare
     const int widths[] = {72, 84, 30, 42, 42, 50};
     for (int i = 0; i < Text; ++i) m_table->setColumnWidth(i, widths[i]);
 
-    auto *body = new QWidget;
+    // Narrow enough for a small screen, but wider when there is room.
+    struct Body : QWidget { QSize sizeHint() const override { return {470, 400}; } };
+    auto *body = new Body;
     auto *column = new QVBoxLayout(body);
     column->setContentsMargins(8, 6, 8, 6);
-    auto *controls = new QHBoxLayout;
-    controls->addWidget(m_decoder);
-    controls->addWidget(m_limit);
-    controls->addWidget(m_segments);
-    controls->addStretch();
-    column->addLayout(controls);
+    auto *row = new QWidget;
+    auto *controls = new FlowLayout(row, 8);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_decoder, m_limit, m_segments}) controls->add(w);
+    column->addWidget(row);
     column->addWidget(m_status);
     column->addWidget(m_table, 1);
     setWidget(body);
-    body->setMinimumWidth(470);
+    body->setMinimumWidth(290);
 
     m_skimmer->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_skimmer, &QObject::deleteLater);

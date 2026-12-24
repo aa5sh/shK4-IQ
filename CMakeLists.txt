@@ -164,7 +164,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
   src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
-  src/ui/VfoPanel.cpp src/ui/VfoPanel.h
+  src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/FlowLayout.h
   ${NOTIFIER} ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
 if(NOT APPLE)

@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "ui/FlowLayout.h"
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -108,6 +109,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         l->setContentsMargins(12, 6, 10, 6);
         m_alertText = new QLabel;
         m_alertText->setTextFormat(Qt::PlainText);
+        m_alertText->setWordWrap(true);
         auto *go = new QPushButton(tr("Tune there")), *close = new QPushButton(tr("Dismiss"));
         l->addWidget(m_alertText, 1);
         l->addWidget(go);
@@ -460,8 +462,8 @@ QWidget *MainWindow::buildHeader()
     column->setContentsMargins(10, 8, 10, 0);
     column->setSpacing(8);
 
-    auto *top = new QHBoxLayout;
-    top->setSpacing(8);
+    auto *topRow = new QWidget;
+    auto *top = new FlowLayout(topRow, 8);
     m_dot = new QLabel;
     m_dot->setFixedSize(10, 10);
     m_status = new QLabel;
@@ -488,14 +490,9 @@ QWidget *MainWindow::buildHeader()
                                               "The window and full screen each remember their own choice."));
     connect(controls, &QPushButton::clicked, m_controls, &QAction::setChecked);
     connect(m_controls, &QAction::toggled, controls, &QPushButton::setChecked);
-    top->addWidget(m_dot);
-    top->addWidget(m_status);
-    top->addWidget(m_connect);
-    top->addSpacing(8);
-    top->addWidget(m_txLabel);
-    top->addStretch();
-    for (QWidget *b : std::initializer_list<QWidget *>{m_record, play, m_skim, spots, m_displayButton, setup, controls}) top->addWidget(b);
-    column->addLayout(top);
+    top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
+    top->add(FlowLayout::group({m_record, play, m_skim, spots, m_displayButton, setup, controls}, 8), true);
+    column->addWidget(topRow);
 
     auto *vfos = new QHBoxLayout;
     vfos->setSpacing(8);
@@ -512,17 +509,16 @@ QWidget *MainWindow::buildHeader()
     column->addLayout(vfos);
 
     m_bandRow = new QWidget;
-    auto *bands = new QHBoxLayout(m_bandRow);
-    bands->setContentsMargins(0, 0, 0, 0);
-    bands->setSpacing(6);
+    auto *bandRow = new FlowLayout(m_bandRow, 6);
+    auto *bandGroup = FlowLayout::group({}, 6);
     m_bands = new QButtonGroup(this);
     m_bands->setExclusive(false);       // the radio decides which one is lit
     for (int i = 0; i < kBandCount; ++i) {
         auto *b = toggle(kBands[i].name, tr("%1 meters, where you last were on it").arg(kBands[i].name));
         m_bands->addButton(b, i);
-        bands->addWidget(b);
+        bandGroup->layout()->addWidget(b);
     }
-    bands->addStretch();
+    bandRow->add(bandGroup);
     m_vfoTools = new QWidget;
     {
         auto *l = new QHBoxLayout(m_vfoTools);
@@ -556,16 +552,15 @@ QWidget *MainWindow::buildHeader()
         connect(m_offset, &QSpinBox::valueChanged, this, [this](int hz) { tellRadio(m_cat.setOffset(m_activeVfo, hz)); showOffsets(); });
         connect(m_clearOffset, &QPushButton::clicked, this, [this] { tellRadio(m_cat.setOffset(m_activeVfo, 0)); });
     }
-    bands->addWidget(m_vfoTools);
+    bandRow->add(m_vfoTools, true);
     m_sub = toggle(tr("SUB"), tr("Turn the K4's sub receiver on or off, together with its panadapter"));
-    bands->addWidget(m_sub);
     connect(m_sub, &QPushButton::clicked, this, [this](bool on) {
         m_sub->setChecked(radio().subShown());    // changes when the radio has done it
         if (m_playing || !m_cat.showSub(on)) tune(1, 0);             // says why not
     });
     auto *full = new QPushButton(tr("Full span"));
     full->setToolTip(tr("Undo zooming and panning"));
-    bands->addWidget(full);
+    bandRow->add(FlowLayout::group({m_sub, full}, 6));
     column->addWidget(m_bandRow);
 
     connect(m_connect, &QPushButton::clicked, this, [this] {
@@ -597,9 +592,8 @@ QWidget *MainWindow::buildAudioStrip()
     auto *w = new QFrame;
     w->setObjectName("strip");
     margin->addWidget(w);
-    auto *l = new QHBoxLayout(w);
+    auto *l = new FlowLayout(w, 14);
     l->setContentsMargins(10, 6, 10, 6);
-    l->setSpacing(8);
     m_listen = new QComboBox;
     m_listen->addItem(tr("Audio off"), -1);
     m_listen->addItem("MAIN", 0);
@@ -639,18 +633,11 @@ QWidget *MainWindow::buildAudioStrip()
     m_shift->setKeyboardTracking(false);
     m_shift->setToolTip(tr("Shift: the audio pitch at the center of the filter, in Hz.\n"
                            "Or drag the top of the filter on the spectrum."));
-    for (QWidget *c : std::initializer_list<QWidget *>{m_listen, m_volume, m_mute}) l->addWidget(c);
-    l->addSpacing(10);
-    for (QWidget *c : std::initializer_list<QWidget *>{m_nb, m_nbLevel, m_wnb, m_wnbLevel}) l->addWidget(c);
-    l->addSpacing(10);
-    l->addWidget(m_autoNotch);
-    l->addWidget(m_peak);
-    l->addSpacing(10);
-    l->addWidget(new QLabel(tr("NR")));
-    l->addWidget(m_nr);
-    l->addWidget(m_strength);
-    l->addStretch();
-    for (QWidget *c : std::initializer_list<QWidget *>{m_mode, m_width, m_shift, m_sync}) l->addWidget(c);
+    l->add(FlowLayout::group({m_listen, m_volume, m_mute}, 8));
+    l->add(FlowLayout::group({m_nb, m_nbLevel, m_wnb, m_wnbLevel}, 8));
+    l->add(FlowLayout::group({m_autoNotch, m_peak}, 8));
+    l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength}, 8));
+    l->add(FlowLayout::group({m_mode, m_width, m_shift, m_sync}, 8), true);
     connect(m_mode, &QComboBox::currentIndexChanged, this, [this] {
         fillWidths();
         if (followsRadio()) changeMode(playbackVfo(), m_mode->currentData().toInt());

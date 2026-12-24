@@ -4,7 +4,9 @@
 #include <QAbstractButton>
 #include <QComboBox>
 #include <QDir>
+#include <QDockWidget>
 #include <QProcess>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWheelEvent>
@@ -19,6 +21,30 @@ class WindowTest : public QObject {
         return nullptr;
     }
 private slots:
+    void fitsSmallScreens()
+    {
+        QTemporaryDir dir;
+        QSettings(dir.filePath("small.ini"), QSettings::IniFormat).setValue("skimmerDecoder", "ggmorse");    // no download
+        MainWindow w(dir.filePath("small.ini"));
+        w.show();
+        w.findChild<QDockWidget *>("skimmer")->show();
+        QTest::qWait(50);
+        QVERIFY2(w.minimumSizeHint().width() <= 1100, qPrintable(QString::number(w.minimumSizeHint().width())));
+        auto &pan = *w.findChild<PanadapterWidget *>("MAIN");
+        for (const int width : {2000, 1664, 1100}) {
+            w.resize(width, 900);
+            QTest::qWait(50);
+            QCOMPARE(w.width(), width);
+            // Every control is inside its row, and the rows are above the spectrum.
+            for (auto *b : w.centralWidget()->findChildren<QAbstractButton *>()) {
+                if (!b->isVisible()) continue;
+                const QRect r(b->mapTo(&w, QPoint()), b->size()), row(b->parentWidget()->mapTo(&w, QPoint()), b->parentWidget()->size());
+                QVERIFY2(row.contains(r) && r.width() >= b->minimumSizeHint().width(), qPrintable(b->text()));
+                QVERIFY2(r.bottom() < pan.mapTo(&w, QPoint()).y(), qPrintable(b->text()));
+            }
+            if (qEnvironmentVariableIsSet("GRAB_SMALL")) QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_SMALL") + QString::number(width) + ".png"));
+        }
+    }
     void bandButtonsAndWheelTuneTheRadio()
     {
         QProcess sim;
