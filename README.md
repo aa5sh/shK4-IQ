@@ -123,7 +123,7 @@ little later.
 | --- | --- | --- |
 | Spectral (LSA) | Voice and CW | Written for this app: log-spectral amplitude estimator |
 | RNNoise | Voice | Neural. Removes CW, so the app bypasses it in CW |
-| DeepFilter | Voice | Larger neural network with the quietest pauses. Best on strong stations: it loses the most of a weak voice. About 7% of a CPU core. Bypassed in CW. See Build |
+| DeepFilter | Voice | Larger neural network with the quietest pauses. Best on strong stations: it loses the most of a weak voice. About 7% of a CPU core. Bypassed in CW. Not offered on a Mac in a virtual machine, where it cannot run. If it crashes the app elsewhere, start the app with `K4IQ_NO_DEEPFILTER=1` in the environment. See Build |
 | SpecBleach | Voice and CW | Gentler. Built only if FFTW is installed (`brew install fftw`) |
 
 The neural methods can mistake a real off-air voice for noise. A safeguard watches them in narrow bands and restores

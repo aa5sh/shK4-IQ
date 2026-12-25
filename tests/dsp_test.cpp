@@ -183,6 +183,15 @@ private slots:
         QVERIFY(!d.process(f, a));
         QCOMPARE(a, std::vector<float>(1024, 0.f));
     }
+    void deepFilterCanBeLeftOut()
+    {
+        const bool there = NoiseReducer::available(NrMethod::DeepFilter);
+        qputenv("K4IQ_NO_DEEPFILTER", "1");
+        QVERIFY(!NoiseReducer::available(NrMethod::DeepFilter) && !NoiseReducer::create(NrMethod::DeepFilter));
+        QVERIFY(NoiseReducer::available(NrMethod::RnNoise));
+        qunsetenv("K4IQ_NO_DEEPFILTER");
+        QCOMPARE(NoiseReducer::available(NrMethod::DeepFilter), there);
+    }
     void reducers_data()
     {
         QTest::addColumn<int>("method");

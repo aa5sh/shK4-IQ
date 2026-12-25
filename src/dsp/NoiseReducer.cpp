@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 extern "C" {
 #include "rnnoise.h"
 #ifdef HAVE_SPECBLEACH
@@ -227,6 +230,20 @@ private:
 };
 #endif
 
+// On a Mac, DeepFilterNet's math library uses the matrix unit of Apple's
+// processors without asking whether there is one. A virtual machine has none,
+// and the app would crash. K4IQ_NO_DEEPFILTER=1 is for other such cases.
+bool canRunDeepFilter()
+{
+    if (qEnvironmentVariableIntValue("K4IQ_NO_DEEPFILTER")) return false;
+#ifdef __APPLE__
+    int virtualMachine = 0;
+    size_t size = sizeof virtualMachine;
+    if (!sysctlbyname("kern.hv_vmm_present", &virtualMachine, &size, nullptr, 0) && virtualMachine) return false;
+#endif
+    return true;
+}
+
 template <class T> std::unique_ptr<NoiseReducer> validOrNull()
 {
     auto p = std::make_unique<T>();
@@ -398,7 +415,7 @@ std::unique_ptr<NoiseReducer> NoiseReducer::create(NrMethod m)
         break;
     case NrMethod::DeepFilter:
 #ifdef HAVE_DEEPFILTER
-        return guarded(validOrNull<DeepFilterReducer>());
+        if (canRunDeepFilter()) return guarded(validOrNull<DeepFilterReducer>());
 #endif
         break;
     }
@@ -413,6 +430,7 @@ bool NoiseReducer::available(NrMethod m)
 #ifndef HAVE_DEEPFILTER
     if (m == NrMethod::DeepFilter) return false;
 #endif
+    if (m == NrMethod::DeepFilter && !canRunDeepFilter()) return false;
     return m >= NrMethod::Off && m <= NrMethod::DeepFilter;
 }
 
