@@ -127,13 +127,26 @@ void PanadapterWidget::setView(double low, double span)
     const double bandLow = m_row->centerHz - m_row->rate / 2., band = m_row->rate;
     span = std::clamp(span, kMinSpan, band);
     m_fullSpan = span >= band * .999;
-    if (m_fullSpan) { low = bandLow; span = band; }
-    low = std::clamp(low, bandLow, bandLow + band - span);
+    if (m_fullSpan) {
+        low = middle().value_or(bandLow + band / 2) - band / 2;
+        span = band;
+    }
+    // Centered, the view may reach half its width past what is received. Nothing is drawn there.
+    const double past = m_display.centered ? span / 2 : 0;
+    low = std::clamp(low, bandLow - past, bandLow + band - span + past);
     if (low == m_viewLow && span == m_viewSpan) return;
     m_viewLow = low;
     m_viewSpan = span;
-    rebuildWaterfall();
+    // Less than half a pixel does not show: the fine steps of a tuning knob need no new waterfall.
+    if (span != m_drawnSpan || std::abs(low - m_drawnLow) * m_waterfall.width() > span / 2) rebuildWaterfall();
     update();
+}
+
+std::optional<double> PanadapterWidget::middle() const
+{
+    const double hz = double(m_vfo.hz ? m_vfo.hz : m_listening.hz);
+    if (!m_display.centered || !m_row || std::abs(hz - double(m_row->centerHz)) > m_row->rate / 2.) return {};
+    return hz;
 }
 
 void PanadapterWidget::showFullSpan() { setView(0, 1e12); }
@@ -156,8 +169,10 @@ void PanadapterWidget::clear()
 
 void PanadapterWidget::setDisplay(const DisplaySettings &s)
 {
+    const bool centering = s.centered != m_display.centered;
     m_display = s;
     if (!s.peakSeconds) clearPeaks();
+    if (centering && m_row) showAround(middle().value_or(m_viewLow + m_viewSpan / 2), m_fullSpan ? 1e12 : m_viewSpan);
     rebuildWaterfall();
     update();
 }
@@ -194,8 +209,10 @@ void PanadapterWidget::setVfo(qint64 hz, std::optional<std::pair<int, int>> pass
         // Zoomed in, the view goes along when the VFO is turned out of it.
         auto inView = [this](qint64 f) { return f > m_viewLow && f < m_viewLow + m_viewSpan; };
         const bool left = !m_fullSpan && hz != m_vfo.hz && inView(m_vfo.hz) && !inView(hz);
+        const bool tuned = hz != m_vfo.hz;
         m_vfo = m;
-        if (left) setView(double(hz) - m_viewSpan / 2, m_viewSpan);
+        if (const auto at = middle(); at && tuned) showAround(*at, m_viewSpan);
+        else if (left) showAround(double(hz), m_viewSpan);
         update();
     }
 }
@@ -315,7 +332,9 @@ void PanadapterWidget::addRow(const SpectrumRowPtr &row)
     if (moved) {
         m_average = row->db;
         m_peak.clear();
-        setView(m_viewLow, m_fullSpan || m_viewSpan <= 0 ? 1e12 : m_viewSpan);
+        const double span = m_fullSpan || m_viewSpan <= 0 ? 1e12 : m_viewSpan;
+        if (const auto at = middle()) showAround(*at, span);
+        else setView(m_viewLow, span);
     } else {
         const float keep = float(m_display.averaging) / 100.f;
         for (size_t i = 0; i < m_average.size(); ++i)
@@ -410,6 +429,8 @@ void PanadapterWidget::rebuildWaterfall()
         m_waterfall = QImage(size, QImage::Format_RGB32);
     m_waterfall.fill(kPlot);
     m_head = 0;
+    m_drawnLow = m_viewLow;
+    m_drawnSpan = m_viewSpan;
     if (m_viewSpan <= 0) return;
     const int rows = std::min(m_waterfall.height(), int(m_history.size()));
     for (int y = 0; y < rows; ++y) paintRow(y, m_history[size_t(y)]);
@@ -496,6 +517,7 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
             for (int i = 0; i < px; ++i) {
                 const double a = (m_viewLow + m_viewSpan * i / px - edge) / bin;
                 const double b = (m_viewLow + m_viewSpan * (i + 1) / px - edge) / bin;
+                if (b <= 0 || a >= n) continue;         // past what is received
                 double db;
                 if (b - a < 1) {
                     const double c = std::clamp((a + b) / 2 - .5, 0., n - 1.001);
@@ -511,7 +533,8 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         };
         const QPolygonF line = lineOf(m_average);
         QPolygonF fill = line;
-        fill << QPointF(trace.right() + 1, trace.bottom() + 1) << QPointF(trace.left(), trace.bottom() + 1);
+        if (!line.isEmpty())
+            fill << QPointF(line.last().x() + 1, trace.bottom() + 1) << QPointF(line.first().x() - 1, trace.bottom() + 1);
         QColor body = m_color;
         body.setAlpha(50);
         p.setPen(Qt::NoPen);
@@ -806,13 +829,15 @@ void PanadapterWidget::zoom(double x, double factor)
 {
     if (!m_row) return;
     const double at = hzAt(x), span = std::clamp(m_viewSpan * factor, kMinSpan, double(m_row->rate));
-    setView(at - (at - m_viewLow) * span / m_viewSpan, span);
+    if (const auto c = middle()) showAround(*c, span);
+    else setView(at - (at - m_viewLow) * span / m_viewSpan, span);
 }
 
 void PanadapterWidget::showSpan(double hz)
 {
     if (!m_row) return;
     const double span = std::clamp(hz, kMinSpan, double(m_row->rate));
+    if (const auto c = middle()) return showAround(*c, span);
     const double at = double(m_listening.hz ? m_listening.hz : m_vfo.hz);
     const bool inView = at >= m_viewLow && at <= m_viewLow + m_viewSpan;
     setView((inView ? at : m_viewLow + m_viewSpan / 2) - span / 2, span);

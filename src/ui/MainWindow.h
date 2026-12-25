@@ -219,7 +219,7 @@ private:
     bool m_connectAtStart = false;
     QDialog *m_setup;
     QFrame *m_display;
-    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_heardButton, *m_pileupButton, *m_clearButton, *m_sub;
+    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_heardButton, *m_pileupButton, *m_clearButton, *m_sub, *m_center;
     QButtonGroup *m_bands;
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;

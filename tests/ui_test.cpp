@@ -40,6 +40,93 @@ class UiTest : public QObject {
         QApplication::sendEvent(&w, &e);
     }
 private slots:
+    void centeredVfoSlidesTheWaterfall()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 700);            // x = 46..1046, so 192 Hz per pixel; the middle is 546
+        w.show();
+        DisplaySettings d;
+        d.autoFloor = false;
+        w.setDisplay(d);
+        // A carrier at 14.090 MHz, in a stream that may move.
+        const auto carrier = [&](qint64 center, int rows) {
+            for (int i = 0; i < rows; ++i) {
+                auto r = std::make_shared<SpectrumRow>(*row(center));
+                const int k = int((14090000 - r->lowEdgeHz()) / r->binHz());
+                for (int j = k - 6; j <= k + 6; ++j) r->db[size_t(j)] = -50;
+                w.addRow(r);
+            }
+        };
+        // The middle of it in the waterfall at this height, or -1. The VFO line is darker.
+        const auto stands = [&](int y) {
+            const QImage img = w.grab().toImage();
+            const double dpr = img.width() / double(w.width());
+            int first = -1, last = -1;
+            for (int x = 47; x < 1046; ++x)
+                if (qGray(img.pixel(int(x * dpr), int(y * dpr))) > 180) first = first < 0 ? x : first, last = x;
+            return first < 0 ? -1 : (first + last) / 2;
+        };
+        w.setVfo(14080000, {});
+        carrier(14080000, 600);
+        const int bottom = 640, top = 330;
+        const auto near = [](int x, double want) { return std::abs(x - want) <= 3; };
+        QVERIFY2(near(stands(bottom), 598), qPrintable(QString::number(stands(bottom))));
+
+        d.centered = true;
+        w.setDisplay(d);
+        QCOMPARE(doubleClick(w, 546), 14080000);
+        for (const qint64 vfo : {14085000, 14090000, 14120000, 14060010}) {
+            w.setVfo(vfo, {});
+            QCOMPARE(doubleClick(w, 546), vfo);                 // in the middle, over the whole span too
+            const double x = 546 + (14090000 - vfo) / 192.;
+            QVERIFY2(near(stands(top), x) && near(stands(bottom), x), qPrintable(QString("%1: %2 %3").arg(vfo).arg(stands(top)).arg(stands(bottom))));
+        }
+        // The stream moves along: old and new rows stay in line.
+        carrier(14060010, 60);
+        QCOMPARE(doubleClick(w, 546), 14060010);
+        QVERIFY(near(stands(top), 546 + 29990 / 192.) && near(stands(bottom), 546 + 29990 / 192.));
+
+        w.showSpan(20000);                                      // 20 Hz per pixel
+        w.setVfo(14088000, {});
+        QCOMPARE(doubleClick(w, 546), 14088000);
+        QVERIFY(near(stands(top), 646) && near(stands(bottom), 646));
+        for (int i = 0; i < 40; ++i) w.setVfo(14088000 + i, {});        // steps too fine to redraw add up
+        w.setVfo(14088100, {});
+        QVERIFY(near(stands(bottom), 641));
+        wheel(w, 900, 120);                                     // zooming keeps it there
+        QCOMPARE(doubleClick(w, 546), 14088100);
+        w.showFullSpan();
+        QCOMPARE(doubleClick(w, 546), 14088100);
+        w.setVfo(14250000, {});                                 // not received yet: wait for the stream
+        QCOMPARE(doubleClick(w, 546), 14088100);
+        w.addRow(row(14250000));
+        QCOMPARE(doubleClick(w, 546), 14250000);
+
+        d.centered = false;                                     // back to the span as it is
+        w.setVfo(14255000, {});
+        w.setDisplay(d);
+        QCOMPARE(doubleClick(w, 546), 14250000);
+        w.setVfo(14260000, {});
+        QCOMPARE(doubleClick(w, 546), 14250000);
+    }
+    void centeredTuningIsFast()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(2000, 1200);
+        w.show();
+        DisplaySettings d;
+        d.centered = true;
+        w.setDisplay(d);
+        auto r = std::make_shared<SpectrumRow>(*row(14080000));
+        r->db.assign(32768, -100.f);
+        for (int i = 0; i < 1600; ++i) w.addRow(r);
+        QElapsedTimer t;
+        t.start();
+        for (int i = 0; i < 20; ++i) w.setVfo(14080000 + 500 * i, {});
+        const double ms = double(t.nsecsElapsed()) / 20e6;
+        qInfo("%.1f ms a step", ms);
+        QVERIFY2(ms < 40, qPrintable(QString::number(ms)));
+    }
     void clearMarksTuneExactly()
     {
         PanadapterWidget w("MAIN", Qt::green);

@@ -70,6 +70,9 @@ tune to it.
   exactly on the signal under the pointer, and a dotted green line shows beforehand where that is. In SSB click anywhere
   on the voice: the app finds its edge and picks the round kHz if one is close. Without a clear signal, or with Option
   (Alt) held, it tunes to where the pointer is. **Snap clicks to signals** under **Display** turns this off.
+- **Center** (⇧⌘V) keeps each VFO in the middle of its spectrum. As you tune, the spectrum and the waterfall slide past
+  with their history, so a signal stays one straight line. Near the end of the span the part that the K4 does not send
+  stays dark. Dragging looks aside until you tune again.
 - Levels read in S units (S9 = -73 dBm, 6 dB per unit). The app matches the I/Q level to the K4's S-meter over CAT a
   second or so after connecting, for each receiver. Without CAT the scale is relative dB. Each point covers one FFT
   bin, so noise reads lower on the spectrum than on the S-meter, which adds up the whole filter.

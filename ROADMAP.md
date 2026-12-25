@@ -24,6 +24,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Tune with the wheel over the spectrum (S)**, in the radio's own step
 - [x] **SUB button (S):** sub receiver and its panadapter together
 - [x] **Band buttons (S):** each returns to the last frequency used there
+- [x] **VFO kept in the middle (S)**, with the waterfall's history sliding along
 - [x] **Frequency memories (S):** with name, mode and filter, marked on the spectrum
 - [x] **Sync with the K4 (M)**, in place of Follow K4: change the mode and the filter's width and shift in the app and the
       radio follows, as well as the other way round

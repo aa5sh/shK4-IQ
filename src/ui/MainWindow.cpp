@@ -784,7 +784,10 @@ QWidget *MainWindow::buildHeader()
         m_spans->addAction(tr("%1 kHz").arg(khz), QKeySequence(Qt::CTRL | Qt::Key(key++)), this,
                            [this, khz] { for (auto *p : m_pan) p->showSpan(khz * 1000.); });
     span->setMenu(m_spans);
-    bandRow->add(FlowLayout::group({m_sub, out, in, span, full}, 6));
+    m_center = toggle(tr("Center"), tr("Keep each VFO in the middle of its spectrum. The spectrum and the waterfall, with its\n"
+                                       "history, slide past as you tune."));
+    connect(m_center, &QPushButton::toggled, this, &MainWindow::applyDisplay);
+    bandRow->add(FlowLayout::group({m_sub, out, in, span, full, m_center}, 6));
     column->addWidget(m_bandRow);
 
     connect(m_connect, &QPushButton::clicked, this, [this] {
@@ -966,6 +969,7 @@ void MainWindow::buildMenu()
     menu->addAction(tr("Zoom Out"), QKeySequence(Qt::CTRL | Qt::Key_Minus), this, [this] { for (auto *p : m_pan) p->zoomBy(2); });
     menu->addMenu(tr("Span"))->addActions(m_spans->actions());
     menu->addAction(tr("Full Span"), QKeySequence(Qt::CTRL | Qt::Key_0), this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
+    mirror(tr("Keep VFO Centered"), Qt::CTRL | Qt::SHIFT | Qt::Key_V, m_center);
     menu->addSeparator();
     menu->addAction(tr("Full Screen"), QKeySequence(QKeySequence::FullScreen), this,
                     [this] { setWindowState(windowState() ^ Qt::WindowFullScreen); });
@@ -1853,6 +1857,7 @@ void MainWindow::loadSettings()
     m_range->setValue(s.value("range", 60).toInt());
     m_theme->setCurrentIndex(std::max(0, m_theme->findData(s.value("theme"))));
     m_plan->setChecked(s.value("bandPlan", true).toBool());
+    m_center->setChecked(s.value("centerVfo", false).toBool());
     m_times->setChecked(s.value("timeMarks", true).toBool());
     m_peaks->setCurrentIndex(std::max(0, m_peaks->findData(s.value("peakHold", 0).toInt())));
     m_snap->setChecked(s.value("snap", true).toBool());
@@ -1949,6 +1954,7 @@ void MainWindow::saveSettings()
     s.setValue("range", m_range->value());
     s.setValue("theme", m_theme->currentData());
     s.setValue("bandPlan", m_plan->isChecked());
+    s.setValue("centerVfo", m_center->isChecked());
     s.setValue("timeMarks", m_times->isChecked());
     s.setValue("peakHold", m_peaks->currentData());
     s.setValue("snap", m_snap->isChecked());
@@ -2148,7 +2154,7 @@ void MainWindow::applyDisplay()
 {
     m_floor->setEnabled(!m_autoFloor->isChecked());
     const DisplaySettings d{m_autoFloor->isChecked(), m_floor->value(), m_range->value(), m_average->value(),
-                            m_theme->currentIndex(), m_plan->isChecked(), m_peaks->currentData().toInt(), m_times->isChecked()};
+                            m_theme->currentIndex(), m_plan->isChecked(), m_peaks->currentData().toInt(), m_times->isChecked(), m_center->isChecked()};
     for (auto *p : m_pan) p->setDisplay(d);
 }
 

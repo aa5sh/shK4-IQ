@@ -531,6 +531,15 @@ private slots:
         QTRY_VERIFY2_WITH_TIMEOUT(here->text().contains("Listening"), qPrintable(here->text()), 5000);     // USB, from 14.150 on
         QVERIFY(cat->setMode(0, 3));
         QTRY_VERIFY_WITH_TIMEOUT(table->rowCount() > 2 && tune->isEnabled(), 20000);
+        if (qEnvironmentVariableIsSet("GRAB_CENTER")) {
+            w.resize(1500, 850);
+            QVERIFY(cat->tune(0, 14045000));
+            QTRY_COMPARE(cat->state().vfo[0].hz, 14045000);
+            button(w, "Center")->click();
+            QTest::qWait(500);
+            QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_CENTER")));
+            button(w, "Center")->click();
+        }
         QTRY_VERIFY2(here->text().contains("not a place to call in CW"), qPrintable(here->text()));      // 14.074, where FT8 is
         const qint64 best = qRound64(table->item(0, 0)->text().toDouble() * 1000), second = qRound64(table->item(1, 0)->text().toDouble() * 1000);
         QVERIFY(best >= 14000250 && best <= 14069750 && second != best);

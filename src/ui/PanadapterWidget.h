@@ -25,6 +25,7 @@ struct DisplaySettings {
     bool bandPlan = false;      // a strip under the frequencies, see kBandPlan
     int peakSeconds = 0;        // how long the peak line stays before it falls; 0 = no line
     bool timeMarks = false;     // UTC beside the waterfall
+    bool centered = false;      // the VFO stays in the middle and the band slides past it
     static constexpr int kForever = 1 << 30;
 };
 
@@ -126,6 +127,9 @@ private:
     double hzAt(double x) const;
     double xAt(double hz) const;
     void setView(double low, double span);
+    // What stays in the middle, if anything does and it is received.
+    std::optional<double> middle() const;
+    void showAround(double hz, double span) { setView(hz - span / 2, span); }
     void zoom(double x, double factor); // keeps the frequency at x in place
     void rebuildWaterfall();
     void paintRow(int y, const History &h);
@@ -150,6 +154,7 @@ private:
     double m_autoFloor = -110;
     bool m_haveFloor = false;
     double m_viewLow = 0, m_viewSpan = 0;
+    double m_drawnLow = 0, m_drawnSpan = 0;     // the view the waterfall was last drawn for
     bool m_fullSpan = true;
     struct Marker {
         qint64 hz = 0;
