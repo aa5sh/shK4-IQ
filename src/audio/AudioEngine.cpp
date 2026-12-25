@@ -107,6 +107,7 @@ void AudioEngine::stop()
 
 void AudioEngine::setWatched(bool on)
 {
+    m_watched = on;
     for (AudioChain &c : m_chain) c.setWatched(on);
 }
 
@@ -145,7 +146,7 @@ void AudioEngine::process(const IqFramePtr &frame)
     if (ch < 0 || ch > 1 || !(m_settings.rx[size_t(ch)].on || m_settings.diversity)) return;
     if (!m_sink) {
         openSink();
-        if (!m_sink && !m_tapped) return;       // recording goes on without a sound output
+        if (!m_sink && !m_tapped && !m_watched) return;     // recording and the equalizer's levels go on without a sound output
     }
     m_block.clear();
     m_plain.clear();
