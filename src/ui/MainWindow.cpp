@@ -64,7 +64,7 @@ const char *kStyle = R"(
 }
 
 namespace {
-constexpr int kBoth = 2;                                // in the receiver menu, after MAIN and SUB
+constexpr int kBoth = 2, kDiversity = 3;                // in the receiver menu, after MAIN and SUB
 constexpr int kModes[] = {1, 2, 3, 7, 6, 9, 5, 4};      // K4 MD values, in menu order
 
 // For each mode the widths to offer and the one to start with.
@@ -113,6 +113,14 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_pileup = new PileupPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_pileup);
     m_pileup->hide();
+    m_messages = new MessagePanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_messages);
+    m_messages->hide();
+    m_stopSending = new QAction(this);
+    m_stopSending->setShortcut(Qt::Key_Escape);
+    m_stopSending->setShortcutContext(Qt::ApplicationShortcut);
+    m_stopSending->setEnabled(false);
+    addAction(m_stopSending);
     m_equalizer = new EqualizerPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_equalizer);
     m_equalizer->hide();
@@ -226,6 +234,17 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_levelsGone.setInterval(700);
     connect(&m_levelsGone, &QTimer::timeout, this, [this] {
         m_equalizer->clearLevels(audioOn() ? tr("No audio at the moment.") : tr("Audio is off: choose a receiver at the left of the audio strip."));
+    });
+    connect(m_messages, &MessagePanel::closed, this, [this] { m_messageButton->setChecked(false); });
+    connect(m_messages, &MessagePanel::textRequested, this, [this](const QString &text) { if (!m_playing) tellRadio(m_cat.sendCw(text)); });
+    connect(m_messages, &MessagePanel::voiceRequested, this, [this](int message) { if (!m_playing) tellRadio(m_cat.playVoice(message)); });
+    connect(m_messages, &MessagePanel::testRequested, this, [this](bool on) { tellRadio(m_cat.setTxTest(on)); showMessages(); });
+    connect(m_messages, &MessagePanel::stopRequested, this, &MainWindow::stopMessage);
+    connect(m_stopSending, &QAction::triggered, this, &MainWindow::stopMessage);
+    connect(&m_cat, &CatClient::sendingChanged, this, [this](bool on, const QString &problem) {
+        m_stopSending->setEnabled(on);
+        m_messages->say(on ? tr("Sending. Esc or Stop ends it.") : problem);
+        showMessages();
     });
     connect(m_pileup, &PileupPanel::closed, this, [this] { m_pileupButton->setChecked(false); });
     connect(m_pileup, &PileupPanel::callRequested, this, &MainWindow::callOn);
@@ -370,6 +389,11 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_equalizer->setLevels(l, s.squelch, s.squelchDb);
         m_levelsGone.start();
     });
+    connect(m_audio, &AudioEngine::nullEnded, this, [this] {
+        if (!m_null->isChecked()) return;
+        m_null->setChecked(false);
+        statusBar()->showMessage(tr("The null no longer fits after tuning or a pause. Press Null again."), 4000);
+    });
     connect(m_audio, &AudioEngine::statusChanged, m_audioLabel, &QLabel::setText);
     connect(&m_devices, &QMediaDevices::audioOutputsChanged, this, [this] {
         fillDevices();
@@ -409,7 +433,7 @@ MainWindow::MainWindow(const QString &settingsFile)
                                    .arg(mbps, 0, 'f', 2).arg(dropped).arg(clipped));
     });
     connect(&m_cat, &CatClient::onlineChanged, this,
-            [this](bool, const QString &message) { m_catLabel->setText(message); showConnection(); applyAudio(); });
+            [this](bool, const QString &message) { m_catLabel->setText(message); showConnection(); applyAudio(); showMessages(); });
     connect(&m_cat, &CatClient::stateChanged, this, [this](const RadioState &s) { if (!m_playing) onRadioState(s); });
     auto *tick = new QTimer(this);
     connect(tick, &QTimer::timeout, this, &MainWindow::refreshPanels);
@@ -598,6 +622,7 @@ QWidget *MainWindow::buildHeader()
     spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
     m_heardButton = toggle(tr("Heard by"), tr("Who hears you: the Reverse Beacon stations and people that reported your callsign in the last hour"));
     m_pileupButton = toggle(tr("Pileup"), tr("For a CW station working split: whom it answers, where they were, and where to call next"));
+    m_messageButton = toggle(tr("Messages"), tr("Send CW texts and the K4's voice messages. This transmits, once allowed there."));
     m_displayButton = new QPushButton(tr("Display"));
     m_displayButton->setToolTip(tr("Spectrum and waterfall settings"));
     auto *setup = new QPushButton(tr("Setup…"));
@@ -612,7 +637,7 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // Two groups, so that a small screen can have them on two lines.
     top->add(FlowLayout::group({m_record, play, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_displayButton, setup, controls}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_messageButton, m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
     auto *vfos = new QHBoxLayout;
@@ -723,6 +748,7 @@ QWidget *MainWindow::buildHeader()
     });
     connect(m_skimList, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on && m_skim->isChecked()); });
     connect(m_heardButton, &QPushButton::toggled, m_heardBy, &QDockWidget::setVisible);
+    connect(m_messageButton, &QPushButton::toggled, this, [this](bool on) { m_messages->setVisible(on); showMessages(); });
     connect(m_pileupButton, &QPushButton::toggled, this, [this](bool on) {
         m_pileup->setVisible(on);
         m_tracker.reset();
@@ -751,8 +777,12 @@ QWidget *MainWindow::buildAudioStrip()
     m_listen->addItem("MAIN", 0);
     m_listen->addItem("SUB", 1);
     m_listen->addItem("MAIN + SUB", kBoth);
+    m_listen->addItem(tr("Diversity"), kDiversity);
     m_listen->setToolTip(tr("Receiver to listen to. MAIN + SUB plays MAIN in the left ear and SUB in the right,\n"
-                            "and the mode, filter and NR menus are then for the VFO you clicked last."));
+                            "and the mode, filter and NR menus are then for the VFO you clicked last.\n"
+                            "Diversity makes one signal of both, for two antennas on the same frequency."));
+    m_null = toggle(tr("Null"), tr("In diversity: cancel what is in the filter now. Press it while only the noise is heard.\n"
+                                   "It holds until you press it again or tune."));
     m_mute = toggle(tr("Mute"), tr("Silence the app without losing the volume setting"));
     m_volume = slider(0, 100, 40, tr("Volume"));
     m_recordAudio = toggle(tr("Record audio"), tr("Save what you hear to a sound file (WAV). The volume and Mute do not change it."));
@@ -795,7 +825,7 @@ QWidget *MainWindow::buildAudioStrip()
     m_shift->setKeyboardTracking(false);
     m_shift->setToolTip(tr("Shift: the audio pitch at the center of the filter, in Hz.\n"
                            "Or drag the top of the filter on the spectrum."));
-    l->add(FlowLayout::group({m_listen, m_volume, m_mute, m_recordAudio}, 8));
+    l->add(FlowLayout::group({m_listen, m_null, m_volume, m_mute, m_recordAudio}, 8));
     l->add(FlowLayout::group({m_nb, m_nbLevel, m_wnb, m_wnbLevel}, 8));
     l->add(FlowLayout::group({m_autoNotch, m_peak}, 8));
     l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength}, 8));
@@ -819,6 +849,7 @@ QWidget *MainWindow::buildAudioStrip()
         else applyAudio();
     });
     connect(m_shift, &QSpinBox::valueChanged, this, [this](int hz) { changeFilter(playbackVfo(), 0, hz); });
+    connect(m_null, &QPushButton::toggled, this, &MainWindow::applyAudio);
     for (auto *c : {m_listen, m_nr}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
     for (auto *b : {m_nb, m_mute, m_autoNotch, m_peak}) connect(b, &QPushButton::toggled, this, &MainWindow::applyAudio);
     for (auto *s : {m_nbLevel, m_strength, m_volume}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyAudio);
@@ -857,6 +888,7 @@ void MainWindow::buildMenu()
     mirror(tr("Heard By"), Qt::CTRL | Qt::SHIFT | Qt::Key_H, m_heardButton);
     mirror(tr("Equalizer"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, m_eqButton);
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
+    mirror(tr("Messages"), Qt::CTRL | Qt::SHIFT | Qt::Key_M, m_messageButton);
     menu->addAction(tr("Zoom In"), this, [this] { for (auto *p : m_pan) p->zoomBy(.5); })
         ->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});     // with or without Shift
     menu->addAction(tr("Zoom Out"), QKeySequence(Qt::CTRL | Qt::Key_Minus), this, [this] { for (auto *p : m_pan) p->zoomBy(2); });
@@ -991,6 +1023,7 @@ void MainWindow::playFile(const QString &path)
         m_liveMode = m_mode->currentData();
         m_liveWidth = m_width->currentData();
     }
+    if (m_cat.sending()) stopMessage();
     m_playing = true;
     m_paused = false;
     m_asRecorded = true;
@@ -1041,7 +1074,7 @@ int MainWindow::playbackVfo() const
 bool MainWindow::listeningTo(int i) const
 {
     const int listening = m_listen->currentData().toInt();
-    return listening == i || listening == kBoth;
+    return listening == i || listening == kBoth || (listening == kDiversity && i == 0);
 }
 
 void MainWindow::listenOnlyTo(int i)
@@ -1333,6 +1366,25 @@ void MainWindow::followPileup()
                    [this](const QString &call) { return m_spots.log().countryOf(call); });
 }
 
+void MainWindow::showMessages()
+{
+    if (!m_messageButton->isChecked()) return;
+    MessagePanel::State s{m_cat.state(), !m_playing && m_cat.isOnline(), m_cat.sending(), m_spots.ownCall(), {}};
+    qint64 nearest = 100;
+    for (const SkimmerSpot &spot : m_heard) {
+        const qint64 off = std::abs(spot.tuneHz() - s.radio.vfo[0].rxHz());
+        if (spot.call.isEmpty() || spot.call == s.ownCall || off >= nearest) continue;
+        nearest = off;
+        s.heardCall = spot.call;
+    }
+    m_messages->setState(s);
+}
+
+void MainWindow::stopMessage()
+{
+    m_messages->say(m_cat.stopSending() ? tr("Stopped.") : tr("No connection: the K4 stops by itself at the end of the message. Stop it at the radio."));
+}
+
 void MainWindow::callOn(qint64 hz)
 {
     if (m_playing || !hz) return;
@@ -1481,6 +1533,10 @@ void MainWindow::applyAudio()
     AudioSettings a;
     a.blanker = m_nb->isChecked();
     a.blankerLevel = float(m_nbLevel->value()) / 100;
+    a.diversity = m_listen->currentData().toInt() == kDiversity;
+    m_null->setVisible(a.diversity);
+    if (!a.diversity) m_null->setChecked(false);
+    a.nullNoise = m_null->isChecked();
     a.tones = {m_notches, m_autoNotch->isChecked(), m_peak->isChecked()};
     a.volume = m_mute->isChecked() ? 0 : float(m_volume->value()) / 100;
     for (const QAudioDevice &d : QMediaDevices::audioOutputs())
@@ -1667,6 +1723,8 @@ void MainWindow::loadSettings()
     m_eqButton->setChecked(s.value("equalizer", false).toBool());
     m_skim->setChecked(s.value("skimmer", false).toBool());
     m_pileupButton->setChecked(s.value("pileup", false).toBool());
+    m_messages->load(s);
+    m_messageButton->setChecked(s.value("messagesShown", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
     loadPassword();
 }
@@ -1732,6 +1790,8 @@ void MainWindow::saveSettings()
     s.setValue("skimmerList", m_skimList->isChecked());
     s.setValue("heardBy", m_heardButton->isChecked());
     s.setValue("pileup", m_pileupButton->isChecked());
+    m_messages->save(s);
+    s.setValue("messagesShown", m_messageButton->isChecked());
     SpotDialog::save(s, m_spots.settings());
     if (m_remember) s.setValue("remember", m_remember->isChecked());
     s.setValue("geometry", saveGeometry());
@@ -1740,6 +1800,7 @@ void MainWindow::saveSettings()
 void MainWindow::closeEvent(QCloseEvent *e)
 {
     saveSettings();
+    if (m_cat.sending()) m_cat.stop();
     e->accept();
 }
 
@@ -1855,6 +1916,7 @@ void MainWindow::onRadioState(const RadioState &s)
         if (!m_listenHz[i] && s.vfo[i].hz) m_listenHz[i] = s.vfo[i].rxHz();
     if (followsRadio()) applyAudio();
     followPileup();
+    showMessages();
     refreshPanels();
 }
 

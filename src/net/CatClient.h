@@ -26,6 +26,8 @@ struct RadioState {
     bool subShown() const { return subOn && (panadapters == 2 || panadapters < 0); }
     bool transmitting = false;
     bool split = false, xit = false;
+    bool txTest = false;                // it goes through the motions without power
+    int keyerWpm = 0;
     int txVfo() const { return split ? 1 : 0; }
     qint64 txHz() const { const VfoState &v = vfo[txVfo()]; return v.hz ? v.hz + (xit ? v.ritHz : 0) : 0; }
     bool operator==(const RadioState &) const = default;
@@ -74,12 +76,25 @@ public:
     // Refused like tune(). The K4 keeps a filter for each mode, and answers with
     // what it really did, which then replaces what was asked for.
     bool setMode(int vfoIndex, int mode);
+    // These transmit. Refused offline, while it transmits already, and in a mode that does
+    // not fit: CW text needs CW on the transmitting VFO, a voice message a voice mode.
+    static constexpr int kMaxCwText = 60;       // one command: with the link gone, it ends by itself
+    bool sendCw(const QString &text);
+    bool playVoice(int message);                // 1 to 8, as recorded in the K4
+    // Ends either, and any other transmission. Never refused while there is a connection.
+    bool stopSending();
+    // A message of ours is on its way. It lasts through the gaps between words.
+    bool sending() const { return m_sending; }
+    // What the K4 can send of a text. Some characters are commands to it, among them the end of test mode.
+    static QString cwText(const QString &text);
+    bool setTxTest(bool on);
     static constexpr int kDefaultPitch = -1;
     bool setFilter(int vfoIndex, int widthHz, int pitchHz);     // 0 leaves that one alone
 
 signals:
     void onlineChanged(bool online, const QString &message);
     void stateChanged(const RadioState &state);
+    void sendingChanged(bool sending, const QString &problem);      // why nothing was sent, or empty
 
 private:
     void open();
@@ -87,6 +102,10 @@ private:
     void onReadyRead();
     void flush();
     bool send(const QByteArray &commands);
+    bool transmit(const QByteArray &command);
+    void followSending();
+    void endSending(const QString &problem = {});
+    void silence();                     // before letting go of the connection
     void overlay();
     void setOnline(bool online, const QString &message);
 
@@ -103,6 +122,8 @@ private:
         bool sendOffset = false, sendMode = false, sendWidth = false, sendPitch = false;
         QElapsedTimer age;
     } m_wish[2];
+    bool m_sending = false, m_keyed = false, m_stopped = false;
+    QElapsedTimer m_quiet;              // since it was asked for, or last transmitted
     QTimer m_flush;                     // gathers what a drag or a wheel asks for
     int m_tick = 0;
     bool m_online = false, m_awaiting = false, m_running = false;

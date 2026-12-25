@@ -52,7 +52,8 @@ AudioEngine::AudioEngine(QObject *parent) : QObject(parent), m_pump(this)
 void AudioEngine::configure(const AudioSettings &s)
 {
     const bool reopen = m_sink && s.device != m_settings.device;
-    const bool switched = s.rx[0].on != m_settings.rx[0].on || s.rx[1].on != m_settings.rx[1].on;
+    const bool switched = s.rx[0].on != m_settings.rx[0].on || s.rx[1].on != m_settings.rx[1].on || s.diversity != m_settings.diversity;
+    const bool null = s.diversity && s.nullNoise && !m_settings.nullNoise;
     m_settings = s;
     if (!s.rx[0].on && !s.rx[1].on) {
         stop();
@@ -73,6 +74,15 @@ void AudioEngine::configure(const AudioSettings &s)
         m_chain[i].setEqualizer(r.eq);
         m_chain[i].setSquelch(r.squelch, r.squelchDb);
     }
+    if (!s.diversity) return;
+    const Tuning &t = s.rx[0].tuning;
+    m_chain[1].setTuning(t);
+    m_chain[1].setNoiseBlanker(s.blanker, s.blankerLevel);
+    const bool nulling = m_diversity.nulling();
+    m_diversity.setChannel(t.tuneHz, t.lowHz, t.highHz);
+    if (null) m_diversity.setNull(true);
+    else if (!s.nullNoise) m_diversity.setNull(false);
+    else if (nulling && !m_diversity.nulling()) emit nullEnded();
 }
 
 void AudioEngine::stop()
@@ -84,6 +94,8 @@ void AudioEngine::stop()
     m_buffer.clear();
     m_ears.reset();
     m_plainEars.reset();
+    if (m_diversity.nulling()) emit nullEnded();
+    m_diversity.reset();
     m_primed = false;
     m_gain = 0;
     m_status.clear();
@@ -129,16 +141,33 @@ int AudioEngine::queued() const
 
 void AudioEngine::process(const IqFramePtr &frame)
 {
-    const int ch = frame->channel;
-    if (ch < 0 || ch > 1 || !m_settings.rx[size_t(ch)].on) return;
+    int ch = frame->channel;
+    if (ch < 0 || ch > 1 || !(m_settings.rx[size_t(ch)].on || m_settings.diversity)) return;
     if (!m_sink) {
         openSink();
         if (!m_sink && !m_tapped) return;       // recording goes on without a sound output
     }
     m_block.clear();
     m_plain.clear();
-    const bool inside = m_chain[ch].process(*frame, m_block, &m_plain);
-    m_outside[ch] = !inside;
+    bool inside;
+    if (m_settings.diversity) {
+        m_base.clear();
+        m_combined.clear();
+        inside = m_chain[ch].tune(*frame, m_base);
+        m_outside[ch] = !inside;
+        const bool moved = frame->centerHz != m_center[ch], nulling = m_diversity.nulling();
+        m_center[ch] = frame->centerHz;
+        // One that is tuned elsewhere counts as not streaming, but MAIN keeps the time.
+        if (inside || ch == 0) m_diversity.add(ch, m_base, frame->timestampNs, frame->discontinuity, moved, m_combined);
+        if (nulling && !m_diversity.nulling()) emit nullEnded();
+        if (m_combined.empty()) return;
+        m_chain[0].hear(m_combined, m_block, &m_plain);
+        ch = 0;                             // the rest is as for MAIN alone
+        inside = !m_outside[0];
+    } else {
+        inside = m_chain[ch].process(*frame, m_block, &m_plain);
+        m_outside[ch] = !inside;
+    }
     if (const auto levels = m_chain[ch].takeLevels()) emit levelsChanged(ch, *levels);
     const auto carriers = m_chain[ch].tones().carriers();
     reportTones(ch, QList<qint64>(carriers.begin(), carriers.end()), inside ? m_chain[ch].tones().peakHz() : 0);
@@ -173,12 +202,25 @@ void AudioEngine::showStatus()
         text = tr("Audio on: only %1 is streaming").arg(names[m_ears.missing(0)]);
     else if (both && m_outside[0] != m_outside[1])
         text = tr("Audio: %1 is tuned outside the received span").arg(names[m_outside[1]]);
+    else if (m_settings.diversity && !m_outside[0]) text = diversityStatus();
     else if (m_outside[one]) text = tr("Audio: tuned outside the received span");
     else if (m_bypassed[0] || m_bypassed[1]) text = tr("Audio on (this NR is for voice, bypassed in CW)");
     if (m_settings.blanker && !m_outside[one])
         text += tr("    NB muting %1%").arg(100 * double(std::max(m_settings.rx[0].on ? m_chain[0].blanked() : 0,
                                                                   m_settings.rx[1].on ? m_chain[1].blanked() : 0)), 0, 'f', 1);
     setStatus(text);
+}
+
+QString AudioEngine::diversityStatus() const
+{
+    if (m_diversity.missing(1))
+        return m_outside[1] ? tr("Diversity: SUB does not cover this frequency. Press A→B.") : tr("Diversity: turn on SUB, on the same frequency");
+    if (m_diversity.missing(0)) return tr("Diversity: only SUB is streaming");
+    if (!m_diversity.inStep()) return tr("Diversity: lining up MAIN and SUB…");
+    if (m_diversity.nulled()) return tr("Diversity: null, %1 dB").arg(double(m_diversity.nullDb()), 0, 'f', 0);
+    if (m_diversity.nulling()) return tr("Diversity: listening to the noise…");
+    const int sub = qRound(100 * m_diversity.subShare());
+    return tr("Diversity: MAIN %1%, SUB %2%").arg(100 - sub).arg(sub);
 }
 
 void AudioEngine::pump()

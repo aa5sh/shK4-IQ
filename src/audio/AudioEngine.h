@@ -1,5 +1,6 @@
 #pragma once
 #include "dsp/AudioChain.h"
+#include "dsp/Diversity.h"
 #include <QAudioDevice>
 #include <QAudioSink>
 #include <QObject>
@@ -20,6 +21,8 @@ struct AudioSettings {
         float squelchDb = 6;
     };
     std::array<Receiver, 2> rx;     // MAIN and SUB. With both on, one in each ear.
+    bool diversity = false;         // MAIN, with SUB's antenna to help
+    bool nullNoise = false;         // in diversity: hold what cancels the noise heard when this came on
     bool blanker = false;
     float blankerLevel = .5f;
     ToneSettings tones;
@@ -121,6 +124,7 @@ public slots:
 signals:
     void levelsChanged(int channel, const AudioLevels &levels);
     void statusChanged(const QString &text);
+    void nullEnded();               // by itself
     void audioReady(const AudioBlockPtr &block);
     // Carriers being notched automatically and the CW peak, 0 for none.
     void tonesChanged(int channel, const QList<qint64> &carriers, qint64 peakHz);
@@ -130,11 +134,15 @@ private:
     int queued() const;         // samples waiting inside the sink
     void setStatus(const QString &text);
     void showStatus();
+    QString diversityStatus() const;
     void reportTones(int channel, const QList<qint64> &carriers, qint64 peakHz);
 
     AudioSettings m_settings;
     AudioChain m_chain[2];
     EarMixer m_ears, m_plainEars;
+    Diversity m_diversity;
+    std::vector<std::complex<float>> m_base, m_combined;
+    qint64 m_center[2] = {0, 0};
     DriftBuffer<Stereo> m_buffer;
     std::unique_ptr<QAudioSink> m_sink;
     QIODevice *m_io = nullptr;

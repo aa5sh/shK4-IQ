@@ -10,6 +10,7 @@
 #include "ui/PanadapterWidget.h"
 #include "ui/HeardByPanel.h"
 #include "ui/PileupPanel.h"
+#include "ui/MessagePanel.h"
 #include "ui/EqualizerPanel.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
@@ -151,6 +152,7 @@ private:
     void showSound();                   // of the kind of mode in use
     void watchLevels();
     QPushButton *m_autoNotch, *m_peak;
+    QPushButton *m_null;                // in diversity
     QVariant m_liveMode, m_liveWidth;   // of the menus, to go back to
     QPushButton *m_asRecordedButton;
     bool m_playing = false;     // a recording is open, even if paused
@@ -175,6 +177,11 @@ private:
     HeardByPanel *m_heardBy;
     PileupPanel *m_pileup;
     PileupTracker m_tracker;
+    MessagePanel *m_messages;
+    QPushButton *m_messageButton;
+    QAction *m_stopSending;             // Esc, while a message is sent
+    void showMessages();                // whether they can be sent now
+    void stopMessage();
     SpotCenter m_spots{this};
     QList<WantedSpot> m_alerts;        // newest first, until seen
     QWidget *m_alertBar;

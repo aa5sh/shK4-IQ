@@ -25,6 +25,9 @@ public:
     // and appends silence, if tuneHz is outside the received span.
     // `open` gets what the squelch says, sample for sample.
     bool process(const IqFrame &frame, std::vector<float> &audio, std::vector<float> *open = nullptr);
+    // Its two halves: appends tuneHz moved to 0, at 48 kHz, and turns that into audio.
+    bool tune(const IqFrame &frame, std::vector<std::complex<float>> &base);
+    void hear(std::vector<std::complex<float>> &base, std::vector<float> &audio, std::vector<float> *open = nullptr);
 
 private:
     using C = std::complex<float>;

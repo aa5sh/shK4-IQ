@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
 #include <QProcess>
@@ -252,6 +253,113 @@ private slots:
         }
         MainWindow w(dir.filePath("t.ini"));                // kept between runs
         QVERIFY(w.findChild<EqualizerPanel *>()->settings() == voice && button(w, "SQL")->isChecked());
+    }
+    void sendsMessagesOnlyWhenAllowed()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        {
+            QSettings s(dir.filePath("m.ini"), QSettings::IniFormat);
+            for (const char *mode : {"skimmerCw", "skimmerRtty", "skimmerFt8", "skimmerList"}) s.setValue(mode, false);
+            s.setValue("messagesShown", true);
+            s.setValue("messages/text1", "CQ TEST {CALL} {CALL} {CALL} {CALL}");
+            s.setValue("messages/text2", "TU {MYCAL}");
+        }
+        MainWindow w(dir.filePath("m.ini"));
+        w.show();
+        w.activateWindow();
+        auto *cat = w.findChild<CatClient *>();
+        auto *allow = w.findChild<QCheckBox *>("allowTransmit");
+        auto *stop = w.findChild<QPushButton *>("stopSending"), *voice = w.findChild<QPushButton *>("voice1"), *text = w.findChild<QPushButton *>("text1");
+        auto *call = w.findChild<QLineEdit *>("messageCall");
+        QVERIFY(!allow->isEnabled() && !stop->isEnabled());
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].mode == 2, 10000);
+        QVERIFY(voice->isVisible() && !text->isVisible() && stop->isEnabled());
+        QVERIFY(!allow->isChecked() && !voice->isEnabled());
+        allow->click();
+        QVERIFY(voice->isEnabled());
+        voice->click();
+        QVERIFY(cat->sending() && !voice->isEnabled());
+        QTRY_VERIFY(cat->state().transmitting);
+        stop->click();
+        QTRY_VERIFY(!cat->state().transmitting);
+
+        QTRY_VERIFY(!cat->sending());
+        QVERIFY(cat->setMode(0, 3) && cat->tune(0, 14023000));
+        QTRY_VERIFY(text->isVisible() && !voice->isVisible() && cat->state().vfo[0].hz == 14023000);
+        QVERIFY(!text->isEnabled());                    // to whom?
+        QVERIFY(!w.findChild<QPushButton *>("text2")->isEnabled());     // no such name
+        call->setText("w1aw");
+        QVERIFY(text->isEnabled());
+        button(w, "Edit")->click();
+        QVERIFY(!text->isVisible());
+        button(w, "Edit")->click();
+        if (qEnvironmentVariableIsSet("GRAB_MESSAGES")) {
+            w.resize(1500, 850);
+            QTest::qWait(300);
+            QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_MESSAGES")));
+        }
+        text->click();
+        QTRY_VERIFY(cat->state().transmitting);
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        QTest::keyClick(&w, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!cat->state().transmitting, 1000);     // on its own it takes longer
+        QTRY_VERIFY(!cat->sending());
+
+        QVERIFY(cat->tune(0, 14025000));                // another station
+        QTRY_VERIFY(call->text().isEmpty());
+        call->setText("W1AW");
+        text->click();
+        QTRY_VERIFY(cat->state().transmitting);
+        w.findChild<QDockWidget *>("messages")->close();
+        QTRY_VERIFY_WITH_TIMEOUT(!cat->state().transmitting, 1000);
+        button(w, "Messages")->click();
+        QVERIFY(!allow->isChecked());                   // asked again
+        w.close();
+    }
+    void combinesBothAntennas()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--diversity", "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        QSettings(dir.filePath("d.ini"), QSettings::IniFormat).setValue("volumeLevel", 0);
+        MainWindow w(dir.filePath("d.ini"));
+        w.show();
+        auto *cat = w.findChild<CatClient *>();
+        const auto says = [&w](const QString &text) {
+            for (auto *l : w.findChildren<QLabel *>()) if (l->text().contains(text)) return true;
+            return false;
+        };
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].hz == 14074000, 10000);
+        auto *null = button(w, "Null");
+        QVERIFY(!null->isVisible());
+        QComboBox *listen = nullptr;
+        for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("Diversity") >= 0) listen = c;
+        QVERIFY(listen);
+        listen->setCurrentText("Diversity");
+        QVERIFY(null->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(says("Diversity: MAIN"), 8000);
+        null->click();
+        QTRY_VERIFY_WITH_TIMEOUT(says("Diversity: null"), 5000);
+        QVERIFY(cat->tune(0, 14076000));                // where it would no longer fit
+        QTRY_VERIFY(!null->isChecked());
+        QTRY_VERIFY_WITH_TIMEOUT(says("Diversity: MAIN"), 5000);
+        QVERIFY(cat->showSub(false));
+        QTRY_VERIFY_WITH_TIMEOUT(says("turn on SUB"), 5000);
+        listen->setCurrentText("MAIN");
+        QVERIFY(!null->isVisible());
+        w.close();
     }
     void putsTheTransmitterInThePileup()
     {

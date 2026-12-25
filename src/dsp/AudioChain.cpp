@@ -60,21 +60,40 @@ float AudioChain::agc(float x)
     return .3f / std::max(m_envelope, 1e-6f);
 }
 
+const IqFrame &AudioChain::blank(const IqFrame &input)
+{
+    if (!m_blank) return input;
+    m_work = input;                         // frames are shared with the spectrum
+    m_blanker.process(m_work.samples.data(), m_work.samples.size(), m_work.rate);
+    return m_work;
+}
+
 bool AudioChain::process(const IqFrame &input, std::vector<float> &out, std::vector<float> *plain)
+{
+    m_audio.clear();
+    m_opening.clear();
+    const bool inside = m_demod.process(blank(input), m_audio, opening());
+    finish(out, plain);
+    return inside;
+}
+
+bool AudioChain::tune(const IqFrame &input, std::vector<std::complex<float>> &base) { return m_demod.tune(blank(input), base); }
+
+void AudioChain::hear(std::vector<std::complex<float>> &base, std::vector<float> &out, std::vector<float> *plain)
+{
+    m_audio.clear();
+    m_opening.clear();
+    m_demod.hear(base, m_audio, opening());
+    finish(out, plain);
+}
+
+void AudioChain::finish(std::vector<float> &out, std::vector<float> *plain)
 {
     if (m_loading.valid() && m_loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         auto nr = m_loading.get();
         if (m_wanted == NrMethod::DeepFilter && m_method != m_wanted) install(m_wanted, std::move(nr));
     }
-    if (m_blank) {
-        m_work = input;                     // frames are shared with the spectrum
-        m_blanker.process(m_work.samples.data(), m_work.samples.size(), m_work.rate);
-    }
-    const IqFrame &frame = m_blank ? m_work : input;
-    m_audio.clear();
-    m_opening.clear();
     const bool squelched = m_demod.squelch().on();
-    const bool inside = m_demod.process(frame, m_audio, squelched || m_watched ? &m_opening : nullptr);
     m_opening.resize(m_audio.size(), 1.f);
     m_open.insert(m_open.end(), m_opening.begin(), m_opening.end());
     const int n = int(m_audio.size());
@@ -126,5 +145,4 @@ bool AudioChain::process(const IqFrame &input, std::vector<float> &out, std::vec
         m_late.pop_front();
         m_open.pop_front();
     }
-    return inside;
 }

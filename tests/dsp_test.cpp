@@ -43,9 +43,133 @@ template <class F> static std::vector<float> demodulate(int rate, const Tuning &
 }
 static std::complex<double> tone(double amp, double hz, double t) { return std::polar(amp, kTwoPi * hz * t); }
 
+// Two antennas, SUB 149 samples at 192 kHz behind MAIN, stamped 3 ms wrong. `at` gives what each hears of the
+// station and of the local noise, which is as strong as `local` against the 1 of each receiver's own.
+// Returns the audio of MAIN alone and of both, at the end of the same stretch.
+struct Heard { std::vector<float> alone, both; };
+template <class F> static Heard twoAntennas(Diversity &d, double local, bool station, int seconds, F at, int nullAt = -1)
+{
+    constexpr int kLate = 149, kFs = 192000, kBlock = 4096;
+    const Tuning t{14080000, 2, 150, 2850, 600};
+    Demodulator front[2], alone, both;
+    for (auto *x : {&front[0], &front[1], &alone, &both}) x->setTuning(t);
+    d.setChannel(t.tuneHz, t.lowHz, t.highHz);
+    const int total = kFs * seconds / kBlock * kBlock;
+    std::mt19937 rng(3);
+    std::normal_distribution<float> gauss(0, 1);
+    // Common to both: the local noise, and two other stations of 3 kHz.
+    std::vector<C> noise, others;
+    C slow[2][4]{};                 // with skirts as steep as a station's
+    for (int i = 0; i < total; ++i) {
+        const double s = double(i) / kFs;
+        noise.push_back(C(gauss(rng), gauss(rng)) * float(1e-3 * local));
+        for (auto &poles : slow) {
+            C in = C(gauss(rng), gauss(rng)) * 2e-2f;
+            for (C &c : poles) in = c += .06f * (in - c);
+        }
+        others.push_back(slow[0][3] * C(tone(1, 9000, s)) + slow[1][3] * C(tone(1, -8000, s)));
+    }
+    Heard h;
+    std::vector<C> base, out;
+    for (int n = 0; n + kBlock <= total; n += kBlock) {
+        if (nullAt >= 0 && n / kFs >= nullAt && !d.nulling()) d.setNull(true);
+        for (int ch = 0; ch < 2; ++ch) {
+            IqFrame f;
+            f.rate = kFs;
+            f.centerHz = 14080000;
+            for (int i = n; i < n + kBlock; ++i) {
+                const int k = i - (ch ? kLate : 0);
+                const double s = double(k) / kFs;
+                C x = C(gauss(rng), gauss(rng)) * 1e-3f;
+                if (k >= 0) {
+                    const auto [signal, hum] = at(ch, s);
+                    x += C(signal) * C(tone(station ? 1e-3 : 0, 1000, s)) + C(hum) * noise[size_t(k)] + others[size_t(k)] * (ch ? C(0, .8f) : C(1, 0));
+                }
+                f.samples.push_back(x);
+            }
+            base.clear();
+            out.clear();
+            front[ch].tune(f, base);
+            d.add(ch, base, quint64(1e9 * n / kFs) + (ch ? 3000000 : 0), n == 0, false, out);
+            if (!ch) alone.hear(base, h.alone);
+            if (!out.empty()) both.hear(out, h.both);
+        }
+    }
+    return h;
+}
+// How far the 1 kHz tone is over the rest, in dB, from second to second.
+static double toneOver(const std::vector<float> &x, double from, double to)
+{
+    const std::vector<float> part(x.begin() + std::ptrdiff_t(from * 48000), x.begin() + std::ptrdiff_t(std::min<double>(to * 48000, double(x.size()))));
+    double all = 0;
+    for (float v : part) all += double(v) * v;
+    std::complex<double> s;
+    for (size_t i = 0; i < part.size(); ++i) s += double(part[i]) * std::polar(1., -kTwoPi * 1000 * double(i) / 48000);
+    const double tone = 2 * std::norm(s) / double(part.size()), rest = all - tone;
+    return 10 * std::log10(tone / rest);
+}
+
 class DspTest : public QObject {
     Q_OBJECT
 private slots:
+    void diversityFillsFades()
+    {
+        // The station fades on one antenna while it is strong on the other.
+        Diversity d;
+        const auto h = twoAntennas(d, 0, true, 8, [](int ch, double s) {
+            const double a = kTwoPi * s / 8;
+            return std::pair(std::complex<double>(ch ? std::polar(std::sin(a), 2.) : std::cos(a)), std::complex<double>());
+        });
+        QVERIFY(d.inStep() && !d.missing(0) && !d.missing(1));
+        double worst = 99, alone = 99;
+        for (double s = 3; s < 7.4; s += .25) {
+            worst = std::min(worst, toneOver(h.both, s, s + .25));
+            alone = std::min(alone, toneOver(h.alone, s, s + .25));
+        }
+        qInfo("worst quarter second: MAIN alone %.1f dB, diversity %.1f dB", alone, worst);
+        QVERIFY(worst > 8 && worst > alone + 8);
+    }
+    void diversityCancelsLocalNoise()
+    {
+        // Local noise 20 dB over the receivers' own, heard by both, and a station from elsewhere.
+        const auto at = [](int ch, double) {
+            return std::pair(ch ? std::polar(.9, 1.) : std::complex<double>(1), ch ? std::polar(1.3, -1.2) : std::complex<double>(1));
+        };
+        Diversity d;
+        const auto h = twoAntennas(d, 10, true, 6, at);
+        const double alone = toneOver(h.alone, 4, 5.5), both = toneOver(h.both, 4, 5.5);
+        qInfo("local noise: MAIN alone %.1f dB, diversity %.1f dB", alone, both);
+        QVERIFY(both > alone + 10);
+        // By hand, without a station, it cancels what there is, and tuning ends it.
+        Diversity n;
+        const auto quiet = twoAntennas(n, 10, false, 6, at, 3);
+        QVERIFY(n.nulled());
+        qInfo("null: %.1f dB", double(n.nullDb()));
+        QVERIFY(n.nullDb() > 15);
+        n.setChannel(14081000, 150, 2850);
+        QVERIFY(!n.nulling());
+    }
+    void diversityWithoutSub()
+    {
+        // MAIN goes on when SUB is not there, and what does not match is not mixed in.
+        Diversity d;
+        std::vector<C> out, x(1024, C(.1f, 0));
+        for (int i = 0; i < 100; ++i) d.add(0, x, quint64(i) * 1024 * 1000000000 / 48000, i == 0, false, out);
+        QVERIFY(d.missing(1) && out.size() == 102400 && out[50000] == x[0]);
+        std::mt19937 rng(1);
+        std::normal_distribution<float> gauss(0, .01f);
+        Diversity apart;
+        out.clear();
+        for (int i = 0; i < 300; ++i)
+            for (int ch = 0; ch < 2; ++ch) {
+                for (C &c : x) c = C(gauss(rng), gauss(rng)) + C(ch ? 0.f : .1f, 0);
+                apart.add(ch, x, quint64(i) * 1024 * 1000000000 / 48000, i == 0, false, out);
+            }
+        QVERIFY(!apart.inStep() && !apart.missing(1));
+        double sum = 0;
+        for (const C &c : out) sum += c.real();
+        QVERIFY(std::abs(sum / double(out.size()) - .1) < .001);
+    }
     void sidebands_data()
     {
         QTest::addColumn<int>("rate");

@@ -148,6 +148,37 @@ syllable or dit is not lost.
 
 Voice, CW, data, and AM and FM each keep their own equalizer and squelch, as with NR.
 
+### Two antennas: diversity
+
+With separate antennas on MAIN and SUB, choose **Diversity** as the receiver to listen to. Turn on **SUB** and press **A→B**
+first, as both must be on the same frequency. This needs a K4 with the second receiver.
+
+- The app lines up the two receivers by what they both hear, which takes a second or so. Until then you hear MAIN alone.
+- It then turns and weights each for the best signal over the noise, so a fade on one antenna is filled by the other. Noise
+  that both antennas hear beside the filter is cancelled as far as it comes from one place.
+- **Null** cancels one thing, such as a local buzz or a carrier. Press it while only that is heard, and it listens for 0.7
+  seconds and then holds. It ends when you press it again or tune.
+- The status bar shows how much each antenna gives, or how deep the null is. The mode, filter, NR, equalizer and squelch are
+  those of MAIN.
+
+To hear the antennas separately, one in each ear, choose **MAIN + SUB** instead.
+
+## Messages
+
+**Messages** (⇧⌘M) sends CW texts, and plays the voice messages recorded in the K4. **It transmits.**
+
+- Nothing is sent until you tick **Allow transmitting**. That is off again at the next start, when the connection ends and
+  when you close the panel.
+- **Stop** ends any transmission at once, and **Esc** does so while a message is being sent. Closing the panel or the app or
+  disconnecting stops a message too.
+- Which buttons you see depends on the mode of the VFO that transmits: B in split, otherwise A. In CW there are six texts,
+  with what will be sent beside each. In SSB, AM and FM there are the K4's messages 1 to 8. Record those on the radio.
+- **Edit** changes the names and texts. **{MYCALL}** is your callsign from **Spots…**, and **{CALL}** the station's. Type
+  that one, or click the callsign that the skimmer read on VFO A. It is cleared when you tune to another station.
+- A text can have 60 characters. The K4 has it whole, so if the network fails it still sends it to the end. Then only the
+  radio itself can stop it sooner.
+- **TX test, no power** is the K4's own test mode. Use it to try the messages first.
+
 ## Record and play back
 
 **Record** saves everything the K4 sends, both receivers' whole spans, with the radio's frequency, mode, filter and
@@ -209,7 +240,7 @@ what both sides send, the panel lists whom the station gave a report and where t
 on one frequency, moves up or down in steps, or listens here and there. The callers it worked are marked ✓ on the spectrum.
 
 - **Call here** marks a suggestion: the next step, or where it last worked someone, moved a little if others are sending
-  there. **Set VFO B there** tunes VFO B to it, in the mode of A, and turns on split. The app never transmits.
+  there. **Set VFO B there** tunes VFO B to it, in the mode of A, and turns on split. This does not transmit.
 - It runs about 10 seconds behind, because the Morse has to be decoded first.
 - `~` marks a place found from the caller's report alone. *not heard* means that the caller could not be copied here,
   which is common when it is far away or many send on top of each other.

@@ -99,16 +99,26 @@ float Demodulator::detect(C z)
 
 bool Demodulator::process(const IqFrame &f, std::vector<float> &audio, std::vector<float> *open)
 {
+    m_base.clear();
+    if (tune(f, m_base)) {
+        hear(m_base, audio, open);
+        return true;
+    }
+    audio.insert(audio.end(), m_base.size(), 0.f);
+    if (open) open->insert(open->end(), m_base.size(), 0.f);
+    return false;
+}
+
+bool Demodulator::tune(const IqFrame &f, std::vector<C> &base)
+{
     const int step = f.rate / kRate;
     const size_t count = f.samples.size() / size_t(step);
     const double offset = double(m_tuning.tuneHz - f.centerHz);
     if (std::abs(offset) >= f.rate / 2.) {
-        audio.insert(audio.end(), count, 0.f);
-        if (open) open->insert(open->end(), count, 0.f);
+        base.insert(base.end(), count, C{});
         return false;
     }
     if (step != m_step) buildDecimator(step);
-    if (m_filterStale) buildFilter();
 
     const double a = -2 * kPi * offset / f.rate;
     const std::complex<double> turn(std::cos(a), std::sin(a));
@@ -120,9 +130,7 @@ bool Demodulator::process(const IqFrame &f, std::vector<float> &audio, std::vect
         m_nco *= turn;
     }
     m_nco /= std::abs(m_nco);
-    m_pitch /= std::abs(m_pitch);
 
-    m_base.resize(count);
     for (size_t k = 0; k < count; ++k) {
         const C *x = m_input.data() + k * size_t(step);
         float re = 0, im = 0;
@@ -130,16 +138,22 @@ bool Demodulator::process(const IqFrame &f, std::vector<float> &audio, std::vect
             re += m_decimator[i] * x[i].real();
             im += m_decimator[i] * x[i].imag();
         }
-        m_base[k] = {re, im};
+        base.push_back({re, im});
     }
     std::copy(m_input.end() - std::ptrdiff_t(keep), m_input.end(), m_input.begin());
-
-    m_tones.listen(m_base.data(), int(count));
-    if (open) m_squelch.listen(m_base.data(), int(count));
-    for (size_t at = 0; at < count; at += kChunk)
-        filter(m_base.data() + at, int(std::min(count - at, size_t(kChunk))));
-    m_tones.apply(m_base.data(), int(count));
-    if (open) m_squelch.measure(m_base.data(), int(count), *open);
-    for (const C &z : m_base) audio.push_back(detect(z));
     return true;
+}
+
+void Demodulator::hear(std::vector<C> &base, std::vector<float> &audio, std::vector<float> *open)
+{
+    if (m_filterStale) buildFilter();
+    m_pitch /= std::abs(m_pitch);
+    const size_t count = base.size();
+    m_tones.listen(base.data(), int(count));
+    if (open) m_squelch.listen(base.data(), int(count));
+    for (size_t at = 0; at < count; at += kChunk)
+        filter(base.data() + at, int(std::min(count - at, size_t(kChunk))));
+    m_tones.apply(base.data(), int(count));
+    if (open) m_squelch.measure(base.data(), int(count), *open);
+    for (const C &z : base) audio.push_back(detect(z));
 }

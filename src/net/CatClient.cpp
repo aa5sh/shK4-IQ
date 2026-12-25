@@ -82,6 +82,8 @@ bool RadioState::apply(const QByteArray &r)
     else if (cmd == "FT") split = value != 0;
     else if (cmd == "XT") xit = value != 0;
     else if (cmd == "TQ") transmitting = value != 0;
+    else if (cmd == "TS") txTest = value != 0;
+    else if (cmd == "KS") keyerWpm = int(value);
     else return false;
     return true;
 }
@@ -116,7 +118,25 @@ CatClient::CatClient(QObject *parent) : QObject(parent)
 }
 
 // The socket signals "disconnected" as it is destroyed, after the timers are gone.
-CatClient::~CatClient() { m_socket.disconnect(this); }
+CatClient::~CatClient()
+{
+    m_socket.disconnect(this);
+    silence();
+}
+
+void CatClient::silence()
+{
+    if (!m_sending || !stopSending()) return;
+    // Closing at once could drop the command, so wait for the answer to one after it.
+    const QSignalBlocker block(m_socket);
+    m_socket.write("KY;");
+    QByteArray heard;
+    QElapsedTimer t;
+    for (t.start(); t.elapsed() < 500 && !heard.contains("KY");) {
+        if (!m_socket.waitForReadyRead(int(std::max<qint64>(1, 500 - t.elapsed())))) break;
+        heard += m_socket.readAll();
+    }
+}
 
 void CatClient::start(const QString &host, quint16 port)
 {
@@ -129,6 +149,7 @@ void CatClient::start(const QString &host, quint16 port)
 
 void CatClient::stop()
 {
+    silence();
     m_running = false;
     m_poll.stop();
     m_retry.stop();
@@ -156,7 +177,7 @@ void CatClient::poll()
     if (m_awaiting && m_sincePoll.elapsed() < 1000) return;
     QByteArray q = "FA;FB;";
     if (m_tick++ % 5 == 0)
-        q += "SB;#DPM;FT;XT;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;";
+        q += "SB;#DPM;FT;XT;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;TS;KS;";
     q += "RT;RT$;RO;RO$;SMH;";
     if (m_state.subOn) q += "SMH$;";
     q += "TQ;";                 // its reply marks the end of the batch
@@ -176,7 +197,10 @@ void CatClient::onReadyRead()
         if (!m_reported.apply(r)) continue;
         if (r.startsWith("IS")) m_raw[r.startsWith("IS$")] = r;
         m_sinceReply.start();
-        if (r.startsWith("TQ")) m_awaiting = false;
+        if (r.startsWith("TQ")) {
+            m_awaiting = false;
+            followSending();
+        }
         if (!m_online) setOnline(true, tr("CAT connected"));
     }
     if (m_buffer.size() > 4096) m_buffer.clear();
@@ -198,6 +222,72 @@ bool CatClient::send(const QByteArray &commands)
     return true;
 }
 
+QString CatClient::cwText(const QString &text)
+{
+    // The marks are prosigns: ( KN, + AR, = BT, % AS, * SK, ! VE.
+    static const QString kSent = QStringLiteral("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,?/-(+=%*!");
+    QString s;
+    for (const QChar c : text.toUpper()) if (kSent.contains(c)) s += c;
+    return s.simplified();
+}
+
+bool CatClient::sendCw(const QString &text)
+{
+    const QString s = cwText(text);
+    const int mode = m_state.vfo[m_state.txVfo()].mode;
+    if (s.isEmpty() || s.size() > kMaxCwText || (mode != 3 && mode != 7)) return false;
+    return transmit("KY " + s.toLatin1() + ';');
+}
+
+bool CatClient::playVoice(int message)
+{
+    const int mode = m_state.vfo[m_state.txVfo()].mode;
+    if (message < 1 || message > 8 || (mode != 1 && mode != 2 && mode != 4 && mode != 5)) return false;
+    return transmit("PB" + QByteArray::number(message) + ';');
+}
+
+bool CatClient::stopSending()
+{
+    if (m_socket.state() != QAbstractSocket::ConnectedState) return false;
+    // The end of a CW message, of a voice message, and of transmitting by whatever means.
+    // In a data mode the K4 would send the @ instead.
+    const int mode = m_state.vfo[m_state.txVfo()].mode;
+    m_socket.write(mode == 3 || mode == 7 ? "KY @;PB0;RX;" : "PB0;RX;");
+    m_stopped = true;
+    m_socket.flush();
+    return true;
+}
+
+bool CatClient::transmit(const QByteArray &command)
+{
+    if (m_sending && !m_keyed) return false;            // the last one is yet to start
+    if (!send(command)) return false;
+    m_keyed = m_stopped = false;
+    m_quiet.start();
+    m_sending = true;
+    emit sendingChanged(true, {});
+    return true;
+}
+
+void CatClient::followSending()
+{
+    if (!m_sending) return;
+    if (m_reported.transmitting) {
+        m_keyed = true;
+        m_quiet.start();
+    } else if (m_quiet.elapsed() > (m_keyed || m_stopped ? 1500 : 3000)) {
+        endSending(m_keyed || m_stopped ? QString() : tr("The K4 did not transmit."));
+    }
+}
+
+void CatClient::endSending(const QString &problem)
+{
+    if (!m_sending) return;
+    m_sending = false;
+    emit sendingChanged(false, problem);
+}
+
+bool CatClient::setTxTest(bool on) { return send(on ? "TS1;TS;" : "TS0;TS;"); }
 bool CatClient::setSplit(bool on) { return send(on ? "FT1;FT;" : "FT0;FT;"); }
 bool CatClient::setXit(bool on) { return send(on ? "XT1;XT;" : "XT0;XT;"); }
 bool CatClient::setRit(int i, bool on) { return send(QByteArray(i ? "RT$" : "RT") + (on ? "1;" : "0;") + (i ? "RT$;" : "RT;")); }
@@ -308,6 +398,7 @@ void CatClient::setOnline(bool online, const QString &message)
         m_reported = m_state = {};
         for (Wish &w : m_wish) w = {};
         m_flush.stop();
+        endSending();
     }
     emit onlineChanged(online, message);
     if (!online) emit stateChanged(m_state);

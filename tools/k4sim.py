@@ -26,10 +26,39 @@ class Radio:
         self.lock = threading.Lock()
         self.v = {'FA': 14074000, 'FB': 14030000, 'FI': 14080000, 'FI$': 14040000, 'MD': 2, 'MD$': 3,
                   'BW': 270, 'BW$': 50, 'IS': 150, 'IS$': 60, 'CW': 60, 'SB': 1, '#DPM': 2, 'VT': 12, 'VT$': 13, 'TQ': 0,
-                  'RT': 0, 'RT$': 0, 'RO': 0, 'RO$': 0, 'FT': 0, 'XT': 0}
+                  'RT': 0, 'RT$': 0, 'RO': 0, 'RO$': 0, 'FT': 0, 'XT': 0, 'TS': 0, 'KS': 25}
+        self.sending = 0                # transmits a message until then
+        self.sent = []
         self.filters = {}               # (vfo, mode): (BW, IS), as the K4 keeps them
 
+    def message(self, cmd):
+        """Starts and stops messages as the K4 does. Voice message 8 is empty. LOG shows them; nothing is transmitted."""
+        stop = cmd in ('KY @', 'PB0', 'RX', 'DA0')
+        with self.lock:
+            on_air = self.v['MD$' if self.v['FT'] else 'MD']
+            if stop:
+                self.sending = min(self.sending, time.monotonic())
+            elif cmd.startswith('KY ') and on_air in (3, 7) and len(cmd) <= 63:
+                # A word, PARIS, is 5 characters and a space long
+                self.sending = max(time.monotonic(), self.sending) + (len(cmd) - 3) * 10 / self.v['KS']
+            elif re.fullmatch('PB[1-7]', cmd) and on_air in (1, 2, 4, 5):
+                self.sending = time.monotonic() + 4
+            else:
+                return
+        self.sent.append(cmd)
+
     def answer(self, cmd):
+        if cmd == 'LOG':                # for tests; not a command of the K4
+            return 'LOG' + '|'.join(self.sent) + ';'
+        if cmd[:3] == 'KY ' or cmd in ('RX', 'DA0') or re.fullmatch('PB[0-8]', cmd):
+            self.message(cmd)
+            return ''
+        if cmd == 'TQ':
+            return f"TQ{int(bool(self.v['TQ']) or time.monotonic() < self.sending)};"
+        if cmd == 'KY':
+            return 'KY0;'
+        if cmd == 'KS':
+            return f"KS{self.v['KS']:03d};"
         m = re.fullmatch(r'(#?[A-Z]+\$?)([+-]?\d*)', cmd)
         if not m:
             return cmd + '?;'
@@ -209,6 +238,10 @@ class Server:
         self.data = [encode(make_cw(c, args.rate) if args.cw else make_digital(c, args.rate) if args.digital
                             else make_signal(c, args.rate, args.pulses), args.bits)
                      for c in range(args.receivers)]
+        if args.diversity:              # the same on SUB, which began a little earlier
+            late = 37 * width
+            self.data = [self.data[0], self.data[0][-late:] + self.data[0][:-late]]
+            self.radio.v.update({'FB': 14074000, 'FI$': 14080000, 'MD$': 2, 'BW$': 270, 'IS$': 150})
         if args.cw:
             self.radio.v.update({'FA': 14031000, 'FB': 14028000, 'FI': 14035000, 'FI$': 14035000, 'MD': 3, 'BW': 50, 'IS': 60})
         if args.digital:
@@ -275,7 +308,7 @@ class Server:
             delay = start + seq * BLOCK / rate - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
-            if self.radio.v['TQ']:
+            if self.radio.v['TQ'] or time.monotonic() < self.radio.sending:
                 continue
             for c, data in enumerate(self.data):
                 if c and not (self.radio.v['SB'] and self.radio.v['#DPM'] == 2):
@@ -319,6 +352,7 @@ if __name__ == '__main__':
     p.add_argument('--bits', type=int, default=16, choices=(16, 24, 32))
     p.add_argument('--pulses', action='store_true', help='add power-line impulse noise')
     p.add_argument('--cw', action='store_true', help='a CW band with Morse stations; use --rate 48000, it starts slowly')
+    p.add_argument('--diversity', action='store_true', help='SUB hears the same as MAIN, on the same frequency')
     p.add_argument('--digital', action='store_true', help='FT8 on 14.074 and RTTY on 14.089; use --rate 48000')
     p.add_argument('--receivers', type=int, default=2, choices=(1, 2))
     args = p.parse_args()

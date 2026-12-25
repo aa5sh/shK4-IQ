@@ -35,8 +35,14 @@ public:
     float blanked() const { return m_blank ? m_blanker.activity() : 0; }
     // plain gets the same without noise reduction, equalizer and squelch, sample for sample in step with out.
     bool process(const IqFrame &frame, std::vector<float> &out, std::vector<float> *plain = nullptr);
+    // Its two halves, with diversity in between: up to the tuned I/Q at 48 kHz, and on from there.
+    bool tune(const IqFrame &frame, std::vector<std::complex<float>> &base);
+    void hear(std::vector<std::complex<float>> &base, std::vector<float> &out, std::vector<float> *plain = nullptr);
 private:
     float agc(float x);
+    void finish(std::vector<float> &out, std::vector<float> *plain);
+    std::vector<float> *opening() { return m_demod.squelch().on() || m_watched ? &m_opening : nullptr; }
+    const IqFrame &blank(const IqFrame &input);
     void install(NrMethod method, std::unique_ptr<NoiseReducer> nr);
     NoiseBlanker m_blanker;
     bool m_blank = false;

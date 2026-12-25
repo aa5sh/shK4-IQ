@@ -41,6 +41,8 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **MAIN and SUB together (M)**, one in each ear
 - [x] **Remembered noise reduction for each kind of mode (S):** for example DeepFilter for voice, Spectral for CW
 - [x] **Equalizer and squelch (M):** parametric, over the live audio levels, and remembered for each kind of mode
+- [x] **CW and voice messages (M):** the first feature that transmits, only once allowed, with Stop and Esc
+- [x] **Diversity (M):** MAIN and SUB on separate antennas as one signal, and a null for local noise
 
 ## 4. Skimmer and spots
 
@@ -66,6 +68,8 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 - The pileup helper on a real pileup
 - The squelch on weak voices and in a crowded band
+- Messages on the radio, in TX test first: that Stop ends CW and voice at once, and that TX lights through a message
+- Diversity with two different antennas. So far the K4's two receivers were only seen in step on what looks like one
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper
 - DeepFilter on weak live voices

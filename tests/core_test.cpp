@@ -266,6 +266,73 @@ private slots:
         QVERIFY(cat.setSplit(false));
         QTRY_VERIFY(!s.split);
     }
+    void catSendsAndStopsMessages()
+    {
+        // Nothing gets through that means something else to the K4: a command, test mode, the end.
+        QCOMPARE(CatClient::cwText("cq;TX; <de>\n aa5sh/p @|{?} +"), QString("CQTX DE AA5SH/P ? +"));
+        Sim sim({"--receivers", "1"});
+        QTcpSocket log;
+        const auto sent = [&] {
+            log.connectToHost("127.0.0.1", sim.cat);
+            QByteArray r;
+            if (log.waitForConnected(3000)) {
+                log.write("LOG;");
+                while (!r.contains(';') && log.waitForReadyRead(3000)) r += log.readAll();
+            }
+            log.abort();
+            return QString(r).remove("LOG").remove(';').split('|', Qt::SkipEmptyParts);
+        };
+        auto cat = std::make_unique<CatClient>();
+        QString problem;
+        connect(cat.get(), &CatClient::sendingChanged, this, [&](bool, const QString &p) { problem = p; });
+        QVERIFY(!cat->sendCw("TEST") && !cat->playVoice(1) && !cat->stopSending());
+        cat->start("127.0.0.1", sim.cat);
+        const RadioState &s = cat->state();
+        QTRY_VERIFY_WITH_TIMEOUT(s.keyerWpm == 25 && s.vfo[0].mode == 2, 5000);
+
+        // In USB only voice, in CW only text.
+        QVERIFY(!cat->sendCw("TEST") && !cat->playVoice(0) && !cat->playVoice(9) && !cat->sending());
+        QVERIFY(cat->playVoice(2) && cat->sending());
+        QVERIFY(!cat->playVoice(3));                    // a double click
+        QTRY_VERIFY(s.transmitting);
+        QVERIFY(!cat->playVoice(3) && !cat->tune(0, 14100000));
+        QVERIFY(cat->stopSending());
+        QTRY_VERIFY(!s.transmitting);
+        QTRY_VERIFY(!cat->sending());
+        QCOMPARE(sent(), QStringList({"PB2", "PB0", "RX"}));
+        QVERIFY(problem.isEmpty());
+
+        QVERIFY(cat->playVoice(8) && cat->sending());   // nothing is recorded there
+        QTRY_VERIFY_WITH_TIMEOUT(!cat->sending(), 6000);
+        QVERIFY(!problem.isEmpty());
+
+        QVERIFY(cat->setMode(0, 3));
+        QTRY_COMPARE(s.vfo[0].mode, 3);
+        QVERIFY(!cat->playVoice(1) && !cat->sendCw(QString(61, 'E')) && !cat->sendCw(";"));
+        QVERIFY(cat->sendCw("cq de aa5sh"));
+        QTRY_VERIFY(s.transmitting);
+        QVERIFY(cat->stopSending());
+        QTRY_VERIFY(!s.transmitting);
+        QCOMPARE(sent().mid(3), QStringList({"KY CQ DE AA5SH", "KY @", "PB0", "RX"}));
+        QTRY_VERIFY(!cat->sending());
+
+        QVERIFY(cat->setTxTest(true));
+        QTRY_VERIFY(s.txTest);
+
+        // Letting go of the connection in the middle ends it too, either way.
+        QVERIFY(cat->sendCw("CQ CQ CQ CQ CQ CQ"));      // not even on its way yet
+        cat->stop();
+        QCOMPARE(sent().last(), QString("RX"));
+        QVERIFY(!cat->sending());
+        cat->start("127.0.0.1", sim.cat);
+        QTRY_COMPARE(s.vfo[0].mode, 3);
+        QVERIFY(cat->sendCw("CQ CQ CQ CQ"));
+        QTRY_VERIFY(s.transmitting);
+        const auto before = sent().size();
+        cat.reset();
+        QCOMPARE(sent().size(), before + 3);
+        QCOMPARE(sent().last(), QString("RX"));
+    }
     void filterEdgesBecomeWidthAndPitch()
     {
         RadioState s;
