@@ -208,6 +208,20 @@ back to where the radio was at the time, and **Back to live** reconnects.
 - The K4 sends no I/Q while transmitting. Such pauses are shortened to a second.
 - `shK4-IQ --play file.k4iq` starts with a recording. The file format is described in `src/net/IqRecording.h`.
 
+### Instant replay
+
+Missed a call? **Replay** (⇧⌘R) plays the last half minute again, without having pressed **Record**. Press it again to go
+10 seconds further back, or drag the slider to any point. Both receivers' whole spans are kept, so you can tune elsewhere,
+narrow the filter or let the skimmer read it. The radio stays connected and is not tuned by what you do in the replay.
+
+- It returns to live by itself at the end, with **Back to live**, or as soon as the K4 transmits, so that you hear the
+  answer to your call. What came in meanwhile is not skipped for good: press **Replay** again to hear it.
+- **Save** keeps everything it can go back over as a recording.
+- **Keep for Replay** under **Setup…** sets how far back it goes, normally 3 minutes, or turns it off. It is held in memory
+  and never written to the disk unless you save it: about 90 MB a minute for both receivers at 192 kS/s and 16 bits, 140 MB
+  at 24 bits, and at most 1 GB. While a replay is open, what comes in is kept as well, so it can take up to twice that.
+  Connecting anew starts it over.
+
 ### Record what you hear
 
 **Record audio** in the audio strip saves what you are listening to as a WAV file, also in `Music/shK4-IQ`, named after

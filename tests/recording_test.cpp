@@ -4,6 +4,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 #include <QtEndian>
 #include <cstring>
 
@@ -168,6 +169,80 @@ private slots:
             t += double(kSamples) / kRate;
         }
         QVERIFY2(std::abs(c.now() - (100. * kSamples / kRate + 1)) < .1, qPrintable(QString::number(c.now())));
+    }
+    void keepsTheLastMinutes()
+    {
+        IqHistory h;
+        QSignalSpy passed(&h, &IqHistory::frameReceived);
+        QVERIFY(!h.take());
+        const qint64 start = QDateTime(QDate(2026, 12, 25), QTime(18, 0), QTimeZone::utc()).toMSecsSinceEpoch();
+        QList<IqFramePtr> sent;
+        double t = 0;
+        const auto run = [&](double seconds) {
+            RadioState s;
+            for (const double end = t + seconds; t < end; t += double(kSamples) / kRate) {
+                ++m_seq;
+                s.vfo[0].hz = 14030000 + 10 * int(t);
+                h.setState(s);
+                for (int c : {0, 1}) {
+                    const auto f = std::make_shared<IqFrame>(*frame(c, t));
+                    f->utcMs = start + qint64(t * 1000);
+                    sent << f;
+                    h.process(f);
+                }
+            }
+        };
+        run(1);
+        QVERIFY(!h.take());                                     // not asked to
+        QCOMPARE(passed.size(), sent.size());
+        h.keep(5);
+        run(12);
+        const IqPieces all = h.take();
+        QVERIFY(all);
+        IqRecordingReader r;
+        QString problem;
+        QVERIFY2(r.open(all, &problem), qPrintable(problem));
+        QVERIFY2(r.duration() > 3.9 && r.duration() < 6.1, qPrintable(QString::number(r.duration())));
+        auto got = frames(r);
+        QVERIFY(got.size() > 300);
+        for (qsizetype i = 0; i < got.size(); ++i) QCOMPARE(got[i]->raw, sent[sent.size() - got.size() + i]->raw);
+        QVERIFY(std::abs(got.last()->utcMs - sent.last()->utcMs) < 5);     // the time of day is right
+        r.seek(r.duration() - 1.5);
+        const auto i = r.next();
+        QVERIFY(i.state && std::abs(i.state->vfo[0].hz - (14030000 + 10 * int(t - 1.5))) <= 10);
+
+        // The stream goes on meanwhile, unheard, and what is taken stays as it is.
+        const auto before = passed.size();
+        h.setLive(false);
+        run(6);
+        QCOMPARE(passed.size(), before);
+        r.seek(0);
+        QCOMPARE(frames(r).last()->raw, got.last()->raw);
+        h.setLive(true);
+        run(.1);
+        QVERIFY(passed.size() > before + 4);
+        for (int k = 0; k < 4; ++k) QCOMPARE(passed[before + k][0].value<IqFramePtr>()->discontinuity, k < 2);
+
+        // Saved, it is a recording like any other.
+        IqRecorder w;
+        QSignalSpy saved(&w, &IqRecorder::saved);
+        const QString path = m_dir.filePath("replay.k4iq");
+        w.save(path, all);
+        QVERIFY(saved.size() == 1 && saved[0][1].toString().isEmpty());
+        IqRecordingReader f;
+        QVERIFY2(f.open(path, &problem), qPrintable(problem));
+        QCOMPARE(f.duration(), r.duration());
+        QCOMPARE(frames(f).size(), got.size());
+        w.save(path, all);                                      // never over another
+        QVERIFY(!saved[1][1].toString().isEmpty());
+
+        IqPlayer p;                                             // starts near the end, and says when it is over
+        QSignalSpy played(&p, &IqPlayer::frameReceived), ended(&p, &IqPlayer::ended);
+        p.replay(all, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(ended.size(), 1, 4000);
+        QVERIFY(played.size() > 80 && played.size() < 200);
+        h.keep(0);
+        QVERIFY(!h.take());
     }
     void playsAtItsOwnSpeed()
     {

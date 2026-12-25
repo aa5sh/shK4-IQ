@@ -36,6 +36,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 - [x] **Audio recording (M):** what is heard, and if wanted the same without noise reduction, to compare them
 - [x] **I/Q recording and playback (M):** go back over a band opening, or test the skimmer on it
+- [x] **Instant replay (S):** the last minutes are always kept, to go back to a missed call without having recorded
 - [x] **Notch filters (M):** automatic for carriers, and manual ones placed on the spectrum
 - [x] **CW peak filter (S)**, following the received pitch
 - [x] **MAIN and SUB together (M)**, one in each ear
@@ -69,6 +70,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 - The pileup helper on a real pileup
 - The clear frequency finder in a contest or on a crowded band
+- Instant replay on the radio, and that it returns to live when transmitting
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper

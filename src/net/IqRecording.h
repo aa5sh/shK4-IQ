@@ -6,6 +6,8 @@
 #include <QFile>
 #include <QObject>
 #include <QTimer>
+#include <deque>
+#include <memory>
 #include <optional>
 #include <vector>
 #include <utility>
@@ -32,6 +34,9 @@ private:
     double m_now = 0;
 };
 
+// A recording in memory: put one after the other, the pieces are the same as the file.
+using IqPieces = std::shared_ptr<const std::vector<QByteArray>>;
+
 class IqRecorder : public QObject {
     Q_OBJECT
 public:
@@ -43,7 +48,9 @@ public slots:
     void stop();
     void setState(const RadioState &state);
     void process(const IqFramePtr &frame);
+    void save(const QString &path, const IqPieces &pieces);         // also while recording
 signals:
+    void saved(const QString &path, const QString &problem);
     void progress(double seconds, qint64 bytes);
     void stopped(const QString &path, const QString &problem);     // problem is empty if all went well
 private:
@@ -56,6 +63,44 @@ private:
     double m_reported = 0;
 };
 
+// Keeps the last minutes of the stream in memory, and passes it on. Lives on the I/Q worker thread.
+class IqHistory : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    static constexpr qint64 kMostBytes = 1'000'000'000;     // at the highest rates this is reached first
+    // What is kept now, as a recording. Null if there is nothing. It is held until release().
+    IqPieces take();
+    IqPieces taken() const { return m_taken; }
+    void release() { m_taken.reset(); }
+    // Off while something older plays: the stream is kept, but not passed on.
+    void setLive(bool on);
+public slots:
+    void keep(double seconds);              // 0: nothing
+    void clear();
+    void setState(const RadioState &state) { m_state = state; m_changed = true; }
+    void process(const IqFramePtr &frame);
+signals:
+    void frameReceived(const IqFramePtr &frame);
+    void kept(double seconds);              // about once a second
+private:
+    struct Piece {
+        double at;
+        bool state;                         // otherwise a frame
+        qint64 utcMs;
+        QByteArray data;
+    };
+    void trim();
+    double length() const { return m_pieces.empty() ? 0 : m_clock.now() - m_pieces.front().at; }
+    std::deque<Piece> m_pieces;
+    qint64 m_bytes = 0;
+    double m_seconds = 0, m_stated = -1;
+    StreamClock m_clock;
+    RadioState m_state;
+    IqPieces m_taken;
+    bool m_changed = false, m_live = true, m_resumed[2] = {false, false};
+};
+
 // Reads a recording as fast as it is asked to.
 class IqRecordingReader {
 public:
@@ -65,18 +110,20 @@ public:
         explicit operator bool() const { return frame || state; }
     };
     bool open(const QString &path, QString *problem);
-    void close() { m_file.close(); }
+    bool open(const IqPieces &pieces, QString *problem);
+    void close() { m_file.reset(); }
     Item next();
     void seek(double seconds);              // to the second before
     double now() const { return m_clock.now(); }
     double duration() const { return m_duration; }
     QDateTime made() const { return m_made; }
 private:
+    bool begin(QString *problem);
     bool readIndex();
     void scan();
     // The next record's tag and body; false at the end or where the file is damaged.
     bool record(QByteArray &tag, QByteArray &data, bool skipBody = false);
-    QFile m_file;
+    std::unique_ptr<QIODevice> m_file;
     StreamClock m_clock;
     QDateTime m_made;
     qint64 m_first = 0, m_end = 0;          // of the frames and states
@@ -92,6 +139,7 @@ public:
     explicit IqPlayer(QObject *parent = nullptr);
 public slots:
     void open(const QString &path);         // and starts
+    void replay(const IqPieces &pieces, double back);       // starts this many seconds before its end
     void play();
     void pause();
     void seek(double seconds);
@@ -103,7 +151,9 @@ signals:
     void stateChanged(const RadioState &state);
     void positionChanged(double seconds);
     void playingChanged(bool playing);
+    void ended();
 private:
+    void begin(bool good, const QString &problem, double back);
     void tick();
     IqRecordingReader m_reader;
     QTimer m_timer;

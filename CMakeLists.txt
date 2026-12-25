@@ -250,5 +250,5 @@ if(BUILD_TESTING)
   target_compile_definitions(window_test PRIVATE
     PYTHON="${Python3_EXECUTABLE}" K4SIM="${PROJECT_SOURCE_DIR}/tools/k4sim.py")
   add_test(NAME window_test COMMAND window_test)
-  set_tests_properties(window_test PROPERTIES TIMEOUT 120 ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+  set_tests_properties(window_test PROPERTIES TIMEOUT 300 ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endif()

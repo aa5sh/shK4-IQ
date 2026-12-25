@@ -58,6 +58,9 @@ private:
     void buildMenu();
     QWidget *buildPlaybackBar();
     void choosePlayback();
+    void replay();                      // the last half minute; again: 10 s further back
+    void saveReplay();
+    void startPlayback(const QString &name);
     void closePlayback(bool reconnect);
     void leaveRecordedTuning();
     bool tunePlayback(int channel, qint64 hz);
@@ -131,6 +134,12 @@ private:
     CatClient m_cat{this};
     IqPlayer *m_player;         // lives on m_worker
     QThread m_disk;
+    IqHistory *m_history;       // lives on m_worker
+    double m_kept = 0;          // seconds in it
+    bool m_replaying = false;   // what is played comes from there; the radio stays connected
+    bool m_wasSending = false;  // the radio, during a replay
+    QComboBox *m_keep;
+    QPushButton *m_replay, *m_saveReplay;
     IqRecorder *m_recorder;     // lives on m_disk
     AudioRecorder *m_audioRecorder;     // likewise
     // In playback: what the radio did, the user's own tuning, and the one in use.

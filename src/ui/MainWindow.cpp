@@ -101,7 +101,7 @@ int nrKind(int mode)        // -1 while the mode is not known
 MainWindow::MainWindow(const QString &settingsFile)
     : m_settings(settingsFile.isEmpty() ? new QSettings : new QSettings(settingsFile, QSettings::IniFormat)),
       m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine),
-      m_player(new IqPlayer), m_recorder(new IqRecorder), m_audioRecorder(new AudioRecorder)
+      m_player(new IqPlayer), m_history(new IqHistory), m_recorder(new IqRecorder), m_audioRecorder(new AudioRecorder)
 {
     setWindowTitle("shK4-IQ");
     m_skimmer = new SkimmerPanel(this);
@@ -320,9 +320,18 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_engine->moveToThread(&m_worker);
     m_audio->moveToThread(&m_worker);
     m_player->moveToThread(&m_worker);
+    m_history->moveToThread(&m_worker);
     m_recorder->moveToThread(&m_disk);
     m_audioRecorder->moveToThread(&m_disk);
     connect(&m_worker, &QThread::finished, m_player, &QObject::deleteLater);
+    connect(&m_worker, &QThread::finished, m_history, &QObject::deleteLater);
+    connect(m_player, &IqPlayer::ended, this, [this] { if (m_replaying) closePlayback(true); });
+    connect(m_history, &IqHistory::kept, this, [this](double seconds) { m_kept = seconds; });
+    connect(&m_cat, &CatClient::stateChanged, m_history, &IqHistory::setState);
+    connect(m_recorder, &IqRecorder::saved, this, [this](const QString &path, const QString &problem) {
+        if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
+        else QMessageBox::warning(this, tr("Replay"), tr("Not saved: %1").arg(problem));
+    });
     connect(&m_disk, &QThread::finished, m_recorder, &QObject::deleteLater);
     connect(&m_disk, &QThread::finished, m_audioRecorder, &QObject::deleteLater);
     connect(m_player, &IqPlayer::frameReceived, m_conditioner, &IqConditioner::process);
@@ -384,7 +393,8 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(&m_worker, &QThread::finished, m_engine, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_audio, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_conditioner, &QObject::deleteLater);
-    connect(m_iq, &IqClient::frameReceived, m_conditioner, &IqConditioner::process);
+    connect(m_iq, &IqClient::frameReceived, m_history, &IqHistory::process);
+    connect(m_history, &IqHistory::frameReceived, m_conditioner, &IqConditioner::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_engine, &SpectrumEngine::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_audio, &AudioEngine::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->skimmer(), &CwSkimmer::process);
@@ -420,7 +430,8 @@ MainWindow::MainWindow(const QString &settingsFile)
             m_split->setSizes({10000, 10000});      // share the height equally
         }
         m_pan[row->channel]->addRow(row);
-        m_clear[row->channel].add(*row);
+        // Not from a replay, nor the last rows of one: what is heard now is what counts.
+        if (!m_replaying && (m_playing || std::abs(QDateTime::currentMSecsSinceEpoch() - row->utcMs) < 5000)) m_clear[row->channel].add(*row);
         m_spanCenter[row->channel] = row->centerHz;
         m_spanRate[row->channel] = row->rate;
         if (m_playing) {
@@ -447,7 +458,17 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(&m_cat, &CatClient::onlineChanged, this,
             [this](bool, const QString &message) { m_catLabel->setText(message); showConnection(); applyAudio(); showMessages(); });
-    connect(&m_cat, &CatClient::stateChanged, this, [this](const RadioState &s) { if (!m_playing) onRadioState(s); });
+    connect(&m_cat, &CatClient::stateChanged, this, [this](const RadioState &s) {
+        // Whoever answers a call wants to hear what comes back.
+        const bool begins = s.transmitting && !m_wasSending;
+        m_wasSending = s.transmitting;
+        if (m_replaying && begins) {
+            closePlayback(true);
+            statusBar()->showMessage(tr("Back to live, as the K4 is transmitting"), 4000);
+        } else if (!m_playing) {
+            onRadioState(s);
+        }
+    });
     auto *tick = new QTimer(this);
     connect(tick, &QTimer::timeout, this, &MainWindow::refreshPanels);
     tick->start(500);
@@ -529,6 +550,15 @@ void MainWindow::buildSetup()
     m_alsoPlain = new QCheckBox(tr("Record audio without noise reduction too"));
     m_alsoPlain->setToolTip(tr("Record audio then writes a second file, in step with the first, to compare them"));
     form->addRow(QString(), m_alsoPlain);
+    m_keep = new QComboBox;
+    m_keep->addItem(tr("Nothing"), 0);
+    for (const int minutes : {1, 3, 5, 10}) m_keep->addItem(minutes == 1 ? tr("The last minute") : tr("The last %1 minutes").arg(minutes), minutes);
+    m_keep->setToolTip(tr("What Replay can go back over. It is kept in memory, not on the disk: about 90 MB a minute for\n"
+                          "both receivers at 192 kS/s and 16 bits, 140 MB at 24 bits, and at most 1 GB. It can take twice that while a replay is open."));
+    connect(m_keep, &QComboBox::currentIndexChanged, this, [this] {
+        QMetaObject::invokeMethod(m_history, [h = m_history, s = m_keep->currentData().toInt() * 60.] { h->keep(s); });
+    });
+    form->addRow(tr("Keep for Replay"), m_keep);
     auto *buttons = new QDialogButtonBox;
     m_setupConnect = buttons->addButton(tr("Connect"), QDialogButtonBox::AcceptRole);
     m_setupConnect->setDefault(true);
@@ -625,6 +655,10 @@ QWidget *MainWindow::buildHeader()
     m_record->setObjectName("record");
     auto *play = new QPushButton(tr("Play…"));
     play->setToolTip(tr("Open a recording and use the app on it as if it were live"));
+    m_replay = new QPushButton(tr("Replay"));
+    m_replay->setToolTip(tr("Hear the last half minute again, in both spans. Press again to go 10 seconds further back.\n"
+                            "It works without having recorded, and the radio stays connected."));
+    connect(m_replay, &QPushButton::clicked, this, &MainWindow::replay);
     connect(m_record, &QPushButton::clicked, this, &MainWindow::setRecording);
     connect(play, &QPushButton::clicked, this, &MainWindow::choosePlayback);
     m_skim = toggle(tr("Skimmer"), tr("Find and decode the CW, RTTY, FT8 and FT4 in the span"));
@@ -650,7 +684,7 @@ QWidget *MainWindow::buildHeader()
     connect(m_controls, &QAction::toggled, controls, &QPushButton::setChecked);
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // In groups, so that a small screen can have them on several lines.
-    top->add(FlowLayout::group({m_record, play, m_skim, m_skimList}, 8), true);
+    top->add(FlowLayout::group({m_record, play, m_replay, m_skim, m_skimList}, 8), true);
     top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
@@ -912,6 +946,7 @@ void MainWindow::buildMenu()
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     mirror(tr("Find Clear"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, m_clearButton);
     mirror(tr("Messages"), Qt::CTRL | Qt::SHIFT | Qt::Key_M, m_messageButton);
+    menu->addAction(tr("Replay"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), this, &MainWindow::replay);
     menu->addAction(tr("Zoom In"), this, [this] { for (auto *p : m_pan) p->zoomBy(.5); })
         ->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});     // with or without Shift
     menu->addAction(tr("Zoom Out"), QKeySequence(Qt::CTRL | Qt::Key_Minus), this, [this] { for (auto *p : m_pan) p->zoomBy(2); });
@@ -953,12 +988,16 @@ QWidget *MainWindow::buildPlaybackBar()
         updatePlayback();
     });
     auto *close = new QPushButton(tr("Back to live"));
+    m_saveReplay = new QPushButton(tr("Save"));
+    m_saveReplay->setToolTip(tr("Keep all that Replay can go back over as a recording, to play again later"));
+    connect(m_saveReplay, &QPushButton::clicked, this, &MainWindow::saveReplay);
     l->addWidget(m_playPause);
     l->addWidget(m_position, 1);
     l->addWidget(m_time);
     l->addSpacing(10);
     l->addWidget(m_playedName);
     l->addWidget(m_asRecordedButton);
+    l->addWidget(m_saveReplay);
     l->addWidget(close);
     connect(m_playPause, &QPushButton::clicked, this, [this] {
         QMetaObject::invokeMethod(m_player, m_paused ? &IqPlayer::play : &IqPlayer::pause);
@@ -988,7 +1027,8 @@ void MainWindow::setRecording(bool on)
     }
     if (m_playing || m_iqState != IqClient::State::Streaming) {
         m_record->setChecked(false);
-        statusBar()->showMessage(tr("Connect to the radio to record from it"), 4000);
+        statusBar()->showMessage(m_replaying ? tr("Save keeps what is replayed. To record what comes in now, go back to live first.")
+                                             : tr("Connect to the radio to record from it"), 4000);
         return;
     }
     const QDir folder(recordingFolder());
@@ -1039,9 +1079,57 @@ void MainWindow::choosePlayback()
 void MainWindow::playFile(const QString &path)
 {
     setAudioRecording(false);
+    if (m_replaying) closePlayback(false);
     if (!m_playing) m_reconnect = m_iqState != IqClient::State::Stopped;
     if (m_reconnect && !m_playing) endConnection();
     m_connectAtStart = false;
+    startPlayback(QFileInfo(path).completeBaseName());
+    QMetaObject::invokeMethod(m_player, [p = m_player, path] { p->open(path); });
+}
+
+void MainWindow::replay()
+{
+    if (m_replaying) {
+        const int to = std::max(0, m_playedMs / 100 - 100);
+        restartSkimmer();
+        QMetaObject::invokeMethod(m_player, [p = m_player, to] { p->seek(to / 10.); });
+        return;
+    }
+    if (m_playing) {
+        statusBar()->showMessage(tr("Go back to live first"), 4000);
+        return;
+    }
+    if (m_kept < 2) {
+        statusBar()->showMessage(m_keep->currentData().toInt() ? tr("Nothing to replay yet") : tr("Choose under Setup… how much to keep for Replay"), 4000);
+        return;
+    }
+    setAudioRecording(false);
+    m_reconnect = false;
+    m_replaying = true;
+    m_wasSending = m_cat.state().transmitting;
+    QMetaObject::invokeMethod(m_audio, &AudioEngine::stop);         // what is still to be heard of the present
+    startPlayback(tr("Replay"));
+    QMetaObject::invokeMethod(m_player, [p = m_player, h = m_history] {
+        h->setLive(false);
+        p->replay(h->take(), 30);
+    });
+}
+
+void MainWindow::saveReplay()
+{
+    const QDir folder(recordingFolder());
+    folder.mkpath(".");
+    const qint64 hz = m_spanCenter[0] ? m_spanCenter[0] : m_spanCenter[1];
+    const QString path = folder.filePath(QStringLiteral("%1 %2 MHz replay.k4iq").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"))
+                                             .arg(double(hz) / 1e6, 0, 'f', 3));
+    statusBar()->showMessage(tr("Saving…"));
+    QMetaObject::invokeMethod(m_history, [h = m_history, r = m_recorder, path] {
+        QMetaObject::invokeMethod(r, [r, path, all = h->taken()] { r->save(path, all); });
+    });
+}
+
+void MainWindow::startPlayback(const QString &name)
+{
     if (!m_playing) {
         m_liveMode = m_mode->currentData();
         m_liveWidth = m_width->currentData();
@@ -1052,18 +1140,20 @@ void MainWindow::playFile(const QString &path)
     m_asRecorded = true;
     m_recorded = m_played = {};
     m_playedMs = 0;
-    for (int i = 0; i < 2; ++i) m_spanCenter[i] = m_spanRate[i] = 0;
     restartSkimmer();
-    for (auto *p : m_pan) p->clear();
-    for (auto &c : m_clear) c.reset();
-    m_pan[1]->hide();
-    m_playedName->setText(QFileInfo(path).completeBaseName());
+    if (!m_replaying) {                 // a replay goes on in the same picture, zoomed as it was
+        for (int i = 0; i < 2; ++i) m_spanCenter[i] = m_spanRate[i] = 0;
+        for (auto *p : m_pan) p->clear();
+        for (auto &c : m_clear) c.reset();
+        m_pan[1]->hide();
+    }
+    m_playedName->setText(name);
+    m_saveReplay->setVisible(m_replaying);
     m_playbackBar->show();
     showConnection();
     onRadioState(m_played);
     applyAudio();
     labelSpots();
-    QMetaObject::invokeMethod(m_player, [p = m_player, path] { p->open(path); });
 }
 
 void MainWindow::closePlayback(bool reconnect)
@@ -1073,7 +1163,12 @@ void MainWindow::closePlayback(bool reconnect)
     // Blocking, so that everything it sent is on its way before the skimmer restarts.
     QMetaObject::invokeMethod(m_player, &IqPlayer::close, Qt::BlockingQueuedConnection);
     QMetaObject::invokeMethod(m_audio, &AudioEngine::stop);
-    m_playing = m_paused = false;
+    QMetaObject::invokeMethod(m_history, [h = m_history] {
+        h->release();
+        h->setLive(true);
+    });
+    const bool replayed = m_replaying;
+    m_playing = m_paused = m_replaying = false;
     m_playbackBar->hide();
     {
         const QSignalBlocker a(m_mode), b(m_width);
@@ -1082,8 +1177,10 @@ void MainWindow::closePlayback(bool reconnect)
         if (const int k = m_width->findData(m_liveWidth); k >= 0) m_width->setCurrentIndex(k);
     }
     restartSkimmer();
-    for (auto *p : m_pan) p->clear();
-    for (auto &c : m_clear) c.reset();
+    if (!replayed) {
+        for (auto *p : m_pan) p->clear();
+        for (auto &c : m_clear) c.reset();
+    }
     onRadioState(m_cat.state());
     applyAudio();
     showConnection();
@@ -1302,7 +1399,7 @@ void MainWindow::showConnection()
 {
     if (m_playing) {
         m_dot->setStyleSheet("background:#5aa9ff;border-radius:5px");
-        m_status->setText(tr("Playing a recording"));
+        m_status->setText(m_replaying ? tr("Replaying") : tr("Playing a recording"));
         return;
     }
     const bool up = m_iqState == IqClient::State::Streaming, idle = m_iqState == IqClient::State::Stopped;
@@ -1411,7 +1508,8 @@ void MainWindow::findClear()
     const bool live = m_pan[i]->isLive();
     std::vector<ClearSpot> found;
     QString here;
-    if (!v.hz) here = tr("Connect to the K4 with CAT first.");
+    if (m_replaying) here = tr("Go back to live first: this is about what is heard now.");
+    else if (!v.hz) here = tr("Connect to the K4 with CAT first.");
     else if (!live) here = tr("Waiting for the spectrum of the chosen VFO.");
     else if (!width) here = tr("It works in CW, SSB, AM and data modes.");
     else if (!heard.anyAllowed(q)) here = tr("%1 is not used in this part of the band. Tune to where it is.").arg(RadioState::modeName(v.mode));
@@ -1784,6 +1882,7 @@ void MainWindow::loadSettings()
     if (m_spots.settings().onSpectrum) m_labelTimer.start();
     m_skimList->setChecked(s.value("skimmerList", true).toBool());
     m_alsoPlain->setChecked(s.value("recordPlainAudio", false).toBool());
+    m_keep->setCurrentIndex(std::max(0, m_keep->findData(s.value("keepMinutes", 3).toInt())));
     m_heardButton->setChecked(s.value("heardBy", false).toBool());
     m_eqButton->setChecked(s.value("equalizer", false).toBool());
     m_skim->setChecked(s.value("skimmer", false).toBool());
@@ -1849,6 +1948,7 @@ void MainWindow::saveSettings()
     s.setValue("blankerLevel", m_nbLevel->value());
     s.setValue("audioDevice", m_device->currentData());
     s.setValue("recordPlainAudio", m_alsoPlain->isChecked());
+    s.setValue("keepMinutes", m_keep->currentData());
     for (int i = 0; i < 2; ++i)
         for (int b = 0; b < kBandCount; ++b)
             if (m_bandHz[i][b]) s.setValue(QStringLiteral("bands/%1%2").arg(i ? "B" : "A").arg(kBands[b].name), m_bandHz[i][b]);
@@ -1901,6 +2001,7 @@ void MainWindow::beginConnection()
     }
     m_connectAtStart = false;
     closePlayback(false);
+    QMetaObject::invokeMethod(m_history, &IqHistory::clear);
     m_setup->hide();
     saveSettings();
     for (auto *p : m_pan) p->clear();

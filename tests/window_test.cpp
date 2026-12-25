@@ -15,6 +15,7 @@
 #include <QProcess>
 #include <QSettings>
 #include <QSlider>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWheelEvent>
@@ -360,6 +361,75 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(says("turn on SUB"), 5000);
         listen->setCurrentText("MAIN");
         QVERIFY(!null->isVisible());
+        w.close();
+    }
+    void replaysWithoutLeavingTheRadio()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        QSettings(dir.filePath("t.ini"), QSettings::IniFormat).setValue("recordingFolder", dir.path());
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        auto *cat = w.findChild<CatClient *>();
+        auto &pan = *w.findChild<PanadapterWidget *>("MAIN");
+        VfoPanel &a = *w.findChildren<VfoPanel *>()[0];
+        auto *replay = button(w, "Replay"), *live = button(w, "Back to live"), *save = button(w, "Save");
+        replay->click();                                // nothing yet
+        QVERIFY(!live->isVisible());
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && a.shownHz() == 14074000 && pan.isLive(), 10000);
+        QTest::qWait(3500);
+        QVERIFY(cat->tune(0, 14060000));                // it moves on
+        QTRY_COMPARE(a.shownHz(), 14060000);
+        QTest::qWait(1500);
+
+        replay->click();
+        QVERIFY(live->isVisible() && save->isVisible());
+        QTRY_COMPARE(a.shownHz(), 14074000);            // as it was then
+        QVERIFY(cat->isOnline() && cat->state().vfo[0].hz == 14060000);     // the radio itself is where it was left
+        QVERIFY(button(w, "Disconnect"));
+        if (qEnvironmentVariableIsSet("GRAB_REPLAY")) {
+            w.resize(1500, 850);
+            QTest::qWait(700);
+            QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_REPLAY")));
+        }
+        emit pan.tuneRequested(14090000);               // another station, in the replay only
+        QCOMPARE(a.shownHz(), 14090000);
+        save->click();
+        QTRY_COMPARE(QDir(dir.path()).entryList({"*replay.k4iq"}).size(), 1);
+        replay->click();                                // back to its start
+        QVERIFY(live->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!live->isVisible(), 12000);        // over: live again by itself
+        QCOMPARE(a.shownHz(), 14060000);
+        QTRY_VERIFY(pan.isLive());
+        QVERIFY(button(w, "Disconnect") && cat->state().vfo[0].hz == 14060000);
+
+        // Answering a call brings back the present at once.
+        QTest::qWait(1500);
+        replay->click();
+        QTRY_VERIFY(live->isVisible());
+        QTcpSocket radio;
+        radio.connectToHost("127.0.0.1", quint16(ports[2].toInt()));
+        QVERIFY(radio.waitForConnected(3000));
+        radio.write("TQ1;");
+        QTRY_VERIFY(!live->isVisible() && cat->state().transmitting);
+        radio.write("TQ0;");
+        QTRY_VERIFY(!cat->state().transmitting);
+
+        // A recording opened during a replay does disconnect.
+        replay->click();
+        QTRY_VERIFY(live->isVisible());
+        w.playFile(dir.filePath(QDir(dir.path()).entryList({"*replay.k4iq"})[0]));
+        QVERIFY(!save->isVisible());
+        QTRY_VERIFY(button(w, "Connect") && !cat->isOnline());
+        QTRY_COMPARE(a.shownHz(), 14074000);
+        live->click();
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && a.shownHz() == 14060000 && pan.isLive(), 10000);
         w.close();
     }
     void findsAClearFrequency()
