@@ -68,8 +68,6 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 - The pileup helper on a real pileup
 - The squelch on weak voices and in a crowded band
-- Messages on the radio, in TX test first: that Stop ends CW and voice at once, and that TX lights through a message
-- Diversity with two different antennas. So far the K4's two receivers were only seen in step on what looks like one
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper
 - DeepFilter on weak live voices
