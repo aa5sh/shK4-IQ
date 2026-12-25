@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QIcon>
+#include <QPalette>
 #include <QStyleHints>
 #include <QTimer>
 #include <memory>
@@ -20,6 +21,17 @@ int main(int argc, char **argv)
 #ifdef Q_OS_LINUX
     QApplication::setWindowIcon(QIcon(":/shK4-IQ.png"));
     QApplication::setDesktopFileName("com.aa5sh.shk4iq");   // Wayland finds the icon by this
+    // Not every desktop there heeds the color scheme below.
+    QPalette dark(QColor(0x2d, 0x2d, 0x2d), QColor(0x1e, 0x1e, 0x1e));
+    dark.setColor(QPalette::Base, QColor(0x17, 0x17, 0x17));
+    dark.setColor(QPalette::AlternateBase, QColor(0x24, 0x24, 0x24));
+    dark.setColor(QPalette::Highlight, QColor(0x1f, 0x6f, 0xb5));
+    dark.setColor(QPalette::HighlightedText, Qt::white);
+    dark.setColor(QPalette::Link, QColor(0x6c, 0xb4, 0xf0));
+    dark.setColor(QPalette::PlaceholderText, QColor(0x90, 0x90, 0x90));
+    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        dark.setColor(QPalette::Disabled, role, QColor(0x80, 0x80, 0x80));
+    QApplication::setPalette(dark);
 #endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
