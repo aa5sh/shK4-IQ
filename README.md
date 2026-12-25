@@ -272,10 +272,6 @@ GNOME Keyring or KWallet. It has been tested only against the simulator so far, 
 
 On a Linux PC, run `scripts/release-linux.sh`. `.github/workflows/linux.yml` lists the packages it needs.
 
-### Tests on GitHub
-
-Every push to `main` runs all tests on a Mac. A pull request runs them on macOS, Windows and Linux.
-
 ## Develop without the radio
 
     python3 tools/k4sim.py                       # then connect to 127.0.0.1, password "test"
