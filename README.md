@@ -62,7 +62,8 @@ tune to it.
 ## Use
 
 - **Wheel over the spectrum or waterfall** tunes that receiver's VFO in the K4's own tuning step, shown in its panel.
-- Pinch or ⌘ + wheel (Ctrl on Windows and Linux) zooms, drag or horizontal scroll pans, **Full span** resets.
+- **Zoom +** and **Zoom −** (⌘+ and ⌘−, Ctrl on Windows and Linux) zoom both receivers around where you listen. Pinch or
+  ⌘ + wheel zooms one of them around the pointer. **Span** goes straight to 5, 10, 25, 50 or 100 kHz (⌘1 to ⌘5). Drag or horizontal scroll pans, **Full span** (⌘0) resets.
 - **Wheel over a frequency digit** to tune that digit. Click a VFO's panel to choose which one the **band buttons**
   move. Each button returns to where that VFO last was on the band.
 - Double-click tunes the K4 (VFO A on MAIN, VFO B on SUB). It is refused during transmit. In CW, SSB and AM it lands

@@ -766,6 +766,15 @@ void PanadapterWidget::zoom(double x, double factor)
     setView(at - (at - m_viewLow) * span / m_viewSpan, span);
 }
 
+void PanadapterWidget::showSpan(double hz)
+{
+    if (!m_row) return;
+    const double span = std::clamp(hz, kMinSpan, double(m_row->rate));
+    const double at = double(m_listening.hz ? m_listening.hz : m_vfo.hz);
+    const bool inView = at >= m_viewLow && at <= m_viewLow + m_viewSpan;
+    setView((inView ? at : m_viewLow + m_viewSpan / 2) - span / 2, span);
+}
+
 bool PanadapterWidget::event(QEvent *e)
 {
     if (e->type() == QEvent::NativeGesture) {

@@ -67,6 +67,9 @@ public:
     std::optional<double> dbmOffset() const { return m_dbmOffset; }
     void setIdleText(const QString &text);
     void showFullSpan();
+    // Around the frequency listened to, or the middle if that is out of view.
+    void showSpan(double hz);
+    void zoomBy(double factor) { showSpan(m_viewSpan * factor); }       // below 1 zooms in
     void clearPeaks();
     // When the waterfall row at y was received, ms since the epoch; 0 = not known.
     qint64 utcAt(double y) const;

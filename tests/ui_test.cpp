@@ -65,6 +65,37 @@ private slots:
         w.addRow(row(7100000));                                  // band change
         QCOMPARE(doubleClick(w, 546), 7100000);
     }
+    void zoomButtonsKeepTheStationInView()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);            // 192 Hz per pixel, from x = 46
+        w.show();
+        w.zoomBy(.5);                   // nothing to zoom yet
+        w.addRow(row(14080000));
+        w.setVfo(14100000, std::nullopt);
+        w.zoomBy(.5);
+        QCOMPARE(doubleClick(w, 546), 14100000);
+        QCOMPARE(doubleClick(w, 646), 14109600);        // 96 Hz per pixel
+        w.setListening(14090000, std::nullopt);         // the PC's own frequency goes first
+        w.zoomBy(.5);
+        QCOMPARE(doubleClick(w, 546), 14090000);
+        w.setListening(14000000, std::nullopt);         // out of view: around the middle
+        w.zoomBy(.5);
+        QCOMPARE(doubleClick(w, 546), 14090000);
+        for (int i = 0; i < 20; ++i) w.zoomBy(.5);      // to 2 kHz and no further
+        QCOMPARE(doubleClick(w, 946) - doubleClick(w, 546), 800);
+        for (int i = 0; i < 20; ++i) w.zoomBy(2);
+        QCOMPARE(doubleClick(w, 646), 14099200);        // the full span again
+        w.showSpan(50000);
+        QCOMPARE(doubleClick(w, 546), 14009000);        // in view again, but the band ends there
+        w.setListening(0, std::nullopt);
+        w.showFullSpan();
+        w.showSpan(25000);
+        QCOMPARE(doubleClick(w, 546), 14100000);
+        QCOMPARE(doubleClick(w, 946), 14110000);        // 25 Hz per pixel
+        w.showSpan(1e6);                                // more than there is
+        QCOMPARE(doubleClick(w, 646), 14099200);
+    }
     void bandPlanFitsTheBands()
     {
         qint64 last = 0;

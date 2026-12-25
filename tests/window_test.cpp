@@ -8,6 +8,8 @@
 #include <QComboBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QMenu>
+#include <QPushButton>
 #include <QProcess>
 #include <QSettings>
 #include <QSlider>
@@ -50,6 +52,48 @@ private slots:
             }
             if (qEnvironmentVariableIsSet("GRAB_SMALL")) QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_SMALL") + QString::number(width) + ".png"));
         }
+    }
+    void zoomsFromButtonsAndKeys()
+    {
+        QTemporaryDir dir;
+        MainWindow w(dir.filePath("zoom.ini"));
+        w.show();
+        auto &pan = *w.findChild<PanadapterWidget *>("MAIN");
+        auto r = std::make_shared<SpectrumRow>();
+        r->bits = 24;
+        r->rate = 192000;
+        r->centerHz = 14080000;
+        r->db.assign(4096, -100.f);
+        pan.addRow(r);
+        const int middle = 46 + (pan.width() - 54) / 2;
+        const auto span = [&] {                         // between two places 200 pixels apart
+            QList<qint64> hz;
+            const auto c = connect(&pan, &PanadapterWidget::tuneRequested, &pan, [&hz](qint64 f) { hz += f; });
+            for (const int x : {middle - 100, middle + 100}) QTest::mouseDClick(&pan, Qt::LeftButton, {}, {x, 100});
+            disconnect(c);
+            return hz.size() == 2 ? double(hz[1] - hz[0]) : 0.;
+        };
+        const double full = span();
+        QVERIFY(full > 0);
+        const auto zoomed = [&](double by) { return std::abs(span() * by - full) <= 40 * by; };
+        button(w, "Zoom +")->click();
+        QVERIFY(zoomed(2));
+        w.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        QTest::keyClick(&w, Qt::Key_Equal, Qt::ControlModifier);
+        QVERIFY(zoomed(4));
+        QTest::keyClick(&w, Qt::Key_Minus, Qt::ControlModifier);
+        QVERIFY(zoomed(2));
+        button(w, "Zoom −")->click();
+        QVERIFY(zoomed(1));
+        QTest::keyClick(&w, Qt::Key_3, Qt::ControlModifier);
+        QVERIFY(zoomed(192 / 25.));
+        const auto spans = qobject_cast<QPushButton *>(button(w, "Span"))->menu()->actions();
+        QCOMPARE(spans.size(), 5);
+        spans[4]->trigger();
+        QVERIFY(zoomed(1.92));
+        QTest::keyClick(&w, Qt::Key_0, Qt::ControlModifier);
+        QVERIFY(zoomed(1));
     }
     void decodedTextFollowsTheVfo()
     {

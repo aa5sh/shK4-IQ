@@ -645,7 +645,25 @@ QWidget *MainWindow::buildHeader()
     });
     auto *full = new QPushButton(tr("Full span"));
     full->setToolTip(tr("Undo zooming and panning"));
-    bandRow->add(FlowLayout::group({m_sub, full}, 6));
+#ifdef Q_OS_MACOS
+    const QString pointer = tr("\nTo zoom around the pointer, pinch or hold ⌘ and turn the wheel.");
+#else
+    const QString pointer = tr("\nTo zoom around the pointer, pinch or hold Ctrl and turn the wheel.");
+#endif
+    auto *out = new QPushButton(tr("Zoom −")), *in = new QPushButton(tr("Zoom +"));
+    out->setToolTip(tr("Show twice as much of the spectrum and waterfall") + pointer);
+    in->setToolTip(tr("Show half as much of the spectrum and waterfall, around where you listen") + pointer);
+    connect(out, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->zoomBy(2); });
+    connect(in, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->zoomBy(.5); });
+    auto *span = new QPushButton(tr("Span"));
+    span->setToolTip(tr("Show this much of the spectrum and waterfall, around where you listen"));
+    m_spans = new QMenu(span);
+    int key = Qt::Key_1;
+    for (const int khz : {5, 10, 25, 50, 100})
+        m_spans->addAction(tr("%1 kHz").arg(khz), QKeySequence(Qt::CTRL | Qt::Key(key++)), this,
+                           [this, khz] { for (auto *p : m_pan) p->showSpan(khz * 1000.); });
+    span->setMenu(m_spans);
+    bandRow->add(FlowLayout::group({m_sub, out, in, span, full}, 6));
     column->addWidget(m_bandRow);
 
     connect(m_connect, &QPushButton::clicked, this, [this] {
@@ -780,6 +798,10 @@ void MainWindow::buildMenu()
     list->setEnabled(false);
     connect(m_skim, &QPushButton::toggled, list, &QAction::setEnabled);
     mirror(tr("Heard By"), Qt::CTRL | Qt::SHIFT | Qt::Key_H, m_heardButton);
+    menu->addAction(tr("Zoom In"), this, [this] { for (auto *p : m_pan) p->zoomBy(.5); })
+        ->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});     // with or without Shift
+    menu->addAction(tr("Zoom Out"), QKeySequence(Qt::CTRL | Qt::Key_Minus), this, [this] { for (auto *p : m_pan) p->zoomBy(2); });
+    menu->addMenu(tr("Span"))->addActions(m_spans->actions());
     menu->addAction(tr("Full Span"), QKeySequence(Qt::CTRL | Qt::Key_0), this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
     menu->addSeparator();
     menu->addAction(tr("Full Screen"), QKeySequence(QKeySequence::FullScreen), this,

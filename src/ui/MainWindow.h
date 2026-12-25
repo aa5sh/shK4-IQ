@@ -157,6 +157,7 @@ private:
 
     QSplitter *m_split;
     PanadapterWidget *m_pan[2];
+    QMenu *m_spans;                     // widths to zoom to
     SkimmerPanel *m_skimmer;
     HeardByPanel *m_heardBy;
     SpotCenter m_spots{this};
