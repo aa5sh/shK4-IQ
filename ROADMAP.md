@@ -69,8 +69,6 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 ## Still to confirm on the air
 
 - The pileup helper on a real pileup
-- The clear frequency finder in a contest or on a crowded band
-- Instant replay on the radio, and that it returns to live when transmitting
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper
