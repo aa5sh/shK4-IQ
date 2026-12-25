@@ -163,6 +163,22 @@ first, as both must be on the same frequency. This needs a K4 with the second re
 
 To hear the antennas separately, one in each ear, choose **MAIN + SUB** instead.
 
+## Find a clear frequency
+
+**Find clear** (⇧⌘F) shows where there is room to call CQ, in the mode of the chosen VFO. The places are marked green on
+the spectrum, the best one brightest, and listed with how long each has been quiet and how far it is to the nearest signal
+beside it. **Tune to it** goes to the best; double-click another one in the list or on the spectrum. This does not transmit.
+
+- The app keeps track of the whole span from the moment it connects, so pauses between overs do not look like a free
+  frequency for long. Nothing is suggested before 10 seconds of listening, and longer is better: a station can listen for
+  a minute.
+- It also says whether your own frequency is in use.
+- It leaves out the usual FT8, FT4 and WSPR frequencies, the beacons, 14.230 and 14.300 MHz, and places where a cluster
+  spotted someone in the last 10 minutes.
+- **It knows only what your antenna hears.** Listen, and ask whether the frequency is in use before you call.
+- CW, digital and phone go by the US band plan, with the limits of the Extra class. **Stay within your own license.**
+- It works in CW, SSB, AM and the data modes, but not on 60 m or in FM, which have channels.
+
 ## Messages
 
 **Messages** (⇧⌘M) sends CW texts, and plays the voice messages recorded in the K4. **It transmits.**

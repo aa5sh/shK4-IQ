@@ -55,6 +55,8 @@ public:
     void setTransmit(qint64 hz, std::optional<std::pair<int, int>> passband);
     // Where to call a station that works split. 0: no mark.
     void setSuggestion(qint64 hz);
+    // Where there is room to call CQ, best first, and what a transmission there takes up. A click goes to them exactly.
+    void setClear(const QList<qint64> &hz, std::pair<int, int> width);
     // The user's notches, the automatic ones and the CW peak filter (0: off).
     void setNotches(const std::vector<Notch> &notches);
     void setTones(const QList<qint64> &carriers, qint64 peakHz);
@@ -159,6 +161,9 @@ private:
     std::vector<Notch> m_notches;
     QList<qint64> m_carriers;
     qint64 m_peakHz = 0, m_suggestion = 0;
+    QList<qint64> m_clear;
+    std::pair<int, int> m_clearWidth;
+    void drawClear(QPainter &p) const;
     QList<SpotLabel> m_spots;
     std::vector<std::pair<QRectF, qint64>> m_spotBoxes;     // as last drawn
     QElapsedTimer m_sinceRow, m_clock;

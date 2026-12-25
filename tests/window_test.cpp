@@ -362,6 +362,50 @@ private slots:
         QVERIFY(!null->isVisible());
         w.close();
     }
+    void findsAClearFrequency()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        auto *cat = w.findChild<CatClient *>();
+        auto *panel = w.findChild<QDockWidget *>("clear");
+        auto *here = w.findChild<QLabel *>("clearHere");
+        auto *table = w.findChild<QTableWidget *>("clearTable");
+        auto *tune = button(w, "Tune to it");
+        button(w, "Find clear")->click();
+        QVERIFY(panel->isVisible() && here->text().contains("CAT") && !tune->isEnabled());
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].hz == 14074000, 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(here->text().contains("Listening"), qPrintable(here->text()), 5000);     // USB, from 14.150 on
+        QVERIFY(cat->setMode(0, 3));
+        QTRY_VERIFY_WITH_TIMEOUT(table->rowCount() > 2 && tune->isEnabled(), 20000);
+        QTRY_VERIFY2(here->text().contains("not a place to call in CW"), qPrintable(here->text()));      // 14.074, where FT8 is
+        const qint64 best = qRound64(table->item(0, 0)->text().toDouble() * 1000), second = qRound64(table->item(1, 0)->text().toDouble() * 1000);
+        QVERIFY(best >= 14000250 && best <= 14069750 && second != best);
+        if (qEnvironmentVariableIsSet("GRAB_CLEAR")) {
+            w.resize(1500, 850);
+            QTest::qWait(300);
+            QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_CLEAR")));
+        }
+        tune->click();
+        QTRY_COMPARE(cat->state().vfo[0].hz, best);
+        QTRY_VERIFY_WITH_TIMEOUT(here->text().contains("has been quiet"), 3000);
+        QTRY_VERIFY(!tune->isEnabled());                // it is there
+        emit table->cellDoubleClicked(1, 0);
+        QTRY_VERIFY(cat->state().vfo[0].hz != best);
+        QVERIFY(!cat->state().transmitting && !cat->state().split);
+        QVERIFY(cat->setMode(0, 4));                    // FM
+        QTRY_VERIFY(table->rowCount() == 0 && here->text().contains("CW, SSB"));
+        panel->close();
+        QVERIFY(!button(w, "Find clear")->isChecked());
+        w.close();
+    }
     void putsTheTransmitterInThePileup()
     {
         QProcess sim;

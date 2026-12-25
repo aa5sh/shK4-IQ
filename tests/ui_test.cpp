@@ -40,6 +40,18 @@ class UiTest : public QObject {
         QApplication::sendEvent(&w, &e);
     }
 private slots:
+    void clearMarksTuneExactly()
+    {
+        PanadapterWidget w("MAIN", Qt::green);
+        w.resize(1054, 400);            // 192 Hz per pixel, 14.080 MHz at 546
+        w.show();
+        w.addRow(row(14080000));
+        w.setClear({14099000}, {100, 2900});
+        QCOMPARE(doubleClick(w, 653), 14099000);        // 14100.5, inside it
+        QVERIFY(doubleClick(w, 640) != 14099000);       // 14098.0
+        w.setClear({}, {});
+        QVERIFY(doubleClick(w, 653) != 14099000);
+    }
     void tuningFollowsZoomAndPan()
     {
         PanadapterWidget w("MAIN", Qt::green);

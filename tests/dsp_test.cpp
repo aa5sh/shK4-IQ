@@ -1,4 +1,5 @@
 #include "audio/AudioEngine.h"
+#include "dsp/ClearFrequency.h"
 #include "dsp/SnapToSignal.h"
 #include "dsp/WidebandBlanker.h"
 #include <QElapsedTimer>
@@ -249,6 +250,101 @@ private slots:
         QCOMPARE(after.carriers(), std::vector<qint64>{14091500});
         demodulate(96000, {14090000, 3, -250, 250, 600}, s, {{}, true}, 3, &after);
         QVERIFY(after.carriers().empty());
+    }
+    void findsClearFrequencies()
+    {
+        // Noise as 4096 points at 192 kHz give it, 30 rows a second, and stations: from, to, dB over the noise, and
+        // the seconds it sends out of ten.
+        struct Station { double low, high; float db; int on; };
+        std::mt19937 rng(5);
+        std::gamma_distribution<float> chi(3, 1 / 3.f);
+        qint64 ms = 1000000;
+        const auto listen = [&](ClearFrequency &c, qint64 center, const std::vector<Station> &stations, int seconds, float crash = 0) {
+            for (int i = 0; i < 30 * seconds; ++i) {
+                ms += 33 + i % 3 / 2;
+                SpectrumRow r;
+                r.rate = 192000;
+                r.centerHz = center;
+                r.utcMs = ms;
+                for (int k = 0; k < 4096; ++k) {
+                    const double hz = r.centerHz - 96000 + (k + .5) * 192000 / 4096;
+                    float p = 1;
+                    for (const Station &s : stations)
+                        if (hz >= s.low && hz <= s.high && i / 30 % 10 < s.on) p += std::pow(10.f, s.db / 10);
+                    if (crash > 0 && i % 60 < 3) p *= crash;
+                    r.db.push_back(-110 + 10 * std::log10(p * chi(rng) + 1e-9f));
+                }
+                c.add(r);
+            }
+        };
+        const auto hits = [](const ClearSpot &s, std::pair<int, int> w, const Station &t) { return s.hz + w.second > t.low && s.hz + w.first < t.high; };
+
+        // A phone band: a station every 4 kHz but for two gaps, some rarely sending, one weak.
+        ClearFrequency c;
+        std::vector<Station> band;
+        for (int khz = 14150; khz < 14350; khz += 4)
+            if (khz != 14202 && khz != 14258) band.push_back({khz * 1e3 + 100, khz * 1e3 + 2900, khz % 3 ? 20.f : 8.f, khz % 5 ? 6 : 2});
+        const Station weak{14257100, 14259900, 2.5, 10};
+        band.push_back(weak);
+        ClearFrequency::Query q{2, 14250000, {}, {}, {}};
+        listen(c, 14250000, band, 5);
+        QCOMPARE(c.find(q).size(), size_t(0));          // too early to say
+        QVERIFY(c.listened() < ClearFrequency::kNeeded);
+        listen(c, 14250000, band, 25, 300);             // with crashes of static
+        QCOMPARE(c.listened(), int(ClearFrequency::kNeeded));
+        auto found = c.find(q);
+        QCOMPARE(found.size(), size_t(1));              // not on the weak voice, although no part of it stands out
+        QCOMPARE(found[0].hz, 14202000);
+        QVERIFY(found[0].quietSeconds >= 28 && found[0].roomHz >= 700 && found[0].roomHz <= 1200);
+        QVERIFY(c.check(14206000, q)->quietSeconds < 10);
+        q.spotted = {14202500};                         // others hear a station there
+        QVERIFY(c.find(q).empty());
+        q.spotted.clear();
+
+        // Tuned on, what is known of the part still in the span stays; the rest is new.
+        listen(c, 14230000, band, 1);
+        QVERIFY(c.find(q).size() == 1 && c.find(q)[0].quietSeconds >= 29);
+        QVERIFY(c.listened() <= 1);
+        // Someone starts there: gone at once.
+        band.push_back({14202100, 14204900, 15, 10});
+        listen(c, 14230000, band, 1);
+        QVERIFY(c.find(q).empty());
+
+        // An empty band: noise alone is never taken for a station, and nothing is suggested off its place.
+        ClearFrequency e;
+        listen(e, 14080000, {{14030000, 14030040, 25, 5}}, 60);
+        for (qint64 hz = 14000000; hz < 14160000; hz += 500)
+            if (std::abs(hz - 14030000) > 500) QVERIFY2(e.check(hz, {3, 0, {}, {}, {}})->quietSeconds >= 58, qPrintable(QString::number(hz)));
+        for (const int mode : {1, 2, 3, 5, 6, 7}) {
+            const ClearFrequency::Query any{mode, 14031000, {}, {}, {}};
+            const auto w = *ClearFrequency::width(any);
+            const auto list = e.find(any);
+            QVERIFY(!list.empty());
+            for (const ClearSpot &s : list) {
+                const qint64 low = s.hz + w.first, high = s.hz + w.second;
+                QVERIFY(!hits(s, w, {14030000, 14030040, 0, 0}));
+                if (mode == 3 || mode == 7) QVERIFY((low >= 14000000 && high <= 14070000) || (low >= 14112000 && high <= 14150000));
+                else if (mode == 6) QVERIFY(low >= 14070000 && high <= 14112000 && (high <= 14074000 || low >= 14077000) && (high <= 14099500 || low >= 14100500));
+                else QVERIFY(low >= 14150000 && high <= 14350000);
+            }
+        }
+        QVERIFY(e.find({4, 14031000, {}, {}, {}}).empty());             // FM has channels
+        // The same ones stay while they are as good.
+        ClearFrequency::Query cw{3, 14031000, {}, {}, {}};
+        const auto before = e.find(cw);
+        for (const ClearSpot &s : before) cw.shown.push_back(s.hz);
+        cw.nearHz = 14045000;
+        listen(e, 14080000, {{14030000, 14030040, 25, 5}}, 2);
+        const auto after = e.find(cw);
+        for (const ClearSpot &s : before) QVERIFY(std::any_of(after.begin(), after.end(), [&s](auto &o) { return o.hz == s.hz; }));
+        // The K4 streams nothing while it transmits, which does not count as quiet.
+        const int quiet = e.check(14020000, cw)->quietSeconds;
+        ms += 60000;
+        listen(e, 14080000, {}, 1);
+        QVERIFY(e.check(14020000, cw)->quietSeconds <= quiet + 2);
+        ms -= 100000;                                   // a recording wound back
+        listen(e, 14080000, {}, 1);
+        QVERIFY(!e.check(14020000, cw));
     }
     void snapFindsCarriersAndVoices()
     {

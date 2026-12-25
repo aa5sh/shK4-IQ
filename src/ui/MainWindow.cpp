@@ -113,6 +113,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_pileup = new PileupPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_pileup);
     m_pileup->hide();
+    m_clearPanel = new ClearPanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_clearPanel);
+    m_clearPanel->hide();
     m_messages = new MessagePanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_messages);
     m_messages->hide();
@@ -246,6 +249,15 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_messages->say(on ? tr("Sending. Esc or Stop ends it.") : problem);
         showMessages();
     });
+    connect(m_clearPanel, &ClearPanel::closed, this, [this] { m_clearButton->setChecked(false); });
+    connect(m_clearPanel, &ClearPanel::tuneRequested, this, [this](qint64 hz) {
+        const RadioState s = radio();
+        if (!tune(m_activeVfo, hz) || m_playing) return;
+        if (s.txVfo() != m_activeVfo) statusBar()->showMessage(s.split ? tr("Split is on: the K4 transmits on VFO B.") : tr("The K4 transmits on VFO A."), 6000);
+        else if (s.xit && s.vfo[m_activeVfo].ritHz) statusBar()->showMessage(tr("XIT is on: the K4 transmits beside that frequency."), 6000);
+    });
+    m_clearTimer.setInterval(1000);
+    connect(&m_clearTimer, &QTimer::timeout, this, &MainWindow::findClear);
     connect(m_pileup, &PileupPanel::closed, this, [this] { m_pileupButton->setChecked(false); });
     connect(m_pileup, &PileupPanel::callRequested, this, &MainWindow::callOn);
     connect(m_pileup, &PileupPanel::resetRequested, this, [this] {
@@ -408,6 +420,7 @@ MainWindow::MainWindow(const QString &settingsFile)
             m_split->setSizes({10000, 10000});      // share the height equally
         }
         m_pan[row->channel]->addRow(row);
+        m_clear[row->channel].add(*row);
         m_spanCenter[row->channel] = row->centerHz;
         m_spanRate[row->channel] = row->rate;
         if (m_playing) {
@@ -622,6 +635,7 @@ QWidget *MainWindow::buildHeader()
     spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
     m_heardButton = toggle(tr("Heard by"), tr("Who hears you: the Reverse Beacon stations and people that reported your callsign in the last hour"));
     m_pileupButton = toggle(tr("Pileup"), tr("For a CW station working split: whom it answers, where they were, and where to call next"));
+    m_clearButton = toggle(tr("Find clear"), tr("Where there is room to call CQ, in the mode of the chosen VFO"));
     m_messageButton = toggle(tr("Messages"), tr("Send CW texts and the K4's voice messages. This transmits, once allowed there."));
     m_displayButton = new QPushButton(tr("Display"));
     m_displayButton->setToolTip(tr("Spectrum and waterfall settings"));
@@ -637,7 +651,7 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // In groups, so that a small screen can have them on several lines.
     top->add(FlowLayout::group({m_record, play, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_messageButton}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
@@ -750,6 +764,13 @@ QWidget *MainWindow::buildHeader()
     connect(m_skimList, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on && m_skim->isChecked()); });
     connect(m_heardButton, &QPushButton::toggled, m_heardBy, &QDockWidget::setVisible);
     connect(m_messageButton, &QPushButton::toggled, this, [this](bool on) { m_messages->setVisible(on); showMessages(); });
+    connect(m_clearButton, &QPushButton::toggled, this, [this](bool on) {
+        m_clearPanel->setVisible(on);
+        m_clearShown.clear();
+        if (on) m_clearTimer.start();
+        else m_clearTimer.stop();
+        findClear();
+    });
     connect(m_pileupButton, &QPushButton::toggled, this, [this](bool on) {
         m_pileup->setVisible(on);
         m_tracker.reset();
@@ -889,6 +910,7 @@ void MainWindow::buildMenu()
     mirror(tr("Heard By"), Qt::CTRL | Qt::SHIFT | Qt::Key_H, m_heardButton);
     mirror(tr("Equalizer"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, m_eqButton);
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
+    mirror(tr("Find Clear"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, m_clearButton);
     mirror(tr("Messages"), Qt::CTRL | Qt::SHIFT | Qt::Key_M, m_messageButton);
     menu->addAction(tr("Zoom In"), this, [this] { for (auto *p : m_pan) p->zoomBy(.5); })
         ->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});     // with or without Shift
@@ -1033,6 +1055,7 @@ void MainWindow::playFile(const QString &path)
     for (int i = 0; i < 2; ++i) m_spanCenter[i] = m_spanRate[i] = 0;
     restartSkimmer();
     for (auto *p : m_pan) p->clear();
+    for (auto &c : m_clear) c.reset();
     m_pan[1]->hide();
     m_playedName->setText(QFileInfo(path).completeBaseName());
     m_playbackBar->show();
@@ -1060,6 +1083,7 @@ void MainWindow::closePlayback(bool reconnect)
     }
     restartSkimmer();
     for (auto *p : m_pan) p->clear();
+    for (auto &c : m_clear) c.reset();
     onRadioState(m_cat.state());
     applyAudio();
     showConnection();
@@ -1365,6 +1389,46 @@ void MainWindow::followPileup()
                        : !m_skim->isChecked() ? tr("Turn on the Skimmer, with CW: it reads the station and its callers.") : QString();
     m_pileup->show(m_tracker, hint, m_spots.ownCall(), !m_playing && m_cat.isOnline(), r.split ? r.txHz() : 0,
                    [this](const QString &call) { return m_spots.log().countryOf(call); });
+}
+
+void MainWindow::findClear()
+{
+    if (!m_clearButton->isChecked()) {
+        for (auto *p : m_pan) p->setClear({}, {});
+        return;
+    }
+    const RadioState &r = radio();
+    if (r.transmitting) return;
+    const int i = m_activeVfo;
+    const VfoState &v = r.vfo[i];
+    ClearFrequency::Query q{v.mode, v.hz, {m_clearShown.begin(), m_clearShown.end()}, {}, r.passband(i)};
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!m_playing)
+        for (const ClusterSpot &s : m_spots.recent())
+            if (!s.history && now - s.heardMs < 10 * 60000 && s.call != m_spots.ownCall()) q.spotted.push_back(s.hz);
+    const auto width = ClearFrequency::width(q);
+    const ClearFrequency &heard = m_clear[i];
+    const bool live = m_pan[i]->isLive();
+    std::vector<ClearSpot> found;
+    QString here;
+    if (!v.hz) here = tr("Connect to the K4 with CAT first.");
+    else if (!live) here = tr("Waiting for the spectrum of the chosen VFO.");
+    else if (!width) here = tr("It works in CW, SSB, AM and data modes.");
+    else if (!heard.anyAllowed(q)) here = tr("%1 is not used in this part of the band. Tune to where it is.").arg(RadioState::modeName(v.mode));
+    else {
+        found = heard.find(q);
+        const auto at = heard.check(v.hz, q);
+        if (heard.listened() < ClearFrequency::kNeeded && found.empty()) here = tr("Listening for %1 seconds…").arg(int(ClearFrequency::kNeeded));
+        else if (!at) here = tr("Not listened to your frequency for long enough yet.");
+        else if (at->quietSeconds < ClearFrequency::kNeeded) here = at->quietSeconds < 2 ? tr("Your frequency is in use.") : tr("Your frequency was in use %1 seconds ago.").arg(at->quietSeconds);
+        else if (!ClearFrequency::allowed(v.hz, q)) here = tr("Your frequency is quiet, but it is not a place to call in %1.").arg(RadioState::modeName(v.mode));
+        else here = tr("Your frequency has been quiet for %1.").arg(ClearPanel::duration(at->quietSeconds));
+        if (found.empty() && heard.listened() >= ClearFrequency::kNeeded) here += ' ' + tr("Nothing clear at the moment.");
+    }
+    m_clearShown.clear();
+    for (const ClearSpot &s : found) m_clearShown << s.hz;
+    for (int k = 0; k < 2; ++k) m_pan[k]->setClear(k == i ? m_clearShown : QList<qint64>(), width.value_or(std::pair{0, 0}));
+    m_clearPanel->show(here, found, v.hz);
 }
 
 void MainWindow::showMessages()
@@ -1724,6 +1788,7 @@ void MainWindow::loadSettings()
     m_eqButton->setChecked(s.value("equalizer", false).toBool());
     m_skim->setChecked(s.value("skimmer", false).toBool());
     m_pileupButton->setChecked(s.value("pileup", false).toBool());
+    m_clearButton->setChecked(s.value("findClear", false).toBool());
     m_messages->load(s);
     m_messageButton->setChecked(s.value("messagesShown", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
@@ -1791,6 +1856,7 @@ void MainWindow::saveSettings()
     s.setValue("skimmerList", m_skimList->isChecked());
     s.setValue("heardBy", m_heardButton->isChecked());
     s.setValue("pileup", m_pileupButton->isChecked());
+    s.setValue("findClear", m_clearButton->isChecked());
     m_messages->save(s);
     s.setValue("messagesShown", m_messageButton->isChecked());
     SpotDialog::save(s, m_spots.settings());
@@ -1838,6 +1904,7 @@ void MainWindow::beginConnection()
     m_setup->hide();
     saveSettings();
     for (auto *p : m_pan) p->clear();
+    for (auto &c : m_clear) c.reset();
     m_pan[1]->hide();
     const QByteArray cert = QByteArray::fromHex(m_settings->value(certKey()).toByteArray());
     QMetaObject::invokeMethod(m_iq, [=, this, port = quint16(m_iqPort->value()), password = m_password->text()] {

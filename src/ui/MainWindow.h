@@ -9,6 +9,7 @@
 #include "ui/Notifier.h"
 #include "ui/PanadapterWidget.h"
 #include "ui/HeardByPanel.h"
+#include "ui/ClearPanel.h"
 #include "ui/PileupPanel.h"
 #include "ui/MessagePanel.h"
 #include "ui/EqualizerPanel.h"
@@ -177,6 +178,11 @@ private:
     HeardByPanel *m_heardBy;
     PileupPanel *m_pileup;
     PileupTracker m_tracker;
+    ClearPanel *m_clearPanel;
+    ClearFrequency m_clear[2];          // what each receiver heard where
+    QList<qint64> m_clearShown;
+    QTimer m_clearTimer;
+    void findClear();
     MessagePanel *m_messages;
     QPushButton *m_messageButton;
     QAction *m_stopSending;             // Esc, while a message is sent
@@ -199,7 +205,7 @@ private:
     bool m_connectAtStart = false;
     QDialog *m_setup;
     QFrame *m_display;
-    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_heardButton, *m_pileupButton, *m_sub;
+    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_heardButton, *m_pileupButton, *m_clearButton, *m_sub;
     QButtonGroup *m_bands;
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;

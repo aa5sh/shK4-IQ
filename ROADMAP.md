@@ -43,6 +43,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Equalizer and squelch (M):** parametric, over the live audio levels, and remembered for each kind of mode
 - [x] **CW and voice messages (M):** the first feature that transmits, only once allowed, with Stop and Esc
 - [x] **Diversity (M):** MAIN and SUB on separate antennas as one signal, and a null for local noise
+- [x] **Clear frequency finder (M):** where there is room to call CQ, from what was heard across the span
 
 ## 4. Skimmer and spots
 
@@ -67,6 +68,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 ## Still to confirm on the air
 
 - The pileup helper on a real pileup
+- The clear frequency finder in a contest or on a crowded band
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper

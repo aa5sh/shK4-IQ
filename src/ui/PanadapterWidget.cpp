@@ -527,6 +527,7 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         p.drawPolyline(line);
         p.setRenderHint(QPainter::Antialiasing, false);
 
+        drawClear(p);
         drawTones(p);
         // Where this receiver is tuned to it as well, its own shading is enough.
         if (m_tx.hz != m_vfo.hz) drawMarker(p, m_tx, Qt::transparent, QColor(255, 90, 110, 60));
@@ -673,6 +674,27 @@ void PanadapterWidget::setSuggestion(qint64 hz)
     update();
 }
 
+void PanadapterWidget::setClear(const QList<qint64> &hz, std::pair<int, int> width)
+{
+    if (hz == m_clear && width == m_clearWidth) return;
+    m_clear = hz;
+    m_clearWidth = width;
+    update();
+}
+
+void PanadapterWidget::drawClear(QPainter &p) const
+{
+    const QRect trace = traceRect();
+    p.save();
+    p.setClipRect(QRect(trace.topLeft(), waterfallRect().bottomRight()));
+    for (int i = 0; i < m_clear.size(); ++i) {
+        const double a = xAt(double(m_clear[i] + m_clearWidth.first)), b = std::max(a + 3, xAt(double(m_clear[i] + m_clearWidth.second)));
+        p.fillRect(QRectF(a, trace.top(), b - a, waterfallRect().bottom() - trace.top()), QColor(110, 235, 160, i ? 28 : 55));
+        p.fillRect(QRectF(a, trace.bottom() - 3, b - a, 4), QColor(110, 235, 160, i ? 150 : 255));
+    }
+    p.restore();
+}
+
 void PanadapterWidget::setNotches(const std::vector<Notch> &notches)
 {
     m_notches = notches;
@@ -765,8 +787,11 @@ qint64 PanadapterWidget::target(const QMouseEvent *e, int mode) const
 {
     const double x = e->position().x();
     if (const auto spot = spotAt(e->position())) return *spot;
-    if (!(e->modifiers() & Qt::AltModifier))
+    if (!(e->modifiers() & Qt::AltModifier)) {
+        for (const qint64 hz : m_clear)
+            if (hzAt(x) >= double(hz + m_clearWidth.first) && hzAt(x) <= double(hz + m_clearWidth.second)) return hz;
         if (const auto hz = snapAt(x, mode)) return *hz;
+    }
     return qRound64(hzAt(x) / 10) * 10;
 }
 
