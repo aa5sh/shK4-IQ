@@ -1,0 +1,42 @@
+# Runs every test on a Mac, with the libraries that releases use, after each push
+# to main and for pull requests. It makes no app to pass on: that needs AA5SH's
+# signing certificate, so scripts/release-macos.sh runs on a Mac of ours.
+name: Mac tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: command -v ninja || brew install -q ninja
+      - uses: actions/cache/restore@v6
+        id: deps
+        with:
+          path: deps
+          key: macos-${{ hashFiles('tools/build_deps.sh', 'tools/build_deepfilter.sh') }}
+      - if: steps.deps.outputs.cache-hit != 'true'
+        run: tools/build_deps.sh && tools/build_deepfilter.sh
+      - if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - run: |
+          cmake -S . -B build/tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DRELEASE_LIBS=ON
+          cmake --build build/tests
+      - run: ctest --test-dir build/tests -j3 --output-on-failure

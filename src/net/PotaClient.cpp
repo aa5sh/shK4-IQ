@@ -7,6 +7,7 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QTimeZone>
+#include <cmath>
 
 PotaClient::PotaClient(QObject *parent) : QObject(parent)
 {

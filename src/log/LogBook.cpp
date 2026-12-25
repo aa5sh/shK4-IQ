@@ -12,6 +12,8 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QXmlStreamReader>
+#include <algorithm>
+#include <utility>
 
 namespace {
 const char *const kFields[] = {"CALL", "BAND", "FREQ", "MODE", "DXCC", "QSL_RCVD", "LOTW_QSL_RCVD"};

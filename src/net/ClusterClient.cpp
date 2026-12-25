@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 #include <QTimeZone>
 #include <algorithm>
+#include <utility>
 
 namespace {
 constexpr int kFirstRetry = 15000, kLastRetry = 10 * 60000;

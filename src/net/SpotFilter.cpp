@@ -2,6 +2,7 @@
 #include "net/Bands.h"
 #include <QHash>
 #include <QRegularExpression>
+#include <algorithm>
 
 namespace {
 // The callsign itself and any prefix it is used with, without /P, /4 and the like.

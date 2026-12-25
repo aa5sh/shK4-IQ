@@ -8,6 +8,7 @@
 #include <map>
 #include <numbers>
 #include <random>
+#include <tuple>
 
 using C = std::complex<float>;
 constexpr double kTwoPi = 2 * std::numbers::pi;

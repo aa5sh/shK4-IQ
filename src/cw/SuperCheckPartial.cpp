@@ -6,6 +6,8 @@
 #include <QNetworkReply>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <algorithm>
+#include <utility>
 
 QString SuperCheckPartial::path()
 {

@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QIcon>
 #include <QStyleHints>
 #include <QTimer>
 #include <memory>
@@ -15,6 +16,10 @@ int main(int argc, char **argv)
 #ifndef Q_OS_MACOS
     // Windows 10's own style has no dark version, and leaves white controls.
     QApplication::setStyle("Fusion");
+#endif
+#ifdef Q_OS_LINUX
+    QApplication::setWindowIcon(QIcon(":/shK4-IQ.png"));
+    QApplication::setDesktopFileName("com.aa5sh.shk4iq");   // Wayland finds the icon by this
 #endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);

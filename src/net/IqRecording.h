@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <optional>
 #include <vector>
+#include <utility>
 
 // A recording holds the K4's frames byte for byte, with the radio's state in between, so that
 // playing it back is the same to the rest of the app as being connected.

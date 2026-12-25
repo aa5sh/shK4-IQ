@@ -16,7 +16,7 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.3}"
 STAMP="$COMMIT macos $MACOSX_DEPLOYMENT_TARGET"
 if [ "$(cat "$OUT/COMMIT" 2>/dev/null)" = "$STAMP" ]; then echo "Up to date: $OUT"; exit 0; fi
 
-command -v cargo >/dev/null || { echo "Rust is missing: brew install rust" >&2; exit 1; }
+command -v cargo >/dev/null || { echo "Rust is missing: brew install rust, or see https://rustup.rs" >&2; exit 1; }
 
 if [ "$(git -C "$SRC" rev-parse HEAD 2>/dev/null)" != "$COMMIT" ]; then
     rm -rf "$SRC"

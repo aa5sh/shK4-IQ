@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QNetworkReply>
 #include <QStandardPaths>
+#include <algorithm>
 
 namespace {
 // The only published revision, pinned by commit. Same file and hash as shDigital.

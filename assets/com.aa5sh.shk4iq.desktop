@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=shK4-IQ
+Comment=Panadapter, receiver and skimmer for the Elecraft K4
+Exec=shK4-IQ
+Icon=com.aa5sh.shk4iq
+Terminal=false
+Categories=AudioVideo;Audio;HamRadio;
+Keywords=Elecraft;K4;SDR;CW;FT8;RTTY;

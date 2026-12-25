@@ -1,8 +1,9 @@
 #!/bin/bash
-# Fetches and builds the libraries that releases use into deps/macos or
-# deps/windows: official Qt and ONNX Runtime, and FFTW and QtKeychain from
+# Fetches and builds the libraries that releases use into deps/macos, deps/linux
+# or deps/windows: official Qt and ONNX Runtime, and FFTW and QtKeychain from
 # source. Homebrew's own copies only run on the newest macOS.
 # Needs git, curl, Python 3 and CMake, and on Windows Git Bash and Visual Studio.
+# On Linux also Ninja, a C++ compiler and the packages in .github/workflows/linux.yml.
 #
 #   tools/build_deps.sh          about 1 GB; does nothing if already up to date
 set -euo pipefail
@@ -27,7 +28,13 @@ case "$(uname -s)" in
     ORT_FILE=onnxruntime-win-x64-$ORT.zip
     ORT_SHA=174c616efc0271194488642a72f1a514e01487da4dfe84c49296d66e40ebe0da
     PLATFORM=(-A x64) ;;
-  *) echo 'Only macOS and Windows are supported.' >&2; exit 1 ;;
+  Linux)
+    [[ "$(uname -m)" == x86_64 ]] || { echo 'Only 64-bit Intel and AMD processors are supported.' >&2; exit 1; }
+    OS=linux QT_HOST=linux QT_ARCH=linux_gcc_64 QT_DIR=gcc_64 PYTHON=python3
+    ORT_FILE=onnxruntime-linux-x64-$ORT.tgz
+    ORT_SHA=8344d55f93d5bc5021ce342db50f62079daf39aaafb5d311a451846228be49b3
+    PLATFORM=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_LIBDIR=lib) ;;
+  *) echo 'Only macOS, Linux and Windows are supported.' >&2; exit 1 ;;
 esac
 OUT="$ROOT/deps/$OS"
 WORK="$ROOT/build/deps-$OS"
@@ -54,8 +61,10 @@ echo "== Qt $QT"
 "$PYTHON" -m venv venv
 if [[ -d venv/Scripts ]]; then VPY=venv/Scripts/python; else VPY=venv/bin/python; fi
 "$VPY" -m pip -q --disable-pip-version-check install "aqtinstall==$AQT"
+ARCHIVES=(qtbase qtmultimedia qtsvg qttools)
+if [[ $OS == linux ]]; then ARCHIVES+=(icu); fi
 "$VPY" -m aqt install-qt "$QT_HOST" desktop "$QT" "$QT_ARCH" -m qtmultimedia -O qt \
-  --archives qtbase qtmultimedia qtsvg qttools
+  --archives "${ARCHIVES[@]}"
 mv "qt/$QT/$QT_DIR" "$OUT/qt"
 rm -rf qt
 
