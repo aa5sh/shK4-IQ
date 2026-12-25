@@ -185,6 +185,74 @@ private slots:
         QVERIFY(button(w, "Skimmer")->isChecked() && !w.findChild<SkimmerPanel *>()->isVisible());     // as it was left
         w.close();
     }
+    void keepsAnEqualizerForEachKindOfMode()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        QSettings(dir.filePath("t.ini"), QSettings::IniFormat).setValue("volumeLevel", 0);
+        EqSettings voice;
+        {
+            MainWindow w(dir.filePath("t.ini"));
+            w.show();
+            auto *cat = w.findChild<CatClient *>();
+            auto *panel = w.findChild<EqualizerPanel *>();
+            auto *graph = w.findChild<EqualizerGraph *>();
+            auto *kind = w.findChild<QLabel *>("eqKind"), *told = w.findChild<QLabel *>("eqLevel");
+            w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+            QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].hz == 14074000, 10000);
+            button(w, "Adjust")->click();
+            QVERIFY(panel->isVisible());
+            QTRY_VERIFY(told->text().contains("Audio is off"));
+            for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("Audio off") >= 0) c->setCurrentText("MAIN");
+            QTRY_VERIFY(graph->hasLevels() && told->text().contains("dB over the noise"));
+            QCOMPARE(kind->text(), "for voice");
+            QVERIFY(!button(w, "EQ")->isChecked());
+
+            // Dragging the second handle up sets its gain and switches the equalizer on.
+            const QPoint from = graph->handleAt(1).toPoint();
+            QTest::mousePress(graph, Qt::LeftButton, {}, from);
+            QTest::mouseMove(graph, from + QPoint(30, -100));
+            QTest::mouseRelease(graph, Qt::LeftButton, {}, from + QPoint(30, -100));
+            voice = panel->settings();
+            QVERIFY(voice.on && voice.bands[1].gainDb > 3 && voice.bands[1].hz > 500 && button(w, "EQ")->isChecked());
+            QVERIFY(QLineF(graph->handleAt(1), from + QPoint(30, -100)).length() < 4);
+            const QPointF at = graph->handleAt(1);
+            QWheelEvent e(at, graph->mapToGlobal(at), {}, {0, 120}, {}, {}, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(graph, &e);
+            QVERIFY(panel->settings().bands[1].q > voice.bands[1].q);
+            button(w, "SQL")->click();
+            QTRY_VERIFY(told->text().contains("Squelch opens at 6 dB"));
+            if (qEnvironmentVariableIsSet("GRAB_EQ")) {
+                w.resize(1500, 850);
+                emit panel->findChild<QMenu *>()->actions()[1]->triggered();
+                QTest::qWait(1500);
+                QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_EQ")));
+                emit graph->changed(voice);
+            }
+
+            // CW has its own, flat and without squelch so far.
+            QVERIFY(cat->setMode(0, 3));
+            QTRY_COMPARE(kind->text(), "for CW");
+            QVERIFY(!button(w, "EQ")->isChecked() && !button(w, "SQL")->isChecked() && panel->settings() == EqSettings());
+            QVERIFY(cat->setMode(0, 2));
+            QTRY_COMPARE(kind->text(), "for voice");
+            QCOMPARE(panel->settings().bands[1].hz, voice.bands[1].hz);
+            QVERIFY(button(w, "SQL")->isChecked());
+            QTest::mouseDClick(graph, Qt::LeftButton, {}, graph->handleAt(1).toPoint());
+            QCOMPARE(panel->settings().bands[1].gainDb, 0.);
+            emit graph->changed(voice);
+            panel->close();
+            QVERIFY(!button(w, "Adjust")->isChecked());
+            w.close();
+        }
+        MainWindow w(dir.filePath("t.ini"));                // kept between runs
+        QVERIFY(w.findChild<EqualizerPanel *>()->settings() == voice && button(w, "SQL")->isChecked());
+    }
     void putsTheTransmitterInThePileup()
     {
         QProcess sim;

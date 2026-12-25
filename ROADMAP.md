@@ -40,6 +40,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **CW peak filter (S)**, following the received pitch
 - [x] **MAIN and SUB together (M)**, one in each ear
 - [x] **Remembered noise reduction for each kind of mode (S):** for example DeepFilter for voice, Spectral for CW
+- [x] **Equalizer and squelch (M):** parametric, over the live audio levels, and remembered for each kind of mode
 
 ## 4. Skimmer and spots
 
@@ -64,6 +65,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 ## Still to confirm on the air
 
 - The pileup helper on a real pileup
+- The squelch on weak voices and in a crowded band
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper
 - DeepFilter on weak live voices

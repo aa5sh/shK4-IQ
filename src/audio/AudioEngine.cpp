@@ -70,6 +70,8 @@ void AudioEngine::configure(const AudioSettings &s)
         m_chain[i].setTuning(r.tuning);
         m_chain[i].setTones(s.tones);
         m_chain[i].setNoiseBlanker(s.blanker, s.blankerLevel);
+        m_chain[i].setEqualizer(r.eq);
+        m_chain[i].setSquelch(r.squelch, r.squelchDb);
     }
 }
 
@@ -89,6 +91,11 @@ void AudioEngine::stop()
         m_outside[i] = false;
         reportTones(i, {}, 0);
     }
+}
+
+void AudioEngine::setWatched(bool on)
+{
+    for (AudioChain &c : m_chain) c.setWatched(on);
 }
 
 void AudioEngine::openSink()
@@ -132,6 +139,7 @@ void AudioEngine::process(const IqFramePtr &frame)
     m_plain.clear();
     const bool inside = m_chain[ch].process(*frame, m_block, &m_plain);
     m_outside[ch] = !inside;
+    if (const auto levels = m_chain[ch].takeLevels()) emit levelsChanged(ch, *levels);
     const auto carriers = m_chain[ch].tones().carriers();
     reportTones(ch, QList<qint64>(carriers.begin(), carriers.end()), inside ? m_chain[ch].tones().peakHz() : 0);
     // Both mixers see the same lengths and times, so they stay in step.

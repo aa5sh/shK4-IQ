@@ -130,6 +130,24 @@ little later.
 The neural methods can mistake a real off-air voice for noise. A safeguard watches them in narrow bands and restores
 what clearly stands above the noise. Voice loudness is matched across all methods.
 
+### Equalizer and squelch
+
+**EQ** switches a five-band parametric equalizer on and off, and **Adjust** (⇧⌘E) opens it. The bars behind the curve are
+the levels of what you hear, in sixths of an octave, with short lines at recent peaks. The gray outline is the sound before
+the equalizer.
+
+- Drag a numbered handle to set its frequency and gain, up to 18 dB either way. The wheel over it sets how wide it is, and
+  a double-click sets its gain to 0. The fields below do the same, and make a band a peak, a shelf or a cut.
+- **Presets** has starting points such as **Clearer voice** and **Less hiss**. They replace all five bands.
+- Nothing outside the receive filter can be lifted. Widen the filter for more bass or treble.
+
+**SQL** is the squelch. It opens when the signal in the filter is so many dB over the noise beside it, so it needs no new
+setting when the band noise changes. The slider sets how many, and the equalizer window shows the level now. Raise it if
+noise opens it, lower it if weak stations are cut off. While it is on, the sound arrives 30 ms later, so that the first
+syllable or dit is not lost.
+
+Voice, CW, data, and AM and FM each keep their own equalizer and squelch, as with NR.
+
 ## Record and play back
 
 **Record** saves everything the K4 sends, both receivers' whole spans, with the radio's frequency, mode, filter and
@@ -149,7 +167,8 @@ back to where the radio was at the time, and **Back to live** reconnects.
 the time, frequency and mode. It takes about 12 MB a minute. The volume and **Mute** do not change it, and with
 **MAIN + SUB** each receiver has its own channel. It works in playback too, to make a sound file from an I/Q recording.
 
-- **Record audio without noise reduction too** under **Setup…** writes a second file in step with the first, to compare
+- **Record audio without noise reduction too** under **Setup…** writes a second file, also without equalizer and squelch,
+  in step with the first, to compare
   the methods or to try other software on.
 - Nothing is recorded while you transmit, as the K4 sends no I/Q then.
 

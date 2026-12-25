@@ -22,10 +22,21 @@ void AudioChain::install(NrMethod method, std::unique_ptr<NoiseReducer> nr)
     m_nr = std::move(nr);
     m_gain.assign(m_nr ? size_t(m_nr->latency()) : 0, 0.f);
     m_late.assign(m_gain.size(), 0.f);
+    m_open.assign(m_gain.size(), 0.f);
     m_fade = 0;
     if (m_nr) m_nr->setStrength(m_strength);
     m_match.reset(m_nr ? m_nr->latency() : 0);
     m_match.setStrength(m_strength);
+}
+
+void AudioChain::setSquelch(bool on, float thresholdDb)
+{
+    if (on != m_demod.squelch().on()) {
+        m_held.assign(on ? size_t(kLookAhead) : 0, {0.f, 0.f});
+        m_fade = 0;
+        m_gate = on ? 0 : 1;
+    }
+    m_demod.squelch().set(on, thresholdDb);
 }
 
 void AudioChain::setNoiseBlanker(bool on, float level)
@@ -61,7 +72,11 @@ bool AudioChain::process(const IqFrame &input, std::vector<float> &out, std::vec
     }
     const IqFrame &frame = m_blank ? m_work : input;
     m_audio.clear();
-    const bool inside = m_demod.process(frame, m_audio);
+    m_opening.clear();
+    const bool squelched = m_demod.squelch().on();
+    const bool inside = m_demod.process(frame, m_audio, squelched || m_watched ? &m_opening : nullptr);
+    m_opening.resize(m_audio.size(), 1.f);
+    m_open.insert(m_open.end(), m_opening.begin(), m_opening.end());
     const int n = int(m_audio.size());
     for (float x : m_audio) m_gain.push_back(agc(x));
     m_late.insert(m_late.end(), m_audio.begin(), m_audio.end());
@@ -83,10 +98,33 @@ bool AudioChain::process(const IqFrame &input, std::vector<float> &out, std::vec
     for (float x : m_audio) {
         m_fade = std::min(1.f, m_fade + 1.f / 2400);        // 50 ms, hides switching
         const float gain = m_gain.front() * m_fade;
-        out.push_back(std::tanh(x * gain));
-        if (plain) plain->push_back(std::tanh(m_late.front() * gain));
+        const float level = x * gain;
+        std::pair<float, float> now{std::tanh(m_equalizer.process(level)), std::tanh(m_late.front() * gain)};
+        if (m_watched) {
+            const bool ready = m_before.push(level);        // these two stay in step
+            m_after.push(now.first);
+            if (ready) {
+                AudioLevels l;
+                m_before.bands(l.before);
+                m_after.bands(l.after);
+                l.signalDb = m_demod.squelch().levelDb();
+                l.open = m_demod.squelch().isOpen();
+                m_levels = l;
+            }
+        }
+        if (squelched) {
+            // Opens in 5 ms, ahead of the signal, and closes in 40.
+            m_gate = std::clamp(m_gate + (m_open.front() > 0 ? 1.f / 240 : -1.f / 1920), 0.f, 1.f);
+            m_held.push_back(now);
+            now = m_held.front();
+            now.first *= m_gate;
+            m_held.pop_front();
+        }
+        out.push_back(now.first);
+        if (plain) plain->push_back(now.second);
         m_gain.pop_front();
         m_late.pop_front();
+        m_open.pop_front();
     }
     return inside;
 }

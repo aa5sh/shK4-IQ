@@ -466,6 +466,118 @@ private slots:
         QVERIFY(rms[0] > -14 && rms[0] < -8);
         QVERIFY(std::abs(rms[0] - rms[1]) < .5);
     }
+    void equalizerFollowsItsCurve()
+    {
+        EqSettings s;
+        s.on = true;
+        s.bands = {EqBand{EqBand::LowCut, 150, 0, .7}, EqBand{EqBand::LowShelf, 300, -6, .7}, EqBand{EqBand::Peak, 1000, 12, 2},
+                   EqBand{EqBand::HighShelf, 2500, 6, .7}, EqBand{EqBand::HighCut, 5000, 0, .7}};
+        QVERIFY(std::abs(EqSettings().responseDb(700)) < 1e-6);
+        EqSettings one;
+        one.bands[2] = {EqBand::Peak, 1200, 9, 2};
+        QVERIFY(std::abs(one.responseDb(1200) - 9) < .01 && one.responseDb(300) < 1);
+        one.bands[2] = {EqBand::LowShelf, 400, -8, .7};
+        QVERIFY(std::abs(one.responseDb(50) + 8) < .3 && std::abs(one.responseDb(4000)) < .2);
+        one.bands[2] = {EqBand::HighCut, 2000, 0, .707};
+        QVERIFY(std::abs(one.responseDb(2000) + 3) < .1 && one.responseDb(8000) < -23);
+        for (const double hz : {100., 300., 1000., 2500., 6000.}) {
+            Equalizer e;
+            e.set(s);
+            std::vector<float> x;
+            for (int i = 0; i < 48000; ++i) x.push_back(e.process(float(.01 * std::sin(kTwoPi * hz * i / 48000))));
+            QVERIFY2(std::abs(level(x, hz) + 40 - s.responseDb(hz)) < .2, qPrintable(QString::number(hz)));
+        }
+        // Lifted into the limiter it stays clean, and off it is untouched.
+        Equalizer e;
+        e.set(s);
+        std::vector<float> loud, off;
+        for (int i = 0; i < 48000; ++i) loud.push_back(e.process(float(.4 * std::sin(kTwoPi * 1000 * i / 48000))));
+        QVERIFY(std::abs(level(loud, 1000) - 20 * std::log10(.6)) < .5);
+        QVERIFY2(level(loud, 3000) < -50, qPrintable(QString::number(level(loud, 3000))));
+        s.on = false;
+        e.set(s);
+        for (int i = 0; i < 2000; ++i) e.process(.1f);
+        QCOMPARE(e.process(.123f), .123f);
+    }
+    void analyzerReadsLevels()
+    {
+        AudioSpectrum a;
+        std::array<float, AudioLevels::kBands> db{};
+        for (const double hz : {150., 700., 2400.}) {
+            for (int i = 0; i < 9000; ++i) if (a.push(float(.1 * std::sin(kTwoPi * hz * i / 48000)))) a.bands(db);
+            double sum = 0;                                 // it may fall between two bands
+            int best = 0;
+            for (int b = 0; b < AudioLevels::kBands; ++b) {
+                sum += std::pow(10., double(db[size_t(b)]) / 10);
+                if (db[size_t(b)] > db[size_t(best)]) best = b;
+            }
+            QVERIFY(std::abs(10 * std::log10(sum) + 20) < .5);
+            QVERIFY(AudioLevels::edgeHz(best) < hz * 1.02 && AudioLevels::edgeHz(best + 1) > hz * .98);
+        }
+    }
+    void squelch_data()
+    {
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<int>("low");
+        QTest::addColumn<int>("high");
+        QTest::addColumn<double>("offset");         // of the signal from the VFO
+        QTest::newRow("USB") << 2 << 150 << 2850 << 1000.;
+        QTest::newRow("CW") << 3 << -250 << 250 << 0.;
+        QTest::newRow("FM") << 4 << -6000 << 6000 << 0.;
+    }
+    void squelch()
+    {
+        QFETCH(int, mode);
+        QFETCH(int, low);
+        QFETCH(int, high);
+        QFETCH(double, offset);
+        // Noise; from 3 to 4 s a signal 10 dB over that of the filter; a strong neighbor all the time.
+        constexpr double kNoise = .001;
+        const double amp = kNoise * std::sqrt(2. * (high - low) / 192000 * 10);
+        const auto run = [&](bool on, float threshold, std::vector<float> *plain, std::vector<AudioLevels> *levels = nullptr) {
+            AudioChain c;
+            c.setTuning({14090000, mode, low, high, 600});
+            c.setSquelch(on, threshold);
+            c.setWatched(levels);
+            std::mt19937 rng(5);
+            std::normal_distribution<float> noise(0, float(kNoise));
+            std::vector<float> out;
+            for (int n = 0; n < 192000 * 6; n += 4096) {
+                IqFrame f;
+                f.rate = 192000;
+                f.centerHz = 14080000;
+                for (int i = 0; i < 4096; ++i) {
+                    const double t = double(n + i) / 192000;
+                    f.samples.push_back(C(noise(rng), noise(rng)) + C(tone(.05, 10000 + high + 3000, t)) + C(tone(t >= 3 && t < 4 ? amp : 0, 10000 + offset, t) * tone(1, 1, mode == 4 ? 2.5 * std::sin(kTwoPi * 800 * t) / kTwoPi : 0)));
+                }
+                c.process(f, out, plain);
+                if (const auto l = c.takeLevels(); l && levels) levels->push_back(*l);
+            }
+            return out;
+        };
+        const auto power = [](const std::vector<float> &x, double from, double to) {
+            double sum = 0;
+            for (size_t i = size_t(from * 48000); i < size_t(to * 48000); ++i) sum += double(x[i] * x[i]);
+            return 10 * std::log10(sum / ((to - from) * 48000) + 1e-12);
+        };
+        std::vector<float> plain;
+        std::vector<AudioLevels> levels;
+        const auto x = run(true, 6, &plain, &levels);
+        QCOMPARE(x.size(), plain.size());
+        QVERIFY2(power(x, .5, 2.9) < -100, qPrintable(QString::number(power(x, .5, 2.9))));
+        QVERIFY(power(plain, .5, 2.9) > -40);               // the noise is there for the recording
+        QVERIFY(power(x, 3.2, 3.9) > -30);
+        QVERIFY(power(x, 5.2, 5.9) < -100);                 // closed again
+        // Nothing of its start is lost: from where it begins, all that plain has.
+        for (double t = 3.05; t < 3.2; t += .01) QVERIFY(std::abs(power(x, t, t + .01) - power(plain, t, t + .01)) < .1);
+        if (mode == 4) QVERIFY(power(x, 4.2, 5) < -100);    // no long burst of noise at the end
+        const auto at = [&](double t) { return levels[size_t(t / 6 * double(levels.size()))]; };
+        QVERIFY2(std::abs(at(2.5).signalDb) < 2.5, qPrintable(QString::number(at(2.5).signalDb)));
+        QVERIFY2(std::abs(at(3.5).signalDb - 10.4) < 2, qPrintable(QString::number(at(3.5).signalDb)));
+        QVERIFY(at(3.5).open && !at(2.5).open);
+        QVERIFY(power(run(true, 15, nullptr), .5, 5.9) < -100);       // not enough for that
+        QVERIFY(power(run(false, 15, nullptr), .5, 2.9) > -40);
+    }
     void plainAudioKeepsStep()
     {
         for (const NrMethod m : allNrMethods) {

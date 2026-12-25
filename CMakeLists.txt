@@ -109,7 +109,8 @@ add_library(k4core STATIC
   src/dsp/NoiseBlanker.cpp src/dsp/NoiseBlanker.h
   src/dsp/WidebandBlanker.cpp src/dsp/WidebandBlanker.h src/dsp/IqConditioner.h
   src/dsp/NoiseReducer.cpp src/dsp/NoiseReducer.h
-  src/dsp/AudioChain.cpp src/dsp/AudioChain.h
+  src/dsp/AudioChain.cpp src/dsp/AudioChain.h src/dsp/AudioSpectrum.h
+  src/dsp/Equalizer.cpp src/dsp/Equalizer.h src/dsp/Squelch.cpp src/dsp/Squelch.h
   src/audio/AudioEngine.cpp src/audio/AudioEngine.h src/audio/AudioRecorder.cpp src/audio/AudioRecorder.h
   src/dsp/SpectrumAnalyzer.cpp src/dsp/SpectrumAnalyzer.h
   src/dsp/SnapToSignal.cpp src/dsp/SnapToSignal.h
@@ -179,7 +180,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
-  src/ui/PileupPanel.cpp src/ui/PileupPanel.h
+  src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
   src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
   src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/FlowLayout.h
   ${NOTIFIER} ${DEEPFILTER_RESOURCE})
@@ -242,7 +243,7 @@ if(BUILD_TESTING)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
   add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h
-    src/ui/PileupPanel.cpp src/ui/PileupPanel.h
+    src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
     src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)
   target_link_libraries(window_test PRIVATE k4core Qt6::Widgets Qt6::Test)

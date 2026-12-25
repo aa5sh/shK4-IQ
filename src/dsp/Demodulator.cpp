@@ -16,6 +16,7 @@ void Demodulator::setTuning(const Tuning &t)
     if (t.lowHz != m_tuning.lowHz || t.highHz != m_tuning.highHz) m_filterStale = true;
     m_tuning = t;
     m_tones.setChannel(t.tuneHz, t.mode, t.lowHz, t.highHz);
+    m_squelch.setChannel(t.tuneHz, t.mode, t.lowHz, t.highHz);
 }
 
 void Demodulator::buildDecimator(int step)
@@ -96,13 +97,14 @@ float Demodulator::detect(C z)
     }
 }
 
-bool Demodulator::process(const IqFrame &f, std::vector<float> &audio)
+bool Demodulator::process(const IqFrame &f, std::vector<float> &audio, std::vector<float> *open)
 {
     const int step = f.rate / kRate;
     const size_t count = f.samples.size() / size_t(step);
     const double offset = double(m_tuning.tuneHz - f.centerHz);
     if (std::abs(offset) >= f.rate / 2.) {
         audio.insert(audio.end(), count, 0.f);
+        if (open) open->insert(open->end(), count, 0.f);
         return false;
     }
     if (step != m_step) buildDecimator(step);
@@ -133,9 +135,11 @@ bool Demodulator::process(const IqFrame &f, std::vector<float> &audio)
     std::copy(m_input.end() - std::ptrdiff_t(keep), m_input.end(), m_input.begin());
 
     m_tones.listen(m_base.data(), int(count));
+    if (open) m_squelch.listen(m_base.data(), int(count));
     for (size_t at = 0; at < count; at += kChunk)
         filter(m_base.data() + at, int(std::min(count - at, size_t(kChunk))));
     m_tones.apply(m_base.data(), int(count));
+    if (open) m_squelch.measure(m_base.data(), int(count), *open);
     for (const C &z : m_base) audio.push_back(detect(z));
     return true;
 }

@@ -10,6 +10,7 @@
 #include "ui/PanadapterWidget.h"
 #include "ui/HeardByPanel.h"
 #include "ui/PileupPanel.h"
+#include "ui/EqualizerPanel.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
 #include "net/Bands.h"
@@ -140,6 +141,15 @@ private:
     struct NrChoice { int method = 0, strength = 25; };
     std::array<NrChoice, 4> m_nrFor;
     int m_nrKind = 0;
+    // The equalizer and squelch, likewise.
+    struct Sound { EqSettings eq; bool squelch = false; int squelchDb = 6; };
+    std::array<Sound, 4> m_soundFor;
+    EqualizerPanel *m_equalizer;
+    QPushButton *m_eq, *m_eqButton, *m_squelch;
+    QSlider *m_squelchLevel;
+    QTimer m_levelsGone;                // no audio for a while
+    void showSound();                   // of the kind of mode in use
+    void watchLevels();
     QPushButton *m_autoNotch, *m_peak;
     QVariant m_liveMode, m_liveWidth;   // of the menus, to go back to
     QPushButton *m_asRecordedButton;

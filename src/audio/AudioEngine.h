@@ -15,6 +15,9 @@ struct AudioSettings {
         Tuning tuning;
         NrMethod nr = NrMethod::Off;
         float strength = .5f;
+        EqSettings eq;
+        bool squelch = false;
+        float squelchDb = 6;
     };
     std::array<Receiver, 2> rx;     // MAIN and SUB. With both on, one in each ear.
     bool blanker = false;
@@ -114,7 +117,9 @@ public slots:
     void process(const IqFramePtr &frame);
     void stop();
     void setTapped(bool on) { m_tapped = on; }      // whether audioReady is wanted
+    void setWatched(bool on);                       // whether levelsChanged is
 signals:
+    void levelsChanged(int channel, const AudioLevels &levels);
     void statusChanged(const QString &text);
     void audioReady(const AudioBlockPtr &block);
     // Carriers being notched automatically and the CW peak, 0 for none.

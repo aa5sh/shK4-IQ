@@ -1,5 +1,6 @@
 #pragma once
 #include "dsp/Fft.h"
+#include "dsp/Squelch.h"
 #include "dsp/ToneFilters.h"
 #include "net/IqProtocol.h"
 
@@ -19,9 +20,11 @@ public:
     static constexpr int kRate = 48000;
     void setTuning(const Tuning &t);
     ToneFilters &tones() { return m_tones; }
+    Squelch &squelch() { return m_squelch; }
     // Appends frame.samples.size() * 48000 / frame.rate samples. Returns false,
     // and appends silence, if tuneHz is outside the received span.
-    bool process(const IqFrame &frame, std::vector<float> &audio);
+    // `open` gets what the squelch says, sample for sample.
+    bool process(const IqFrame &frame, std::vector<float> &audio, std::vector<float> *open = nullptr);
 
 private:
     using C = std::complex<float>;
@@ -33,6 +36,7 @@ private:
 
     Tuning m_tuning;
     ToneFilters m_tones;
+    Squelch m_squelch;
     bool m_filterStale = true;
     int m_step = 0;
     std::vector<float> m_decimator;

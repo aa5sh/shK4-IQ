@@ -79,8 +79,13 @@ const std::map<int, Widths> &filterWidths()
 }
 const Widths &filterWidths(int mode) { return filterWidths().at(mode); }
 
-// Kinds of mode that each keep their own noise reduction, as named in the settings.
+// Kinds of mode that each keep their own noise reduction, equalizer and squelch, as named in the settings.
 constexpr const char *kNrKinds[] = {"voice", "cw", "data", "amfm"};
+QString kindName(int kind)
+{
+    const QString names[] = {MainWindow::tr("voice"), MainWindow::tr("CW"), MainWindow::tr("data"), MainWindow::tr("AM and FM")};
+    return names[kind];
+}
 int nrKind(int mode)        // -1 while the mode is not known
 {
     switch (mode) {
@@ -108,6 +113,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_pileup = new PileupPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_pileup);
     m_pileup->hide();
+    m_equalizer = new EqualizerPanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_equalizer);
+    m_equalizer->hide();
     auto *central = new QWidget;
     auto *column = new QVBoxLayout(central);
     column->setContentsMargins(0, 0, 0, 0);
@@ -208,6 +216,17 @@ MainWindow::MainWindow(const QString &settingsFile)
     setCentralWidget(central);
 
     buildMenu();
+    connect(m_equalizer, &EqualizerPanel::closed, this, [this] { m_eqButton->setChecked(false); });
+    connect(m_equalizer, &EqualizerPanel::changed, this, [this](const EqSettings &s) {
+        m_soundFor[size_t(m_nrKind)].eq = s;
+        showSound();
+        applyAudio();
+    });
+    m_levelsGone.setSingleShot(true);
+    m_levelsGone.setInterval(700);
+    connect(&m_levelsGone, &QTimer::timeout, this, [this] {
+        m_equalizer->clearLevels(audioOn() ? tr("No audio at the moment.") : tr("Audio is off: choose a receiver at the left of the audio strip."));
+    });
     connect(m_pileup, &PileupPanel::closed, this, [this] { m_pileupButton->setChecked(false); });
     connect(m_pileup, &PileupPanel::callRequested, this, &MainWindow::callOn);
     connect(m_pileup, &PileupPanel::resetRequested, this, [this] {
@@ -344,6 +363,12 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(m_audio, &AudioEngine::tonesChanged, this, [this](int channel, const QList<qint64> &carriers, qint64 peakHz) {
         m_pan[channel]->setTones(carriers, peakHz);
+    });
+    connect(m_audio, &AudioEngine::levelsChanged, this, [this](int channel, const AudioLevels &l) {
+        if (!audioOn() || (channel != playbackVfo() && listeningTo(playbackVfo()))) return;     // the one the menus are for
+        const Sound &s = m_soundFor[size_t(m_nrKind)];
+        m_equalizer->setLevels(l, s.squelch, s.squelchDb);
+        m_levelsGone.start();
     });
     connect(m_audio, &AudioEngine::statusChanged, m_audioLabel, &QLabel::setText);
     connect(&m_devices, &QMediaDevices::audioOutputsChanged, this, [this] {
@@ -747,7 +772,12 @@ QWidget *MainWindow::buildAudioStrip()
     for (NrMethod m : allNrMethods)
         if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
     m_strength = slider(0, 100, 25, tr("Noise reduction strength"));
-    for (auto *s : {m_nbLevel, m_wnbLevel, m_strength}) s->setFixedWidth(60);
+    m_eq = toggle(tr("EQ"), tr("Equalizer on or off. Each kind of mode has its own."));
+    m_eqButton = toggle(tr("Adjust"), tr("Show the equalizer, with the levels of what you hear"));
+    m_squelch = toggle(tr("SQL"), tr("Squelch: silent until something rises out of the noise beside the filter.\n"
+                                    "Each kind of mode has its own."));
+    m_squelchLevel = slider(1, 30, 6, tr("Squelch level: how many dB over the noise opens it"));
+    for (auto *s : {m_nbLevel, m_wnbLevel, m_strength, m_squelchLevel}) s->setFixedWidth(60);
     m_volume->setFixedWidth(70);
     m_sync = toggle(tr("Sync K4"), tr("Mode and filter are the K4's: change them here or on the radio and both follow.\n"
                                           "Off: click the spectrum to listen anywhere in it without retuning the radio."));
@@ -769,7 +799,16 @@ QWidget *MainWindow::buildAudioStrip()
     l->add(FlowLayout::group({m_nb, m_nbLevel, m_wnb, m_wnbLevel}, 8));
     l->add(FlowLayout::group({m_autoNotch, m_peak}, 8));
     l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength}, 8));
+    l->add(FlowLayout::group({m_eq, m_eqButton, m_squelch, m_squelchLevel}, 8));
     l->add(FlowLayout::group({m_mode, m_width, m_shift, m_sync}, 8), true);
+    connect(m_eq, &QPushButton::toggled, this, [this](bool on) { m_soundFor[size_t(m_nrKind)].eq.on = on; showSound(); applyAudio(); });
+    connect(m_eqButton, &QPushButton::toggled, this, [this](bool on) { m_equalizer->setVisible(on); watchLevels(); });
+    connect(m_squelch, &QPushButton::toggled, this, [this](bool on) { m_soundFor[size_t(m_nrKind)].squelch = on; showSound(); applyAudio(); });
+    connect(m_squelchLevel, &QSlider::valueChanged, this, [this](int db) {
+        m_soundFor[size_t(m_nrKind)].squelchDb = db;
+        showSound();
+        applyAudio();
+    });
     connect(m_mode, &QComboBox::currentIndexChanged, this, [this] {
         fillWidths();
         if (followsRadio()) changeMode(playbackVfo(), m_mode->currentData().toInt());
@@ -816,6 +855,7 @@ void MainWindow::buildMenu()
     list->setEnabled(false);
     connect(m_skim, &QPushButton::toggled, list, &QAction::setEnabled);
     mirror(tr("Heard By"), Qt::CTRL | Qt::SHIFT | Qt::Key_H, m_heardButton);
+    mirror(tr("Equalizer"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, m_eqButton);
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     menu->addAction(tr("Zoom In"), this, [this] { for (auto *p : m_pan) p->zoomBy(.5); })
         ->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});     // with or without Shift
@@ -1413,6 +1453,26 @@ void MainWindow::switchNoiseReduction()
     const QSignalBlocker a(m_nr), b(m_strength);
     m_nr->setCurrentIndex(std::max(0, m_nr->findData(now.method)));
     m_strength->setValue(now.strength);
+    showSound();
+}
+
+void MainWindow::showSound()
+{
+    const Sound &s = m_soundFor[size_t(m_nrKind)];
+    const QSignalBlocker a(m_eq), b(m_squelch), c(m_squelchLevel);
+    m_eq->setChecked(s.eq.on);
+    m_squelch->setChecked(s.squelch);
+    m_squelchLevel->setValue(s.squelchDb);
+    m_squelchLevel->setEnabled(s.squelch);
+    m_squelchLevel->setToolTip(tr("Squelch level: opens at %1 dB over the noise").arg(s.squelchDb));
+    m_equalizer->setCwPitch(radio().cwPitchHz ? radio().cwPitchHz : 600);
+    m_equalizer->show(s.eq, kindName(m_nrKind));
+}
+
+void MainWindow::watchLevels()
+{
+    QMetaObject::invokeMethod(m_audio, [e = m_audio, on = m_eqButton->isChecked()] { e->setWatched(on); });
+    if (m_eqButton->isChecked()) m_levelsGone.start();
 }
 
 void MainWindow::applyAudio()
@@ -1459,6 +1519,10 @@ void MainWindow::applyAudio()
         const NrChoice &nr = m_nrFor[size_t(kind < 0 ? m_nrKind : kind)];
         rx.nr = NrMethod(nr.method);
         rx.strength = float(nr.strength) / 100;
+        const Sound &sound = m_soundFor[size_t(kind < 0 ? m_nrKind : kind)];
+        rx.eq = sound.eq;
+        rx.squelch = sound.squelch;
+        rx.squelchDb = float(sound.squelchDb);
         voice |= t.mode == 1 || t.mode == 2 || t.mode == 5;
         cw |= t.mode == 3 || t.mode == 7;
         if (!follow) m_pan[i]->setListening(t.tuneHz, std::pair{t.lowHz, t.highHz});
@@ -1559,6 +1623,22 @@ void MainWindow::loadSettings()
     m_nrKind = std::max(0, nrKind(m_mode->currentData().toInt()));
     m_nr->setCurrentIndex(std::max(0, m_nr->findData(m_nrFor[size_t(m_nrKind)].method)));
     m_strength->setValue(m_nrFor[size_t(m_nrKind)].strength);
+    for (size_t i = 0; i < m_soundFor.size(); ++i) {
+        const QString key = QStringLiteral("sound/%1").arg(kNrKinds[i]);
+        Sound &v = m_soundFor[i];
+        v.eq.on = s.value(key + "Eq", false).toBool();
+        v.squelch = s.value(key + "Squelch", false).toBool();
+        v.squelchDb = std::clamp(s.value(key + "SquelchDb", 6).toInt(), 1, 30);
+        const QStringList bands = s.value(key + "Bands").toStringList();        // type:Hz:dB:Q
+        for (qsizetype b = 0; b < bands.size() && b < qsizetype(v.eq.bands.size()); ++b) {
+            const QStringList f = bands[b].split(':');
+            if (f.size() != 4) continue;
+            v.eq.bands[size_t(b)] = {std::clamp(f[0].toInt(), 0, int(EqBand::HighCut)), std::clamp(f[1].toDouble(), EqSettings::kMinHz, EqSettings::kMaxHz),
+                                     std::clamp(f[2].toDouble(), -EqSettings::kMaxGain, EqSettings::kMaxGain),
+                                     std::clamp(f[3].toDouble(), EqSettings::kMinQ, EqSettings::kMaxQ)};
+        }
+    }
+    showSound();
     // 0.2 had less headroom: carry its setting over at the same loudness.
     m_volume->setValue(s.value("volumeLevel", qRound(s.value("volume", 40).toInt() * .632)).toInt());
     m_nb->setChecked(s.value("blanker", false).toBool());
@@ -1584,6 +1664,7 @@ void MainWindow::loadSettings()
     m_skimList->setChecked(s.value("skimmerList", true).toBool());
     m_alsoPlain->setChecked(s.value("recordPlainAudio", false).toBool());
     m_heardButton->setChecked(s.value("heardBy", false).toBool());
+    m_eqButton->setChecked(s.value("equalizer", false).toBool());
     m_skim->setChecked(s.value("skimmer", false).toBool());
     m_pileupButton->setChecked(s.value("pileup", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
@@ -1623,6 +1704,17 @@ void MainWindow::saveSettings()
         s.setValue(key + "Method", m_nrFor[i].method);
         s.setValue(key + "Strength", m_nrFor[i].strength);
     }
+    for (size_t i = 0; i < m_soundFor.size(); ++i) {
+        const QString key = QStringLiteral("sound/%1").arg(kNrKinds[i]);
+        const Sound &v = m_soundFor[i];
+        s.setValue(key + "Eq", v.eq.on);
+        s.setValue(key + "Squelch", v.squelch);
+        s.setValue(key + "SquelchDb", v.squelchDb);
+        QStringList bands;
+        for (const EqBand &b : v.eq.bands) bands << QStringLiteral("%1:%2:%3:%4").arg(b.type).arg(b.hz).arg(b.gainDb).arg(b.q);
+        s.setValue(key + "Bands", bands);
+    }
+    s.setValue("equalizer", m_eqButton->isChecked());
     s.setValue("volumeLevel", m_volume->value());
     s.setValue("blanker", m_nb->isChecked());
     s.setValue("autoNotch", m_autoNotch->isChecked());
