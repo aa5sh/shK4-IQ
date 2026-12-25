@@ -545,6 +545,17 @@ void PanadapterWidget::paintEvent(QPaintEvent *)
         drawMarker(p, m_listening, QColor(255, 226, 110), QColor(255, 226, 110, 45));
         p.setFont(small);
         drawSpots(p);
+        if (const double x = xAt(double(m_suggestion)); m_suggestion && x > trace.left() && x < trace.right()) {
+            const QColor green(110, 235, 160);
+            p.setPen(QPen(green, 1.5, Qt::DashLine));
+            p.drawLine(QPointF(x, trace.top()), QPointF(x, fall.bottom()));
+            const QString text = tr("Call here");
+            const double w = p.fontMetrics().horizontalAdvance(text) + 8;
+            const QRectF tag(std::min(x + 2, trace.right() - w), trace.bottom() - 34, w, 15);       // above the TX tag
+            p.fillRect(tag, green);
+            p.setPen(QColor(9, 14, 24));
+            p.drawText(tag, Qt::AlignCenter, text);
+        }
         if (const double x = xAt(double(m_tx.hz)); m_tx.hz && x > trace.left() && x < trace.right()) {
             const QColor red(255, 90, 110);
             p.setPen(QPen(red, 1.5, Qt::DashLine));
@@ -653,6 +664,13 @@ void PanadapterWidget::drawBandPlan(QPainter &p) const
             p.drawText(part, Qt::AlignCenter, names[int(s.use)]);
     }
     p.restore();
+}
+
+void PanadapterWidget::setSuggestion(qint64 hz)
+{
+    if (hz == m_suggestion) return;
+    m_suggestion = hz;
+    update();
 }
 
 void PanadapterWidget::setNotches(const std::vector<Notch> &notches)

@@ -105,6 +105,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_heardBy = new HeardByPanel(&m_spots, this);
     addDockWidget(Qt::RightDockWidgetArea, m_heardBy);
     m_heardBy->hide();
+    m_pileup = new PileupPanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_pileup);
+    m_pileup->hide();
     auto *central = new QWidget;
     auto *column = new QVBoxLayout(central);
     column->setContentsMargins(0, 0, 0, 0);
@@ -205,6 +208,12 @@ MainWindow::MainWindow(const QString &settingsFile)
     setCentralWidget(central);
 
     buildMenu();
+    connect(m_pileup, &PileupPanel::closed, this, [this] { m_pileupButton->setChecked(false); });
+    connect(m_pileup, &PileupPanel::callRequested, this, &MainWindow::callOn);
+    connect(m_pileup, &PileupPanel::resetRequested, this, [this] {
+        m_tracker.reset();
+        followPileup();
+    });
     connect(m_heardBy, &HeardByPanel::closed, this, [this] { m_heardButton->setChecked(false); });
     const auto count = [this] {
         const auto n = m_spots.ownReports().size();
@@ -240,6 +249,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_heard = spots;
         m_skim->setText(spots.isEmpty() ? tr("Skimmer") : tr("Skimmer  %1").arg(spots.size()));
         if (m_spotsLive) m_spots.offer(spots);
+        followPileup();
         labelSpots();
         showDecoded();
     });
@@ -562,6 +572,7 @@ QWidget *MainWindow::buildHeader()
     auto *spots = new QPushButton(tr("Spots…"));
     spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
     m_heardButton = toggle(tr("Heard by"), tr("Who hears you: the Reverse Beacon stations and people that reported your callsign in the last hour"));
+    m_pileupButton = toggle(tr("Pileup"), tr("For a CW station working split: whom it answers, where they were, and where to call next"));
     m_displayButton = new QPushButton(tr("Display"));
     m_displayButton->setToolTip(tr("Spectrum and waterfall settings"));
     auto *setup = new QPushButton(tr("Setup…"));
@@ -576,7 +587,7 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // Two groups, so that a small screen can have them on two lines.
     top->add(FlowLayout::group({m_record, play, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_displayButton, setup, controls}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
     auto *vfos = new QHBoxLayout;
@@ -687,6 +698,13 @@ QWidget *MainWindow::buildHeader()
     });
     connect(m_skimList, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on && m_skim->isChecked()); });
     connect(m_heardButton, &QPushButton::toggled, m_heardBy, &QDockWidget::setVisible);
+    connect(m_pileupButton, &QPushButton::toggled, this, [this](bool on) {
+        m_pileup->setVisible(on);
+        m_tracker.reset();
+        followPileup();
+        labelSpots();
+        showDecoded();
+    });
     connect(m_bands, &QButtonGroup::idClicked, this, &MainWindow::goToBand);
     connect(full, &QPushButton::clicked, this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
     selectVfo(0);
@@ -798,6 +816,7 @@ void MainWindow::buildMenu()
     list->setEnabled(false);
     connect(m_skim, &QPushButton::toggled, list, &QAction::setEnabled);
     mirror(tr("Heard By"), Qt::CTRL | Qt::SHIFT | Qt::Key_H, m_heardButton);
+    mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     menu->addAction(tr("Zoom In"), this, [this] { for (auto *p : m_pan) p->zoomBy(.5); })
         ->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});     // with or without Shift
     menu->addAction(tr("Zoom Out"), QKeySequence(Qt::CTRL | Qt::Key_Minus), this, [this] { for (auto *p : m_pan) p->zoomBy(2); });
@@ -1138,6 +1157,7 @@ void MainWindow::restartSkimmer()
 {
     // Its messages arrive in order: once this one comes back, none about the old signals can follow.
     m_spotsLive = false;
+    m_tracker.reset();
     const int run = ++m_skimmerRun;
     QMetaObject::invokeMethod(m_skimmer->skimmer(), [this, k = m_skimmer->skimmer(), d = m_skimmer->digital(), run] {
         k->restart();
@@ -1253,13 +1273,53 @@ void MainWindow::showAlert()
     m_alertText->setText(text);
 }
 
+void MainWindow::followPileup()
+{
+    const RadioState &r = radio();
+    const VfoState &a = r.vfo[0];
+    const bool on = m_pileupButton->isChecked(), cw = a.mode == 3 || a.mode == 7, ready = on && m_skim->isChecked() && cw && a.hz;
+    if (ready) {
+        m_tracker.setOwnCall(m_spots.ownCall());
+        m_tracker.update(m_heard, a.rxHz(), QDateTime::currentMSecsSinceEpoch());
+    } else {
+        m_tracker.reset();
+    }
+    for (auto *p : m_pan) p->setSuggestion(m_tracker.suggestedHz());
+    if (!on) return;
+    const QString hint = !a.hz ? tr("Connect to the K4 with CAT first.")
+                       : !cw ? tr("Tune VFO A to a CW station that listens to callers on other frequencies.")
+                       : !m_skim->isChecked() ? tr("Turn on the Skimmer, with CW: it reads the station and its callers.") : QString();
+    m_pileup->show(m_tracker, hint, m_spots.ownCall(), !m_playing && m_cat.isOnline(), r.split ? r.txHz() : 0,
+                   [this](const QString &call) { return m_spots.log().countryOf(call); });
+}
+
+void MainWindow::callOn(qint64 hz)
+{
+    if (m_playing || !hz) return;
+    const RadioState s = radio();
+    const int offset = s.xit ? s.vfo[1].ritHz : 0;          // in split XIT goes by VFO B's
+    if (tellRadio((s.vfo[1].mode == s.vfo[0].mode || m_cat.setMode(1, s.vfo[0].mode)) && m_cat.tune(1, hz - offset)
+                  && (s.split || m_cat.setSplit(true))))
+        statusBar()->showMessage(tr("VFO B is on %1 kHz, in split").arg(double(hz) / 1000, 0, 'f', 2), 4000);
+}
+
 void MainWindow::labelSpots()
 {
     QList<SpotLabel> labels;
     std::vector<std::pair<QString, qint64>> named;
+    // Whom the station with the pileup worked, the latest brightest.
+    const auto &worked = m_tracker.worked();
+    int nth = 0;
+    for (auto w = worked.rbegin(); w != worked.rend() && nth < 6; ++w)
+        if (w->hz) {
+            labels.push_back({w->hz, "✓ " + (w->call.isEmpty() ? tr("worked") : w->call), QColor(110, 235, 160).darker(100 + 18 * nth++), 0, {}});
+            named.push_back({w->call, w->hz});
+        }
+    const size_t marks = named.size();
     const auto needed = [](const Need &n) { return n.newCountry ? QColor(255, 70, 130) : QColor(255, 150, 195); };
     for (const SkimmerSpot &s : m_heard)
         if (s.active || !s.call.isEmpty()) {
+            if (std::any_of(named.begin(), named.begin() + std::ptrdiff_t(marks), [&s](auto &l) { return l.first == s.call && std::abs(l.second - s.hz) < 100; })) continue;
             const SpotMode mode = SpotFilter::modeOf(s);
             const Need n = m_spots.need(s.call, s.hz, mode);
             labels.push_back({s.hz, n ? s.call + "  " + n.mark(s.hz, mode) : s.call, n ? needed(n) : SkimmerPanel::color(s), s.tuneHz(),
@@ -1335,6 +1395,9 @@ void MainWindow::showDecoded()
         if (!here) continue;
         m_decoded[i]->show(best, best ? SkimmerPanel::color(*best) : QColor());
     }
+    // A station with a pileup is followed even while only the other receiver is heard.
+    if (const VfoState &a = radio().vfo[0]; m_pileupButton->isChecked() && m_skim->isChecked() && (a.mode == 3 || a.mode == 7)
+        && a.hz && !at.contains(a.rxHz())) at.push_back(a.rxHz());
     if (at == m_preferred) return;
     m_preferred = at;
     QMetaObject::invokeMethod(m_skimmer->skimmer(), [k = m_skimmer->skimmer(), at] { k->prefer(at); });
@@ -1522,6 +1585,7 @@ void MainWindow::loadSettings()
     m_alsoPlain->setChecked(s.value("recordPlainAudio", false).toBool());
     m_heardButton->setChecked(s.value("heardBy", false).toBool());
     m_skim->setChecked(s.value("skimmer", false).toBool());
+    m_pileupButton->setChecked(s.value("pileup", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
     loadPassword();
 }
@@ -1575,6 +1639,7 @@ void MainWindow::saveSettings()
     m_skimmer->save(s);
     s.setValue("skimmerList", m_skimList->isChecked());
     s.setValue("heardBy", m_heardButton->isChecked());
+    s.setValue("pileup", m_pileupButton->isChecked());
     SpotDialog::save(s, m_spots.settings());
     if (m_remember) s.setValue("remember", m_remember->isChecked());
     s.setValue("geometry", saveGeometry());
@@ -1697,6 +1762,7 @@ void MainWindow::onRadioState(const RadioState &s)
     for (int i = 0; i < 2 && !m_playing; ++i)       // somewhere sensible to start without CAT
         if (!m_listenHz[i] && s.vfo[i].hz) m_listenHz[i] = s.vfo[i].rxHz();
     if (followsRadio()) applyAudio();
+    followPileup();
     refreshPanels();
 }
 

@@ -9,6 +9,7 @@
 #include "ui/Notifier.h"
 #include "ui/PanadapterWidget.h"
 #include "ui/HeardByPanel.h"
+#include "ui/PileupPanel.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
 #include "net/Bands.h"
@@ -110,6 +111,8 @@ private:
     void showSpots();
     void showAlert();
     void labelSpots();
+    void followPileup();
+    void callOn(qint64 hz);             // puts the transmitter there, in split; does not transmit
     QString certKey() const;
     void loadPassword();
     void passwordLoaded(const QString &password);
@@ -160,6 +163,8 @@ private:
     QMenu *m_spans;                     // widths to zoom to
     SkimmerPanel *m_skimmer;
     HeardByPanel *m_heardBy;
+    PileupPanel *m_pileup;
+    PileupTracker m_tracker;
     SpotCenter m_spots{this};
     QList<WantedSpot> m_alerts;        // newest first, until seen
     QWidget *m_alertBar;
@@ -177,7 +182,7 @@ private:
     bool m_connectAtStart = false;
     QDialog *m_setup;
     QFrame *m_display;
-    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_heardButton, *m_sub;
+    QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_heardButton, *m_pileupButton, *m_sub;
     QButtonGroup *m_bands;
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;

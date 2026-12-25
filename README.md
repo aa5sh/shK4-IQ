@@ -183,6 +183,20 @@ signals on the spectrum, and a list shows frequency, mode, speed, signal-to-nois
 The DeepCW model (15 MB, checked by SHA-256) and the callsign database (renewed weekly) download on first use. DeepCW
 needs ONNX Runtime when building: `brew install onnxruntime`.
 
+### Working a pileup
+
+**Pileup** helps with a CW station that works split. Put VFO A on the station and turn on the **Skimmer** with **CW**. From
+what both sides send, the panel lists whom the station gave a report and where that caller was, and says whether it stays
+on one frequency, moves up or down in steps, or listens here and there. The callers it worked are marked ✓ on the spectrum.
+
+- **Call here** marks a suggestion: the next step, or where it last worked someone, moved a little if others are sending
+  there. **Set VFO B there** tunes VFO B to it, in the mode of A, and turns on split. The app never transmits.
+- It runs about 10 seconds behind, because the Morse has to be decoded first.
+- `~` marks a place found from the caller's report alone. *not heard* means that the caller could not be copied here,
+  which is common when it is far away or many send on top of each other.
+- Use **DeepCW**. In a large pileup raise the limit of signals, as callers beyond it are not decoded.
+- It looks up to 10 kHz either side of the station. Tuning VFO A away from it, or **Start over**, clears the list.
+
 ## Spots: DX clusters and your logger
 
 **Spots…** brings several sources together and hands them to your logger as if they were one DX cluster:

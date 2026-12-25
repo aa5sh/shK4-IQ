@@ -1,6 +1,7 @@
 #include "cw/CwModel.h"
 #include "cw/CwSkimmer.h"
 #include "cw/DigitalSkimmer.h"
+#include "cw/PileupTracker.h"
 #include "cw/SuperCheckPartial.h"
 #include <QStandardPaths>
 #include <QTest>
@@ -392,6 +393,159 @@ private slots:
         }
         qInfo("%d stations: %d right, %d wrong; %.0f%% of one core", n, right, wrong, 100 * cpu / seconds);
     }
+    void readsThePileup()
+    {
+        constexpr qint64 dx = 14023000;
+        struct Bench {
+            PileupTracker t;
+            qint64 now = 1000000;
+            std::map<qint64, SkimmerSpot> on;
+            Bench() { for (qint64 up : {0, 1000, 1500, 2000, 2500, 3000}) says(up, "EE"); }
+            void says(qint64 up, const QString &text, double seconds = 1)
+            {
+                SkimmerSpot &s = on[up];
+                s.hz = dx + up;
+                s.id = quint64(up + 1);
+                s.active = true;
+                s.text = (s.text + (s.text.isEmpty() ? "" : " ") + text).right(200);
+                s.typed += text.size() + (s.typed ? 1 : 0);
+                wait(seconds);
+            }
+            void wait(double seconds)
+            {
+                QList<SkimmerSpot> l;
+                for (auto &[up, s] : on) l += s;
+                for (; seconds > 0; seconds -= 1) t.update(l, dx + 10, now += 1000);
+            }
+            void contact(const QString &call, qint64 up)
+            {
+                says(up, call);
+                says(0, call + " 5NN");
+                says(up, "5NN TU");
+                says(0, "TU 3Y0J UP", 12);
+            }
+        };
+        {   // One frequency, and a place beside it while someone sends there.
+            Bench b;
+            QCOMPARE(b.t.suggestedHz(), 0);
+            for (const char *c : {"W1AW", "K4RUM", "DL1ABC"}) b.contact(c, 2000);
+            QCOMPARE(b.t.worked().size(), 3);
+            QCOMPARE(b.t.dxCall(), "3Y0J");
+            QCOMPARE(b.t.pattern(), PileupTracker::Pattern::Stays);
+            QCOMPARE(b.t.suggestedHz(), dx + 2120);
+            b.on[2000].active = false;
+            b.wait(1);
+            QCOMPARE(b.t.suggestedHz(), dx + 2120);         // still good: stays put
+            b.t.update({}, dx + 5000, b.now);               // another station
+            QVERIFY(b.t.worked().empty() && !b.t.suggestedHz() && b.t.dxCall().isEmpty());
+        }
+        {   // Here and there; down; and the same exchange twice is one contact.
+            Bench b;
+            b.contact("W1AW", 1000);
+            b.contact("K4RUM", 3000);
+            b.contact("DL1ABC", 1500);
+            QCOMPARE(b.t.pattern(), PileupTracker::Pattern::Around);
+            b.contact("N5CS", 3000);
+            b.contact("G4FON", 2500);
+            b.contact("JA7XYZ", 2000);
+            QCOMPARE(b.t.pattern(), PileupTracker::Pattern::Steps);
+            QCOMPARE(b.t.stepHz(), -500);
+            b.says(0, "JA7XYZ 5NN 5NN", 5);
+            QCOMPARE(b.t.worked().size(), 6);
+        }
+        {   // Half a callsign: whoever then sends a report is the one, and has called there.
+            Bench b;
+            b.says(1500, "OK2QRP");
+            b.says(1000, "F5IN F5IN");
+            b.says(0, "OK2? 5NN");
+            b.says(1500, "5NN TU", 4);
+            QCOMPARE(b.t.worked().size(), 1);
+            QCOMPARE(b.t.worked()[0].call, "OK2QRP");
+            QCOMPARE(b.t.worked()[0].hz, dx + 1500);
+        }
+        {   // Not heard calling: by its report alone, unless two send one.
+            Bench b;
+            b.says(0, "W1AW 5NN", 5);
+            QCOMPARE(b.t.worked().size(), 1);
+            QCOMPARE(b.t.worked()[0].hz, 0);
+            b.says(2500, "R 5NN TU", 2);
+            QCOMPARE(b.t.worked()[0].hz, dx + 2500);
+            QVERIFY(b.t.worked()[0].guess);
+            b.says(3000, "5NN TU", 2);
+            QCOMPARE(b.t.worked()[0].hz, 0);
+            b.says(3000, "W1AW", 5);                        // its last word, not yet followed by another
+            QCOMPARE(b.t.worked()[0].hz, dx + 3000);
+            QVERIFY(!b.t.worked()[0].guess);
+        }
+        {   // A station that runs a frequency of its own there is no caller, and old text no news.
+            Bench b;
+            b.on[2000].cq = true;
+            b.says(2000, "W1AW 5NN TU");
+            b.says(0, "W1AW 5NN", 5);
+            QCOMPARE(b.t.worked()[0].hz, 0);
+            b.t.reset();
+            b.wait(10);
+            QVERIFY(b.t.worked().empty());
+        }
+    }
+    // Real Morse in noise: a station works six callers while others go on calling.
+    void followsAPileup()
+    {
+        if (qEnvironmentVariableIsSet("SKIP_SLOW")) QSKIP("CTest runs this one by itself");
+        const QList<int> offsets{1000, 1300, 1600, 1900, 2200, 2500};
+        SkimmerSettings s;
+        s.on = true;
+        s.modelPath = CwModel::path();
+        if (!CwDecoderFactory::deepCwAvailable() || !CwModel::verify(s.modelPath)) QSKIP("needs the DeepCW model");
+        const std::string calls[] = {"W1AW", "K4RUM", "DL1ABC", "N5CS", "G4FON", "JA7XYZ"};
+        constexpr double kStart = 8, kCycle = 17;
+        const double seconds = kStart + 6 * kCycle + 12;
+        Band band(seconds, 48000);
+        const auto send = [&band](double at, double offset, double snr, const std::string &text, double wpm) {
+            const auto k = keying(text, wpm, at + .1, at);          // once
+            addTone(band.x, band.kRate, offset, band.amplitude(snr), k);
+            return k.back().second;
+        };
+        send(1, 0, 25, "TU 3Y0J UP", 28);
+        for (int i = 0; i < 6; ++i) {
+            const double t = kStart + i * kCycle;
+            const std::string &call = calls[i];
+            send(t, offsets[i], 20, call + " " + call, 26);
+            const double answered = send(t + 6.5, 0, 25, call + " 5NN", 28);
+            const double end = send(answered + .5, offsets[i], 20, "5NN TU", 26);
+            send(end + .4, 0, 25, "TU 3Y0J UP", 28);
+            // Nobody else sends a report. These call in every round, one of them over the answer.
+            send(t + .5, 3600, 18, "K9LA K9LA", 24);
+            send(t + 1, 700, 15, "F5IN F5IN", 25);
+            send(t + 6, 4300, 15, "SM5XYZ SM5XYZ", 27);
+        }
+
+        CwSkimmer skimmer;
+        PileupTracker tracker;
+        double now = 0;
+        connect(&skimmer, &CwSkimmer::spotsChanged, &skimmer, [&](const QList<SkimmerSpot> &l) { tracker.update(l, Band::kCenter + 10, 1000000 + qint64(now * 1000)); });
+        skimmer.configure(s);
+        for (size_t at = 0; at + 4096 <= band.x.size(); at += 4096) {
+            auto f = std::make_shared<IqFrame>();
+            f->rate = band.kRate;
+            f->centerHz = Band::kCenter;
+            f->samples.assign(band.x.begin() + std::ptrdiff_t(at), band.x.begin() + std::ptrdiff_t(at + 4096));
+            now = double(at) / band.kRate;
+            skimmer.process(f);
+            while (skimmer.busy()) QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+        }
+        for (const auto &w : tracker.worked())
+            qInfo("%5.1f s  %-7s %5lld%s", double(w.ms - 1000000) / 1000, qPrintable(w.call), w.hz ? w.hz - Band::kCenter : 0, w.guess ? " ~" : "");
+        qInfo("%s: pattern %d, step %d, call at %lld", qPrintable(tracker.dxCall()), int(tracker.pattern()), tracker.stepHz(), tracker.suggestedHz() - Band::kCenter);
+        QCOMPARE(tracker.dxCall(), "3Y0J");
+        QCOMPARE(tracker.worked().size(), 6);
+        for (size_t i = 0; i < 6; ++i) {
+            QCOMPARE(tracker.worked()[i].call.toStdString(), calls[i]);
+            QVERIFY(std::abs(tracker.worked()[i].hz - Band::kCenter - offsets[int(i)]) <= 30);
+        }
+        QCOMPARE(tracker.pattern(), PileupTracker::Pattern::Steps);
+        QVERIFY(std::abs(tracker.suggestedHz() - Band::kCenter - 2800) <= 40);
+    }
     void skimsACrowdedBand_data()
     {
         QTest::addColumn<bool>("light");
@@ -400,6 +554,7 @@ private slots:
     }
     void skimsACrowdedBand()
     {
+        if (qEnvironmentVariableIsSet("SKIP_SLOW")) QSKIP("CTest runs this one by itself");
         QFETCH(bool, light);
         SkimmerSettings s;
         s.on = true;

@@ -15,6 +15,8 @@ struct SkimmerSpot {
     qint64 heardMs = 0;         // wall clock, ms since the epoch
     SkimMode mode = SkimMode::Cw;
     qint64 dialHz = 0;          // where the VFO goes for it, if not to hz
+    quint64 id = 0;             // in CW: the same for as long as the signal is followed
+    qint64 typed = 0;           // in CW: how long its text has become, of which `text` is the end
 
     bool slotted() const { return mode == SkimMode::Ft8 || mode == SkimMode::Ft4; }
     qint64 tuneHz() const { return dialHz ? dialHz : hz; }

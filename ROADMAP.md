@@ -50,6 +50,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Who hears me (S):** Reverse Beacon reports of your own call, with the best from each continent
 - [x] **Decoded text for the station being listened to (S)**, in a line under the spectrum
 - [x] **RTTY and FT8 decoding across the span (L)**, with FT4, and a skimmer that runs with its list hidden
+- [x] **Pileup helper (M):** whom a CW station in split answers, where they were, and where to call next
 
 ## 5. Sharing it
 
@@ -62,6 +63,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 ## Still to confirm on the air
 
+- The pileup helper on a real pileup
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper
 - DeepFilter on weak live voices

@@ -54,6 +54,7 @@ private:
         int letters = 0, dull = 0;      // dull: E, I, S, H, T, which noise decodes to
         CallTracker calls;
         QString text;
+        qint64 typed = 0;               // characters since the start
     };
     struct Receiver {
         SignalFinder finder;

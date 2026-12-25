@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QLabel>
 #include <QMenu>
 #include <QPushButton>
 #include <QProcess>
@@ -182,6 +183,75 @@ private slots:
         MainWindow w(dir.filePath("t.ini"));
         w.show();
         QVERIFY(button(w, "Skimmer")->isChecked() && !w.findChild<SkimmerPanel *>()->isVisible());     // as it was left
+        w.close();
+    }
+    void putsTheTransmitterInThePileup()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        {
+            QSettings s(dir.filePath("t.ini"), QSettings::IniFormat);
+            for (const char *mode : {"skimmerCw", "skimmerRtty", "skimmerFt8", "skimmerList"}) s.setValue(mode, false);     // what is heard comes from here
+        }
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        auto *cat = w.findChild<CatClient *>();
+        auto *skimmer = w.findChild<SkimmerPanel *>();
+        auto *panel = w.findChild<QDockWidget *>("pileup");
+        auto *about = w.findChild<QLabel *>("pileupAbout"), *advice = w.findChild<QLabel *>("pileupAdvice");
+        auto *there = button(w, "Set VFO B there");
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].hz == 14074000, 10000);
+        button(w, "Pileup")->click();
+        QVERIFY(panel->isVisible() && about->text().contains("CW station") && !there->isEnabled());
+        QVERIFY(cat->setMode(0, 3) && cat->setMode(1, 2) && cat->tune(0, 14023000));
+        QTRY_VERIFY(about->text().contains("Skimmer") && cat->state().vfo[0].hz == 14023000 && cat->state().vfo[1].mode == 2);
+        button(w, "Skimmer")->click();
+        QTRY_VERIFY(about->text().contains("No Morse"));
+
+        QList<SkimmerSpot> spots(4);
+        const auto says = [&](int i, const QString &text) {
+            spots[i].text += text + " X";               // so that its last word is complete
+            spots[i].typed = spots[i].text.size();
+            emit skimmer->spotsChanged(spots);
+        };
+        for (int i = 0; i < 4; ++i) {
+            spots[i].hz = 14023000 + (i ? 1000 + 500 * i : 0);
+            spots[i].id = quint64(i + 1);
+            spots[i].active = i == 0;
+            spots[i].text = "E ";
+        }
+        says(0, "");
+        const char *calls[] = {"W1AW", "K4RUM", "DL1ABC"};
+        for (int i = 0; i < 3; ++i) {
+            says(i + 1, QString(" ") + calls[i]);
+            says(0, QString(" %1 5NN TU 3Y0J UP").arg(calls[i]));
+        }
+        QVERIFY2(about->text().contains("3Y0J: it moves up about 500 Hz"), qPrintable(about->text()));
+        QVERIFY2(advice->text().contains("14026.") && advice->text().contains("up 3.00"), qPrintable(advice->text()));
+        QVERIFY(there->isEnabled() && !cat->state().split);
+        if (qEnvironmentVariableIsSet("GRAB_PILEUP")) {
+            w.resize(1500, 850);
+            auto *pan = w.findChild<PanadapterWidget *>("MAIN");
+            QTRY_VERIFY(pan->isLive());
+            pan->showSpan(10000);
+            QTest::qWait(300);
+            QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_PILEUP")));
+        }
+        there->click();
+        QTRY_VERIFY(cat->state().split && cat->state().vfo[1].hz == 14026000 && cat->state().vfo[1].mode == 3);
+        QCOMPARE(cat->state().vfo[0].hz, 14023000);     // still listening to the station
+        QVERIFY(!cat->state().transmitting);
+        QTRY_VERIFY(!there->isEnabled());               // it is there
+        QVERIFY(cat->tune(0, 14040000));                // another station
+        QTRY_VERIFY(about->text().contains("No Morse") && !advice->isVisible());
+        panel->close();
+        QVERIFY(!button(w, "Pileup")->isChecked());
         w.close();
     }
     void bandButtonsAndWheelTuneTheRadio()

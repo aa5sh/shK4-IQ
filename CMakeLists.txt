@@ -119,6 +119,7 @@ add_library(k4core STATIC
   src/cw/SkimmerSpot.h src/cw/Fir.h src/cw/AudioChannel.cpp src/cw/AudioChannel.h
   src/cw/RttyFinder.cpp src/cw/RttyFinder.h src/cw/DigitalSkimmer.cpp src/cw/DigitalSkimmer.h
   src/cw/CallTracker.cpp src/cw/CallTracker.h src/cw/CwSkimmer.cpp src/cw/CwSkimmer.h
+  src/cw/PileupTracker.cpp src/cw/PileupTracker.h
   src/cw/SuperCheckPartial.cpp src/cw/SuperCheckPartial.h)
 set_source_files_properties(src/cw/SkimChannel.cpp src/cw/AudioChannel.cpp src/cw/RttyFinder.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast,-O3;-ffast-math>")
 target_include_directories(k4core PUBLIC src)
@@ -178,6 +179,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
+  src/ui/PileupPanel.cpp src/ui/PileupPanel.h
   src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
   src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/FlowLayout.h
   ${NOTIFIER} ${DEEPFILTER_RESOURCE})
@@ -223,7 +225,11 @@ if(BUILD_TESTING)
 
   add_executable(cw_test tests/cw_test.cpp)
   target_link_libraries(cw_test PRIVATE k4core Qt6::Test)
+  foreach(case followsAPileup skimsACrowdedBand)          # the slow ones, beside the rest
+    add_test(NAME ${case} COMMAND cw_test ${case})
+  endforeach()
   add_test(NAME cw_test COMMAND cw_test)
+  set_tests_properties(cw_test PROPERTIES ENVIRONMENT SKIP_SLOW=1)
 
   add_executable(recording_test tests/recording_test.cpp)
   target_link_libraries(recording_test PRIVATE k4core Qt6::Test)
@@ -236,6 +242,7 @@ if(BUILD_TESTING)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
   add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h
+    src/ui/PileupPanel.cpp src/ui/PileupPanel.h
     src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)
   target_link_libraries(window_test PRIVATE k4core Qt6::Widgets Qt6::Test)

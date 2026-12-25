@@ -183,6 +183,7 @@ void CwSkimmer::received(quint64 id, const std::string &text, bool finished)
     for (const QChar c : s) {
         if (c.isSpace() && (t->text.isEmpty() || t->text.back().isSpace())) continue;
         t->text += c;
+        ++t->typed;
         if (c.isSpace()) continue;
         ++t->letters;
         t->dull += QStringLiteral("EISHT5").contains(c);
@@ -222,6 +223,8 @@ void CwSkimmer::publish()
         s.call = t.calls.call();
         s.cq = t.calls.callingCq();
         s.text = t.text.trimmed();
+        s.id = t.id;
+        s.typed = t.typed - (!t.text.isEmpty() && t.text.back().isSpace() ? 1 : 0);
         s.active = t.active;
         if (const int now = t.filter && t.active ? t.filter->wpm() : 0) {
             t.speeds.push_back(now);
