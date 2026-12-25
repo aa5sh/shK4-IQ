@@ -71,7 +71,6 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 ## Still to confirm on the air
 
 - The pileup helper on a real pileup
-- Recalling a memory on another band: that mode and filter are the stored ones, not the K4's last there
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper
