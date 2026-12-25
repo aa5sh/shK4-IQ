@@ -10,6 +10,7 @@
 #include "ui/PanadapterWidget.h"
 #include "ui/HeardByPanel.h"
 #include "ui/ClearPanel.h"
+#include "ui/MemoryPanel.h"
 #include "ui/PileupPanel.h"
 #include "ui/MessagePanel.h"
 #include "ui/EqualizerPanel.h"
@@ -187,6 +188,10 @@ private:
     HeardByPanel *m_heardBy;
     PileupPanel *m_pileup;
     PileupTracker m_tracker;
+    MemoryPanel *m_memories;
+    QPushButton *m_memoryButton;
+    void storeMemory();
+    void recall(const Memory &m);
     ClearPanel *m_clearPanel;
     ClearFrequency m_clear[2];          // what each receiver heard where
     QList<qint64> m_clearShown;

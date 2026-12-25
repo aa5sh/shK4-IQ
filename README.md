@@ -163,6 +163,17 @@ first, as both must be on the same frequency. This needs a K4 with the second re
 
 To hear the antennas separately, one in each ear, choose **MAIN + SUB** instead.
 
+## Memories
+
+**Memories** (⇧⌘Y) lists frequencies to come back to, such as nets and skeds. **Store** (⌘D, also while the list is
+closed) remembers the frequency, mode and filter of the chosen VFO. Double-click a memory, or press **Recall**, to tune
+the chosen VFO to it. This does not transmit.
+
+- Memories are marked ★ on the spectrum. Double-clicking a mark there tunes to its frequency only, and leaves mode and
+  filter as they are.
+- They are kept by this app on this computer, apart from the K4's own memories. RIT, XIT and split are not stored.
+- Storing the same frequency and mode again renews the filter and keeps the name. **Undo** puts back the one last removed.
+
 ## Find a clear frequency
 
 **Find clear** (⇧⌘F) shows where there is room to call CQ, in the mode of the chosen VFO. The places are marked green on

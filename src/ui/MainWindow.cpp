@@ -113,6 +113,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_pileup = new PileupPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_pileup);
     m_pileup->hide();
+    m_memories = new MemoryPanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_memories);
+    m_memories->hide();
     m_clearPanel = new ClearPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_clearPanel);
     m_clearPanel->hide();
@@ -248,6 +251,13 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_stopSending->setEnabled(on);
         m_messages->say(on ? tr("Sending. Esc or Stop ends it.") : problem);
         showMessages();
+    });
+    connect(m_memories, &MemoryPanel::closed, this, [this] { m_memoryButton->setChecked(false); });
+    connect(m_memories, &MemoryPanel::storeRequested, this, &MainWindow::storeMemory);
+    connect(m_memories, &MemoryPanel::recalled, this, &MainWindow::recall);
+    connect(m_memories, &MemoryPanel::changed, this, [this] {
+        m_memories->save(*m_settings);
+        labelSpots();
     });
     connect(m_clearPanel, &ClearPanel::closed, this, [this] { m_clearButton->setChecked(false); });
     connect(m_clearPanel, &ClearPanel::tuneRequested, this, [this](qint64 hz) {
@@ -669,6 +679,7 @@ QWidget *MainWindow::buildHeader()
     spots->setToolTip(tr("Connect DX clusters, and send all spots to your logger"));
     m_heardButton = toggle(tr("Heard by"), tr("Who hears you: the Reverse Beacon stations and people that reported your callsign in the last hour"));
     m_pileupButton = toggle(tr("Pileup"), tr("For a CW station working split: whom it answers, where they were, and where to call next"));
+    m_memoryButton = toggle(tr("Memories"), tr("Frequencies to come back to, with their mode and filter"));
     m_clearButton = toggle(tr("Find clear"), tr("Where there is room to call CQ, in the mode of the chosen VFO"));
     m_messageButton = toggle(tr("Messages"), tr("Send CW texts and the K4's voice messages. This transmits, once allowed there."));
     m_displayButton = new QPushButton(tr("Display"));
@@ -685,7 +696,7 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // In groups, so that a small screen can have them on several lines.
     top->add(FlowLayout::group({m_record, play, m_replay, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_messageButton}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_memoryButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
@@ -798,6 +809,7 @@ QWidget *MainWindow::buildHeader()
     connect(m_skimList, &QPushButton::toggled, this, [this](bool on) { m_skimmer->setVisible(on && m_skim->isChecked()); });
     connect(m_heardButton, &QPushButton::toggled, m_heardBy, &QDockWidget::setVisible);
     connect(m_messageButton, &QPushButton::toggled, this, [this](bool on) { m_messages->setVisible(on); showMessages(); });
+    connect(m_memoryButton, &QPushButton::toggled, m_memories, &QDockWidget::setVisible);
     connect(m_clearButton, &QPushButton::toggled, this, [this](bool on) {
         m_clearPanel->setVisible(on);
         m_clearShown.clear();
@@ -945,6 +957,8 @@ void MainWindow::buildMenu()
     mirror(tr("Equalizer"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, m_eqButton);
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     mirror(tr("Find Clear"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, m_clearButton);
+    mirror(tr("Memories"), Qt::CTRL | Qt::SHIFT | Qt::Key_Y, m_memoryButton);
+    menu->addAction(tr("Store in Memories"), QKeySequence(Qt::CTRL | Qt::Key_D), this, &MainWindow::storeMemory);
     mirror(tr("Messages"), Qt::CTRL | Qt::SHIFT | Qt::Key_M, m_messageButton);
     menu->addAction(tr("Replay"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), this, &MainWindow::replay);
     menu->addAction(tr("Zoom In"), this, [this] { for (auto *p : m_pan) p->zoomBy(.5); })
@@ -1488,6 +1502,26 @@ void MainWindow::followPileup()
                    [this](const QString &call) { return m_spots.log().countryOf(call); });
 }
 
+void MainWindow::storeMemory()
+{
+    const VfoState &v = radio().vfo[m_activeVfo];
+    if (!v.hz) {
+        statusBar()->showMessage(tr("Storing a frequency needs the CAT connection"), 4000);
+        return;
+    }
+    const bool fresh = m_memories->store({v.hz, v.mode, v.bandwidthHz, v.pitchHz, {}}, m_memories->isVisible());
+    const QString khz = QString::number(double(v.hz) / 1000, 'f', 2);
+    statusBar()->showMessage(fresh ? tr("Stored %1 kHz").arg(khz) : tr("%1 kHz was stored already. Its filter is renewed.").arg(khz), 4000);
+}
+
+void MainWindow::recall(const Memory &m)
+{
+    // The frequency first: on another band the K4 may bring back the mode last used there.
+    if (!tune(m_activeVfo, m.hz) || !filterWidths().contains(m.mode)) return;
+    changeMode(m_activeVfo, m.mode);
+    if (m.widthHz) changeFilter(m_activeVfo, m.widthHz, m.pitchHz);
+}
+
 void MainWindow::findClear()
 {
     if (!m_clearButton->isChecked()) {
@@ -1594,6 +1628,8 @@ void MainWindow::labelSpots()
             labels.push_back({s.hz, n ? s.call + "  " + n.mark(s.hz, mode) : s.call,
                               n ? needed(n) : wanted ? QColor(255, 201, 77) : s.pota ? QColor(130, 220, 130) : QColor(200, 165, 255), 0, {}});
         }
+    for (const Memory &m : m_memories->memories())
+        labels.push_back({m.hz, "★ " + (m.name.isEmpty() ? RadioState::modeName(m.mode) : m.name), QColor(225, 233, 243), 0, {}});
     for (auto *p : m_pan) p->setSpots(labels);
 }
 
@@ -1888,6 +1924,9 @@ void MainWindow::loadSettings()
     m_skim->setChecked(s.value("skimmer", false).toBool());
     m_pileupButton->setChecked(s.value("pileup", false).toBool());
     m_clearButton->setChecked(s.value("findClear", false).toBool());
+    m_memories->load(s);
+    m_memoryButton->setChecked(s.value("memoriesShown", false).toBool());
+    labelSpots();
     m_messages->load(s);
     m_messageButton->setChecked(s.value("messagesShown", false).toBool());
     if (!restoreGeometry(s.value("geometry").toByteArray())) resize(1180, 760);
@@ -1957,6 +1996,7 @@ void MainWindow::saveSettings()
     s.setValue("heardBy", m_heardButton->isChecked());
     s.setValue("pileup", m_pileupButton->isChecked());
     s.setValue("findClear", m_clearButton->isChecked());
+    s.setValue("memoriesShown", m_memoryButton->isChecked());
     m_messages->save(s);
     s.setValue("messagesShown", m_messageButton->isChecked());
     SpotDialog::save(s, m_spots.settings());

@@ -432,6 +432,82 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && a.shownHz() == 14060000 && pan.isLive(), 10000);
         w.close();
     }
+    void comesBackToMemories()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        const QString ini = dir.filePath("t.ini");
+        {
+            MainWindow w(ini);
+            w.show();
+            auto *cat = w.findChild<CatClient *>();
+            auto *panel = w.findChild<MemoryPanel *>();
+            auto *table = w.findChild<QTableWidget *>("memoryTable");
+            button(w, "Memories")->click();
+            QVERIFY(panel->isVisible() && !button(*panel, "Recall")->isEnabled());
+            button(*panel, "Store")->click();               // no radio yet
+            QCOMPARE(table->rowCount(), 0);
+            w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+            QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].hz == 14074000 && cat->state().vfo[0].bandwidthHz, 10000);
+            const auto at = [&](qint64 hz, int mode, int width) {
+                const VfoState &v = cat->state().vfo[0];
+                return v.hz == hz && v.mode == mode && v.bandwidthHz == width;
+            };
+            QVERIFY(cat->tune(0, 14044000) && cat->setMode(0, 3) && cat->setFilter(0, 250, 550));
+            QTRY_VERIFY(at(14044000, 3, 250));
+            QTest::qWait(1200);                             // confirmed by the radio, not just asked for
+            QVERIFY(at(14044000, 3, 250) && cat->state().vfo[0].pitchHz == 550);
+            button(*panel, "Store")->click();
+            QCOMPARE(table->rowCount(), 1);
+            auto *edit = table->findChild<QLineEdit *>();   // ready to be named
+            QVERIFY(edit);
+            QTest::keyClicks(edit, "CW net");
+            QTest::keyClick(edit, Qt::Key_Return);
+            QTRY_COMPARE(panel->memories()[0].name, "CW net");
+
+            QVERIFY(cat->tune(0, 7204970) && cat->setMode(0, 1));
+            QTRY_VERIFY(cat->state().vfo[0].hz == 7204970 && cat->state().vfo[0].mode == 1);
+            QTest::qWait(1200);
+            const int width = cat->state().vfo[0].bandwidthHz;
+            button(*panel, "Store")->click();
+            QCOMPARE(table->rowCount(), 2);                 // in order of frequency
+            QVERIFY(panel->memories()[0].hz == 7204970 && panel->memories()[1].name == "CW net");
+            QTest::keyClick(table->findChild<QLineEdit *>(), Qt::Key_Escape);
+            button(*panel, "Store")->click();               // the same once more
+            QCOMPARE(table->rowCount(), 2);
+
+            emit table->cellDoubleClicked(1, 1);            // back, across bands
+            QTRY_VERIFY(at(14044000, 3, 250));
+            QTest::qWait(1200);
+            QVERIFY(at(14044000, 3, 250) && cat->state().vfo[0].pitchHz == 550 && !cat->state().transmitting);
+            QCOMPARE(cat->state().vfo[1].hz, 14030000);     // the other VFO is left alone
+            if (qEnvironmentVariableIsSet("GRAB_MEMORIES")) {
+                w.resize(1500, 850);
+                QTest::qWait(300);
+                QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_MEMORIES")));
+            }
+            table->setCurrentCell(0, 0);
+            button(*panel, "Recall")->click();
+            QTRY_VERIFY(at(7204970, 1, width));
+
+            table->setCurrentCell(1, 0);
+            button(*panel, "Remove")->click();
+            QCOMPARE(table->rowCount(), 1);
+            button(*panel, "Undo")->click();
+            QVERIFY(table->rowCount() == 2 && panel->memories()[1].name == "CW net" && !button(*panel, "Undo")->isVisible());
+            table->setCurrentCell(0, 0);
+            button(*panel, "Remove")->click();
+        }                                                   // not closed properly: they are saved already
+        MainWindow again(ini);
+        const auto &kept = again.findChild<MemoryPanel *>()->memories();
+        QCOMPARE(kept.size(), 1);
+        QVERIFY((kept[0] == Memory{14044000, 3, 250, 550, "CW net"}));
+    }
     void findsAClearFrequency()
     {
         QProcess sim;

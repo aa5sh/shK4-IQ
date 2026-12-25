@@ -24,6 +24,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Tune with the wheel over the spectrum (S)**, in the radio's own step
 - [x] **SUB button (S):** sub receiver and its panadapter together
 - [x] **Band buttons (S):** each returns to the last frequency used there
+- [x] **Frequency memories (S):** with name, mode and filter, marked on the spectrum
 - [x] **Sync with the K4 (M)**, in place of Follow K4: change the mode and the filter's width and shift in the app and the
       radio follows, as well as the other way round
 - [x] **Snap to signal (S):** a click near a CW signal lands exactly on it
@@ -69,6 +70,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 ## Still to confirm on the air
 
 - The pileup helper on a real pileup
+- Recalling a memory on another band: that mode and filter are the stored ones, not the K4's last there
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise
 - Automatic notch on a real carrier or tuner-upper
