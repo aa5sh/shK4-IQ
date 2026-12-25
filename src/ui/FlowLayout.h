@@ -19,6 +19,8 @@ public:
 
     void add(QWidget *w, bool toRight = false)
     {
+        // Mac buttons and menus reach past the room they ask for, which cut off their lower edge.
+        w->setAttribute(Qt::WA_LayoutUsesWidgetRect);
         addWidget(w);
         if (toRight) m_right.append(w);
     }
