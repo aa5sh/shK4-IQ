@@ -57,7 +57,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
       AA5SH's Apple Developer account
 - [x] **Support for macOS before 27 (M)**: 13.3 and later on Apple silicon
 - [x] **Windows app (M)**, built and tested on GitHub
-- [ ] **Linux app, and automatic Mac tests on GitHub (M)**
+- [x] **Linux app (M)**, built and tested on GitHub like the Windows one; it has not been tried with a K4 yet
 - [x] **Screenshots and a quick start in the README (S)**, before making the repository public
 
 ## Still to confirm on the air

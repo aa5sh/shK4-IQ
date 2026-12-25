@@ -4,6 +4,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <optional>
+#include <utility>
 
 struct VfoState {
     qint64 hz = 0;

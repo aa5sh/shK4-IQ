@@ -225,7 +225,7 @@ to `localhost:7300`. Only programs on the same computer can connect.
 
 ## Build
 
-Qt 6 and C++20. macOS and Windows have release scripts; Linux has not been tried.
+Qt 6 and C++20. macOS, Windows and Linux have release scripts.
 
     brew install qt cmake ninja qtkeychain fftw
     cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/opt/homebrew
@@ -257,6 +257,20 @@ It also builds for every pull request, and adds the zip file to each release you
 started once against the simulator, and the run includes a picture of its window.
 
 On a Windows PC, run `scripts/release-windows.sh` in Git Bash. The top of the script lists what it needs.
+
+### Make a Linux app
+
+GitHub does this too, under **Actions → Linux → Run workflow**, for pull requests and for each published release. The
+result is an AppImage for 64-bit Intel and AMD processors, built on Ubuntu 22.04, so it needs a system from about 2022
+or later. To run it:
+
+    chmod +x shK4-IQ-*-linux-x86_64.AppImage
+    ./shK4-IQ-*-linux-x86_64.AppImage
+
+If it says that FUSE is missing, add `--appimage-extract-and-run`. **Remember** for the password needs a keyring such as
+GNOME Keyring or KWallet. It has been tested only against the simulator so far, not with a K4.
+
+On a Linux PC, run `scripts/release-linux.sh`. `.github/workflows/linux.yml` lists the packages it needs.
 
 ## Develop without the radio
 

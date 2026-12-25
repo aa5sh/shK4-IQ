@@ -5,6 +5,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QtEndian>
+#include <cstring>
 
 // What is played back must be exactly what the radio sent.
 class RecordingTest : public QObject {
