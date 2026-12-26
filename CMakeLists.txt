@@ -93,6 +93,15 @@ foreach(lib rnnoise specbleach ggmorse deepcw shdigital)
   endif()
 endforeach()
 
+# Speech to text
+add_subdirectory(third_party/whisper EXCLUDE_FROM_ALL)
+foreach(lib whisper ggml ggml-base ggml-cpu ggml-metal)
+  if(TARGET ${lib})
+    set_target_properties(${lib} PROPERTIES AUTOMOC OFF)
+    target_compile_options(${lib} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-w> $<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<BOOL:${MSVC}>>>:-O3>)
+  endif()
+endforeach()
+
 # Everything that does not need a GUI, so it can be tested headless.
 add_library(k4core STATIC
   src/net/IqProtocol.cpp src/net/IqProtocol.h
@@ -124,10 +133,11 @@ add_library(k4core STATIC
   src/cw/CallTracker.cpp src/cw/CallTracker.h src/cw/CwSkimmer.cpp src/cw/CwSkimmer.h
   src/cw/PileupTracker.cpp src/cw/PileupTracker.h
   src/cw/Psk31.cpp src/cw/Psk31.h src/cw/PskFinder.cpp src/cw/PskFinder.h
-  src/cw/SuperCheckPartial.cpp src/cw/SuperCheckPartial.h)
+  src/cw/SuperCheckPartial.cpp src/cw/SuperCheckPartial.h
+  src/voice/VoicePhrase.h src/voice/VoiceFilter.cpp src/voice/VoiceFilter.h src/voice/VoiceReader.cpp src/voice/VoiceReader.h src/voice/Transcriber.cpp src/voice/Transcriber.h src/voice/SpeechModel.cpp src/voice/SpeechModel.h)
 set_source_files_properties(src/cw/SkimChannel.cpp src/cw/AudioChannel.cpp src/cw/RttyFinder.cpp src/cw/Psk31.cpp src/cw/PskFinder.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast,-O3;-ffast-math>")
 target_include_directories(k4core PUBLIC src)
-target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE Qt6::Sql rnnoise ggmorse shdigital)
+target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE Qt6::Sql rnnoise ggmorse shdigital whisper)
 if(TARGET deepcw)
   target_link_libraries(k4core PRIVATE deepcw)
 endif()
@@ -185,7 +195,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
-  src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/MapPanel.cpp src/ui/MapPanel.h src/ui/WorldMap.cpp src/ui/WorldMap.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
+  src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/MapPanel.cpp src/ui/MapPanel.h src/ui/VoicePanel.cpp src/ui/VoicePanel.h src/ui/WorldMap.cpp src/ui/WorldMap.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
   src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
   src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/FlowLayout.h
   ${NOTIFIER} ${DEEPFILTER_RESOURCE})
@@ -230,6 +240,10 @@ if(BUILD_TESTING)
   target_link_libraries(spot_test PRIVATE k4core Qt6::Sql Qt6::Test)
   add_test(NAME spot_test COMMAND spot_test)
 
+  add_executable(voice_test tests/voice_test.cpp)
+  target_link_libraries(voice_test PRIVATE k4core Qt6::Test)
+  add_test(NAME voice_test COMMAND voice_test)
+
   add_executable(cw_test tests/cw_test.cpp)
   target_link_libraries(cw_test PRIVATE k4core Qt6::Test)
   foreach(case followsAPileup skimsACrowdedBand)          # the slow ones, beside the rest
@@ -249,7 +263,7 @@ if(BUILD_TESTING)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
   add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h
-    src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/MapPanel.cpp src/ui/MapPanel.h src/ui/WorldMap.cpp src/ui/WorldMap.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
+    src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/MapPanel.cpp src/ui/MapPanel.h src/ui/VoicePanel.cpp src/ui/VoicePanel.h src/ui/WorldMap.cpp src/ui/WorldMap.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
     src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)
   target_link_libraries(window_test PRIVATE k4core Qt6::Widgets Qt6::Test)

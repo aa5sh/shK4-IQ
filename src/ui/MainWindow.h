@@ -13,6 +13,7 @@
 #include "ui/ActivityPanel.h"
 #include "ui/BeaconPanel.h"
 #include "ui/MapPanel.h"
+#include "ui/VoicePanel.h"
 #include "ui/MemoryPanel.h"
 #include "ui/PileupPanel.h"
 #include "ui/MessagePanel.h"
@@ -85,6 +86,8 @@ private:
     void notchesChanged();
     int playbackVfo() const;            // the one the mode menu is about
     bool listeningTo(int channel) const;
+    Tuning tuningOf(int channel) const;     // what is heard of it, or would be
+    void followVoice();
     bool audioOn() const { return listeningTo(0) || listeningTo(1); }
     void listenOnlyTo(int channel);     // unless both are playing, or none
     void setRecording(bool on);
@@ -194,6 +197,8 @@ private:
     PileupPanel *m_pileup;
     PileupTracker m_tracker;
     MapPanel *m_map;
+    VoicePanel *m_voice;
+    QPushButton *m_voiceButton;
     QPushButton *m_mapButton;
     BeaconMonitor *m_beacons;       // lives on m_worker
     BeaconPanel *m_beaconPanel;

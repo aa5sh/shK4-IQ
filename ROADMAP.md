@@ -47,7 +47,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Equalizer and squelch (M):** parametric, over the live audio levels, and remembered for each kind of mode
 - [x] **CW and voice messages (M):** the first feature that transmits, only once allowed, with Stop and Esc
 - [x] **Diversity (M):** MAIN and SUB on separate antennas as one signal, and a null for local noise
-- [ ] **Voice to text (L):** the text of SSB contacts, worked out on this computer
+- [x] **Voice to text (L):** the text of SSB contacts, worked out on this computer
 - [x] **Clear frequency finder (M):** where there is room to call CQ, from what was heard across the span
 
 ## 4. Skimmer and spots
@@ -85,6 +85,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - Band activity over an evening: that an opening stands out, and local noise does not hide it
 - The beacon monitor on real beacons, and stepping through the bands and back
 - PSK31 on real signals
+- Voice text over an evening, and how fast it is on Windows and Linux computers
 - PSK Reporter: publishing what the skimmer hears, as seen on pskreporter.info
 - The pileup helper on a real pileup
 - The squelch on weak voices and in a crowded band

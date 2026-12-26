@@ -26,6 +26,7 @@ public:
     void save(QSettings &s) const;
     void setOn(bool on);
     bool isOn() const { return m_on; }
+    SuperCheckPartial &callsigns() { return m_calls; }
     // What a call would add to the log, in short; empty for nothing.
     void setNeed(std::function<QString(const SkimmerSpot &)> need) { m_need = std::move(need); }
     void showNeeds(bool on);

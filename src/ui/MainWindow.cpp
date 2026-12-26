@@ -126,6 +126,10 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_beaconPanel = new BeaconPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_beaconPanel);
     m_beaconPanel->hide();
+    m_voice = new VoicePanel(this);
+    addDockWidget(Qt::BottomDockWidgetArea, m_voice);
+    m_voice->hide();
+    connect(m_voice, &VoicePanel::closed, this, [this] { m_voiceButton->setChecked(false); });
     m_map = new MapPanel(&m_spots, this);
     addDockWidget(Qt::BottomDockWidgetArea, m_map);
     m_map->hide();
@@ -368,6 +372,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_conditioner->moveToThread(&m_worker);
     m_engine->moveToThread(&m_worker);
     m_beacons->moveToThread(&m_worker);
+    m_voice->reader()->moveToThread(&m_worker);
     m_audio->moveToThread(&m_worker);
     m_player->moveToThread(&m_worker);
     m_history->moveToThread(&m_worker);
@@ -442,6 +447,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(&m_worker, &QThread::finished, m_iq, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_engine, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_beacons, &QObject::deleteLater);
+    connect(&m_worker, &QThread::finished, m_voice->reader(), &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_audio, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_conditioner, &QObject::deleteLater);
     connect(m_iq, &IqClient::frameReceived, m_history, &IqHistory::process);
@@ -449,6 +455,8 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_conditioner, &IqConditioner::frameReady, m_engine, &SpectrumEngine::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_audio, &AudioEngine::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_beacons, &BeaconMonitor::process);
+    connect(m_conditioner, &IqConditioner::frameReady, m_voice->reader(), &VoiceReader::process);
+    m_voice->setKnown([this](const QString &call) { return m_skimmer->callsigns().contains(call); });
     connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->skimmer(), &CwSkimmer::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->digital(), &DigitalSkimmer::process);
     connect(m_conditioner, &IqConditioner::pulseRate, this, [this](int n) {
@@ -726,6 +734,7 @@ QWidget *MainWindow::buildHeader()
     m_pileupButton = toggle(tr("Pileup"), tr("For a CW station working split: whom it answers, where they were, and where to call next"));
     m_memoryButton = toggle(tr("Memories"), tr("Frequencies to come back to, with their mode and filter"));
     m_clearButton = toggle(tr("Find clear"), tr("Where there is room to call CQ, in the mode of the chosen VFO"));
+    m_voiceButton = toggle(tr("Voice text"), tr("What is said in SSB, AM and FM, written down on this computer"));
     m_activityButton = toggle(tr("Activity"), tr("When signals came up on the band over the last hours"));
     m_mapButton = toggle(tr("Map"), tr("Spots and the stations that hear you on a map of the world"));
     m_beaconButton = toggle(tr("Beacons"), tr("Which parts of the world you hear, from the NCDXF beacons"));
@@ -744,10 +753,10 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // In groups, so that a small screen can have them on several lines.
     top->add(FlowLayout::group({m_record, play, m_replay, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_voiceButton}, 8), true);
     top->add(FlowLayout::group({m_activityButton, m_mapButton, m_beaconButton, m_memoryButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
-    m_topButtons = {{"list", m_skimList}, {"spots", spots}, {"heardBy", m_heardButton}, {"pileup", m_pileupButton}, {"findClear", m_clearButton},
+    m_topButtons = {{"list", m_skimList}, {"spots", spots}, {"heardBy", m_heardButton}, {"pileup", m_pileupButton}, {"findClear", m_clearButton}, {"voice", m_voiceButton},
                     {"activity", m_activityButton}, {"map", m_mapButton}, {"beacons", m_beaconButton}, {"memories", m_memoryButton}, {"messages", m_messageButton}};
     topRow->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(topRow, &QWidget::customContextMenuRequested, this, [this, topRow](QPoint at) { m_topMenu->popup(topRow->mapToGlobal(at)); });
@@ -878,6 +887,12 @@ QWidget *MainWindow::buildHeader()
         if (on) m_activityTimer.start();
         else m_activityTimer.stop();
         showActivity();
+    });
+    connect(m_voiceButton, &QPushButton::toggled, this, [this](bool on) {
+        m_voice->setVisible(on);
+        m_voice->setOn(on);
+        if (on) m_skimmer->callsigns().ensure();
+        followVoice();
     });
     connect(m_clearButton, &QPushButton::toggled, this, [this](bool on) {
         m_clearPanel->setVisible(on);
@@ -1027,6 +1042,7 @@ void MainWindow::buildMenu()
     mirror(tr("Equalizer"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, m_eqButton);
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     mirror(tr("Find Clear"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, m_clearButton);
+    mirror(tr("Voice Text"), Qt::CTRL | Qt::SHIFT | Qt::Key_T, m_voiceButton);
     mirror(tr("Band Activity"), Qt::CTRL | Qt::SHIFT | Qt::Key_A, m_activityButton);
     mirror(tr("Spot Map"), Qt::CTRL | Qt::SHIFT | Qt::Key_G, m_mapButton);
     mirror(tr("Beacons"), Qt::CTRL | Qt::SHIFT | Qt::Key_B, m_beaconButton);
@@ -1042,7 +1058,7 @@ void MainWindow::buildMenu()
     mirror(tr("Keep VFO Centered"), Qt::CTRL | Qt::SHIFT | Qt::Key_V, m_center);
     menu->addSeparator();
     m_topMenu = menu->addMenu(tr("Buttons at the Top"));
-    const QString names[] = {tr("Skimmer List"), tr("Spots"), tr("Heard By"), tr("Pileup"), tr("Find Clear"), tr("Band Activity"), tr("Spot Map"), tr("Beacons"), tr("Memories"), tr("Messages")};
+    const QString names[] = {tr("Skimmer List"), tr("Spots"), tr("Heard By"), tr("Pileup"), tr("Find Clear"), tr("Voice Text"), tr("Band Activity"), tr("Spot Map"), tr("Beacons"), tr("Memories"), tr("Messages")};
     for (int i = 0; i < m_topButtons.size(); ++i) {
         m_topButtons[i].shown = m_topMenu->addAction(names[i]);
         m_topButtons[i].shown->setCheckable(true);
@@ -1952,6 +1968,39 @@ void MainWindow::watchLevels()
     if (m_eqButton->isChecked()) m_levelsGone.start();
 }
 
+Tuning MainWindow::tuningOf(int i) const
+{
+    const bool follow = followsRadio();
+    const RadioState &r = radio();
+    const VfoState &v = r.vfo[i];
+    const int own = m_mode->currentData().toInt();
+    Tuning t;
+    t.mode = follow ? v.mode : own;
+    t.tuneHz = follow ? v.rxHz() : m_listenHz[i];
+    if (r.cwPitchHz) t.cwPitchHz = r.cwPitchHz;
+    const auto pass = follow ? r.passband(i) : std::nullopt;
+    if (pass) {
+        std::tie(t.lowHz, t.highHz) = *pass;
+    } else {
+        const int w = follow && v.bandwidthHz ? v.bandwidthHz : follow ? 2700 : m_width->currentData().toInt();
+        const bool upper = t.mode == 2 || t.mode == 6, lower = t.mode == 1 || t.mode == 9;
+        t.lowHz = upper ? 150 : lower ? -150 - w : -w / 2;
+        t.highHz = upper ? 150 + w : lower ? -150 : w / 2;
+    }
+    return t;
+}
+
+void MainWindow::followVoice()
+{
+    const int i = audioOn() && !listeningTo(m_activeVfo) ? int(listeningTo(1)) : m_activeVfo;
+    std::optional<Tuning> t;
+    QString why;
+    if (m_iqState != IqClient::State::Streaming && !m_playing) why = tr("Not connected");
+    else if (radio().transmitting && !m_playing) why = tr("Paused while transmitting");
+    else t = tuningOf(i);
+    m_voice->listenTo(i, t, why);
+}
+
 void MainWindow::applyAudio()
 {
     switchNoiseReduction();
@@ -1982,20 +2031,8 @@ void MainWindow::applyAudio()
         if (!listeningTo(i) || follow) m_pan[i]->setListening(0, std::nullopt);
         if (!listeningTo(i)) continue;
         auto &rx = a.rx[size_t(i)];
-        Tuning &t = rx.tuning;
+        const Tuning t = rx.tuning = tuningOf(i);
         rx.on = true;
-        t.mode = follow ? v.mode : own;
-        t.tuneHz = follow ? v.rxHz() : m_listenHz[i];
-        if (r.cwPitchHz) t.cwPitchHz = r.cwPitchHz;
-        const auto pass = follow ? r.passband(i) : std::nullopt;
-        if (pass) {
-            std::tie(t.lowHz, t.highHz) = *pass;
-        } else {
-            const int w = follow && v.bandwidthHz ? v.bandwidthHz : follow ? 2700 : m_width->currentData().toInt();
-            const bool upper = t.mode == 2 || t.mode == 6, lower = t.mode == 1 || t.mode == 9;
-            t.lowHz = upper ? 150 : lower ? -150 - w : -w / 2;
-            t.highHz = upper ? 150 + w : lower ? -150 : w / 2;
-        }
         const int kind = nrKind(t.mode);
         const NrChoice &nr = m_nrFor[size_t(kind < 0 ? m_nrKind : kind)];
         rx.nr = NrMethod(nr.method);
@@ -2012,6 +2049,7 @@ void MainWindow::applyAudio()
     m_peak->setEnabled(cw);
     showDecoded();
     QMetaObject::invokeMethod(m_audio, [e = m_audio, a] { e->configure(a); });
+    followVoice();
 }
 
 std::vector<Notch>::iterator MainWindow::notchNear(qint64 hz, double tolerance)
@@ -2159,6 +2197,8 @@ void MainWindow::loadSettings()
     m_activityButton->setChecked(s.value("activity", false).toBool());
     m_stepSeconds = s.value("beaconSeconds", 195).toInt();      // only the tests set it
     m_beaconButton->setChecked(s.value("beacons", false).toBool());
+    m_voice->load(s);
+    m_voiceButton->setChecked(s.value("voice/shown", false).toBool());
     m_map->load(s);
     m_mapButton->setChecked(s.value("map/shown", false).toBool());
     m_memories->load(s);
@@ -2239,6 +2279,8 @@ void MainWindow::saveSettings()
     s.setValue("findClear", m_clearButton->isChecked());
     s.setValue("activity", m_activityButton->isChecked());
     s.setValue("beacons", m_beaconButton->isChecked());
+    m_voice->save(s);
+    s.setValue("voice/shown", m_voiceButton->isChecked());
     m_map->save(s);
     s.setValue("map/shown", m_mapButton->isChecked());
     s.setValue("activityHours", m_activityPanel->hours());
@@ -2383,6 +2425,7 @@ void MainWindow::onRadioState(const RadioState &s)
     if (followsRadio()) applyAudio();
     followPileup();
     showMessages();
+    followVoice();
     refreshPanels();
 }
 

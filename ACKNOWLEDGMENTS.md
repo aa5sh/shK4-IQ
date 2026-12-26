@@ -12,6 +12,7 @@ work below. Each component keeps its own license.
 | [ggmorse](https://github.com/ggerganov/ggmorse), `third_party/ggmorse`, with AetherSDR's changes ([AETHERSDR-PATCHES.md](third_party/ggmorse/AETHERSDR-PATCHES.md)) | Georgi Gerganov | MIT ([LICENSE](third_party/ggmorse/LICENSE)) |
 | DeepCW decoder, `third_party/deepcw`: a C++ port of [deepcw-engine](https://github.com/e04/deepcw-engine) | e04, AetherSDR contributors, Michael Morgan | AGPL 3.0 or later ([LICENSE](third_party/deepcw/LICENSE)) |
 | FT8, FT4 and RTTY decoders from shDigital, `third_party/shdigital`. The FT8 parity-check matrix comes from [WSJT-X](https://wsjt.sourceforge.io) ([provenance](third_party/shdigital/PROVENANCE.md)) | Michael Morgan | Apache 2.0 ([LICENSE](third_party/shdigital/LICENSE)); RTTY: GPL 3.0 or later |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 1.9.6 with ggml, `third_party/whisper`: speech to text. Only the parts used are here | The ggml authors | MIT ([LICENSE](third_party/whisper/LICENSE)) |
 | [Natural Earth](https://www.naturalearthdata.com), `third_party/natural-earth`: the outlines on the map | none | Public domain ([LICENSE](third_party/natural-earth/LICENSE)) |
 | [Big CTY country file](https://www.country-files.com), `third_party/country-files`: which country a callsign belongs to | Jim Reisert AD1C | MIT ([LICENSE](third_party/country-files/LICENSE)) |
 
@@ -42,6 +43,7 @@ Whoever passes on an app bundle with these libraries has to include their licens
 
 - Weekly updates of the [Big CTY country file](https://www.country-files.com), once you have chosen a log
 - The DeepCW model from [deepcw-engine](https://github.com/e04/deepcw-engine), AGPL 3.0
+- OpenAI's [Whisper](https://github.com/openai/whisper) large-v3-turbo model, MIT, in the [whisper.cpp format](https://huggingface.co/ggerganov/whisper.cpp), once you ask for it in Voice text
 - The [Super Check Partial](https://www.supercheckpartial.com) callsign database
 
 ## Thanks

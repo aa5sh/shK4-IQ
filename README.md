@@ -312,6 +312,22 @@ the time, frequency and mode. It takes about 12 MB a minute. The volume and **Mu
   the methods or to try other software on.
 - Nothing is recorded while you transmit, as the K4 sends no I/Q then.
 
+## Voice text
+
+**Voice text** (⇧⌘T, or its button at the top once you choose it under **Display › Buttons at the Top**) writes down what is
+said on the VFO you listen to, in LSB, USB, AM and FM. It is worked out on this computer: no sound leaves it.
+
+- The first time it asks to download a speech model: Whisper large-v3-turbo, 574 MB from huggingface.co, checked by SHA-256.
+- Text appears a few seconds after a pause. Someone who does not pause is cut after at most 14 seconds.
+- **Calls spelled in phonetics** are written as calls: "Whiskey Alpha 3, Uniform Kilo Charlie" becomes **WA3UKC**. **Cyan**
+  ones are in Super Check Partial. **Amber** ones only look like a call, and may be misheard.
+- The model writes something believable even when it cannot make out the words. What is most likely made up is left out, and
+  what may be is in gray italics, or hidden without **Doubtful too**. Strong stations read well, weak ones poorly or not at
+  all. Check anything you want to log.
+- It is meant for English. The squelch, equalizer and noise reduction do not affect it, and it also works with the audio off.
+- On an M4 it took about a fifth of the time that was spoken. On a computer that cannot keep up, some is left out and the
+  panel says so. While open it takes about a gigabyte of memory.
+
 ## Skimmer
 
 Click **Skimmer** to find and decode the CW, RTTY, PSK31, FT8 and FT4 in both receivers' spans. Callsigns appear above their

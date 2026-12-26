@@ -4,6 +4,7 @@
 #include "net/CatClient.h"
 #include "net/SpotCenter.h"
 #include "ui/MapPanel.h"
+#include "ui/VoicePanel.h"
 #include <QInputDialog>
 #include "ui/WorldMap.h"
 #include <QSignalSpy>
@@ -25,6 +26,7 @@
 #include <QSlider>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QTextBrowser>
 #include <QTest>
 #include <QWheelEvent>
 
@@ -44,7 +46,7 @@ private slots:
         {
             QSettings s(dir.filePath("small.ini"), QSettings::IniFormat);
             s.setValue("skimmerDecoder", "ggmorse");        // no download
-            s.setValue("topButtons", QStringList{"list", "spots", "heardBy", "pileup", "findClear", "activity", "map", "beacons", "memories", "messages"});
+            s.setValue("topButtons", QStringList{"list", "spots", "heardBy", "pileup", "findClear", "voice", "activity", "map", "beacons", "memories", "messages"});
         }
         MainWindow w(dir.filePath("small.ini"));
         w.show();
@@ -77,7 +79,7 @@ private slots:
                 if (m->title() == "Buttons at the Top") for (auto *a : m->actions()) if (a->text() == text) return a;
             return nullptr;
         };
-        const QStringList out{"List", "Spots…", "Heard by", "Find clear", "Activity", "Beacons", "Memories", "Messages"};
+        const QStringList out{"List", "Spots…", "Heard by", "Find clear", "Voice text", "Activity", "Beacons", "Memories", "Messages"};
         {
             MainWindow w(dir.filePath("t.ini"));
             w.show();
@@ -105,6 +107,65 @@ private slots:
         MainWindow w(dir.filePath("t.ini"));
         w.show();
         QVERIFY(button(w, "Memories")->isVisible() && !button(w, "Pileup")->isVisible() && !button(w, "Beacons")->isVisible());
+    }
+    void writesDownWhatIsSaid()
+    {
+        VoicePanel panel;
+        panel.setKnown([](const QString &c) { return c == "WA3UKC"; });
+        auto *status = panel.findChild<QLabel *>("voiceStatus");
+        auto *text = panel.findChild<QTextBrowser *>("voiceText");
+        auto *download = panel.findChild<QPushButton *>("voiceDownload");
+        QTemporaryDir dir;
+        panel.model().setSource({QUrl("http://127.0.0.1:9/none"), "00", 1000, dir.filePath("model.bin")});
+        panel.resize(520, 320);
+        panel.show();
+        panel.setOn(true);
+        QVERIFY2(status->text().contains("no sound leaves it") && download->isVisible(), qPrintable(status->text()));
+        download->click();                                  // nobody answers there
+        QTRY_VERIFY2(status->text().contains("did not download"), qPrintable(status->text()));
+        QVERIFY(!QFile::exists(dir.filePath("model.bin.part")));
+
+        VoiceText t;
+        t.text = "CQ CQ CQ, this is Whiskey Alpha 3, Uniform Kilo Charlie, calling <b>CQ</b>.";
+        t.hz = 7200000, t.startMs = 1766698530000;
+        panel.add(t);
+        t.text = "Kilo Bravo 3, Bravo X-Ray Lima, WA3 UKC. Thanks for the call.";
+        t.startMs += 9000;
+        panel.add(t);
+        t.text = "Something about the weather there.";
+        t.doubtful = true;
+        panel.add(t);
+        t.text.clear();
+        panel.add(t);
+        const QString all = text->toPlainText();
+        QVERIFY2(all.contains("CQ CQ CQ, this is WA3UKC, calling <b>CQ</b>.") && all.contains("KB3BXL, WA3UKC. Thanks") && all.contains("weather"), qPrintable(all));
+        QCOMPARE(all.count("7200.0 kHz"), 1);
+        QVERIFY(text->toHtml().contains("#4dd0e1") && text->toHtml().contains("#fac775"));
+        if (qEnvironmentVariableIsSet("GRAB_VOICE")) QVERIFY(panel.grab().save(qEnvironmentVariable("GRAB_VOICE")));
+        panel.findChild<QCheckBox *>("voiceDoubtful")->setChecked(false);
+        QVERIFY(!text->toPlainText().contains("weather") && text->toPlainText().contains("KB3BXL"));
+        button(panel, "Clear text")->click();
+        QVERIFY(text->toPlainText().isEmpty());
+    }
+    // By hand: VOICE_MODEL=ggml-large-v3-turbo-q5_0.bin VOICE_RECORDING=x.k4iq VOICE_SECONDS=40 GRAB_VOICE=v.png
+    void writesDownARecording()
+    {
+        if (!qEnvironmentVariableIsSet("VOICE_MODEL")) QSKIP("needs the speech model");
+        QTemporaryDir dir;
+        MainWindow w(dir.filePath("v.ini"));
+        w.resize(1500, 1000);
+        w.show();
+        auto *panel = w.findChild<VoicePanel *>("voice");
+        const QString model = qEnvironmentVariable("VOICE_MODEL");
+        panel->model().setSource({QUrl(), "", QFileInfo(model).size(), model});
+        w.playFile(qEnvironmentVariable("VOICE_RECORDING"));
+        for (auto *a : w.findChildren<QAction *>()) if (a->text() == "Voice Text" && !a->shortcut().isEmpty()) a->trigger();
+        QVERIFY(panel->isVisible());
+        auto *status = panel->findChild<QLabel *>("voiceStatus");
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith("Listening"), 20000);
+        QTest::qWait(qEnvironmentVariableIntValue("VOICE_SECONDS") * 1000);
+        qInfo("%s\n%s", qPrintable(status->text()), qPrintable(panel->findChild<QTextBrowser *>("voiceText")->toPlainText()));
+        QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_VOICE")));
     }
     void zoomsFromButtonsAndKeys()
     {
