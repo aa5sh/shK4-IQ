@@ -27,6 +27,9 @@ class Radio:
         self.v = {'FA': 14074000, 'FB': 14030000, 'FI': 14080000, 'FI$': 14040000, 'MD': 2, 'MD$': 3,
                   'BW': 270, 'BW$': 50, 'IS': 150, 'IS$': 60, 'CW': 60, 'SB': 1, '#DPM': 2, 'VT': 12, 'VT$': 13, 'TQ': 0,
                   'RT': 0, 'RT$': 0, 'RO': 0, 'RO$': 0, 'FT': 0, 'XT': 0, 'TS': 0, 'KS': 25}
+        # As text: the last digit of PA and RA is whether it is on
+        self.front = {'PA': '10', 'PA$': '10', 'RA': '060', 'RA$': '060', 'GT': '1', 'GT$': '2', 'AN': '1', 'AR': '2', 'AR$': '4', 'PC': '050H',
+                      'ACN1': 'BEAM', 'ACN2': 'ANT2', 'ACN3': 'ANT3', 'ACN4': 'RX1', 'ACN5': 'RX2', 'OM': ' AP-S---4----'}
         self.sending = 0                # transmits a message until then
         self.sent = []
         self.filters = {}               # (vfo, mode): (BW, IS), as the K4 keeps them
@@ -57,6 +60,15 @@ class Radio:
             return ''
         if cmd == 'TQ':
             return f"TQ{int(bool(self.v['TQ']) or time.monotonic() < self.sending)};"
+        if cmd == 'PCX' or cmd in self.front:
+            name = 'PC' if cmd == 'PCX' else cmd
+            return f'{name}{self.front[name]};'
+        m = re.fullmatch(r'(PA\$?)([0-3][01])|(RA\$?)((?:00|03|06|09|12|15|18|21)[01])|(GT\$?)([0-2])|(AN)([1-3])|(AR\$?)([0-7])|(PC)(\d{3}[LH])', cmd)
+        if m:
+            name, value = [g for g in m.groups() if g is not None]
+            if name != 'PC' or 1 <= int(value[:3]) <= (110 if value[3] == 'H' else 100):
+                self.front[name] = value
+            return ''
         if cmd == 'KY':
             return 'KY0;'
         if cmd == 'KS':
@@ -392,11 +404,27 @@ class Server:
                                       self.block, 0) + block)
 
     def cat(self, conn):
+        full = False                    # each connection has its own form of answers, and starts with the K3's
+
+        def answer(cmd):
+            nonlocal full
+            if cmd in ('K40', 'K41'):
+                full = cmd == 'K41'
+                return ''
+            if cmd == 'K4':
+                return f'K4{int(full)};'
+            text = self.radio.answer(cmd)
+            if full:
+                return text
+            text = re.sub(r'^(PA\$?)\d(\d);$', r'\1\2;', text)
+            text = re.sub(r'^(RA\$?)(\d\d)(\d);$', lambda m: f"{m[1]}{m[2] if m[3] == '1' else '00'};", text)
+            return re.sub(r'^(GT\$?)(\d);$', lambda m: m[1] + {'0': '000', '1': '004', '2': '002'}[m[2]] + ';', text)
+
         with conn:
             buf = b''
             while part := conn.recv(1024):
                 *cmds, buf = (buf + part).split(b';')
-                conn.sendall(''.join(self.radio.answer(c.decode('ascii', 'replace')) for c in cmds).encode())
+                conn.sendall(''.join(answer(c.decode('ascii', 'replace')) for c in cmds).encode())
 
 
 def serve(port, handler):

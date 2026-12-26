@@ -4,6 +4,7 @@
 #include "net/CatClient.h"
 #include "net/SpotCenter.h"
 #include "ui/MapPanel.h"
+#include <QInputDialog>
 #include "ui/WorldMap.h"
 #include <QSignalSpy>
 #include <random>
@@ -557,6 +558,91 @@ private slots:
         const auto &kept = again.findChild<MemoryPanel *>()->memories();
         QCOMPARE(kept.size(), 1);
         QVERIFY((kept[0] == Memory{14044000, 3, 250, 550, "CW net"}));
+    }
+    void setsThePreampAntennaAndPower()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        QSettings(dir.filePath("t.ini"), QSettings::IniFormat).setValue("volumeLevel", 0);
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        w.resize(1100, 800);
+        using S = VfoPanel::Setting;
+        const auto vfos = w.findChildren<VfoPanel *>();
+        VfoPanel &a = *vfos[0], &b = *vfos[1];
+        QVERIFY(a.settings().isEmpty());
+        auto *cat = w.findChild<CatClient *>();
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && a.settings().size() == 6 && b.settings().size() == 4, 10000);
+        const RadioState &s = cat->state();
+        QVERIFY(s.frontEnd[0].preamp == 0 && s.frontEnd[0].agc == 1 && s.frontEnd[1].agc == 2 && s.frontEnd[1].antenna == 4 && s.watts() == 50);
+        // Clicks the button and picks from its menu.
+        const auto choose = [&](VfoPanel &v, S what, const QString &text) {
+            v.grab();
+            const QRectF r = v.settingRect(what);
+            if (r.isEmpty()) return false;
+            bool found = false;
+            QTimer::singleShot(100, &w, [&] {
+                auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (!m) return;
+                for (QAction *a : m->actions()) if (a->text() == text) { found = true; a->trigger(); }
+                m->close();
+            });
+            QTest::mouseClick(&v, Qt::LeftButton, {}, r.center().toPoint());
+            return found;
+        };
+        QVERIFY(choose(a, S::Preamp, "18 dB") && choose(b, S::Attenuator, "12 dB") && choose(a, S::Agc, "Off"));
+        QVERIFY(choose(a, S::RxAntenna, "ANT2") && choose(a, S::TxAntenna, "ANT3") && choose(a, S::Power, "5 W"));
+        QTRY_VERIFY(s.frontEnd[0].preamp == 2 && s.frontEnd[1].attenuator == 12 && s.frontEnd[0].agc == 0 && s.frontEnd[0].antenna == 6
+                    && s.txAntenna == 3 && s.power == 50 && s.powerRange == 'L');
+        QVERIFY(s.frontEnd[1].preamp == 0 && s.frontEnd[0].attenuator == 0 && s.frontEnd[1].agc == 2);
+        QVERIFY(choose(a, S::TxAntenna, "BEAM (ANT1)"));
+        QTRY_COMPARE(s.txAntenna, 1);
+        // None covers the digits or the edge, and none covers another.
+        QTest::qWait(100);
+        const auto tidy = [&](VfoPanel &v) {
+            v.grab();
+            QList<QRectF> all;
+            for (int i = 0; i <= int(S::All); ++i) if (const QRectF r = v.settingRect(S(i)); !r.isEmpty()) all << r;
+            for (const QRectF &r : all) {
+                if (r.left() < v.digitRect(0).right() || r.right() > v.width() - 8) return false;
+                for (const QRectF &o : all) if (&o != &r && o.intersects(r)) return false;
+            }
+            return !all.isEmpty();
+        };
+        QVERIFY(tidy(a) && tidy(b));
+        if (qEnvironmentVariableIsSet("GRAB_RADIO")) QVERIFY(w.grab(QRect(0, 0, w.width(), 240)).save(qEnvironmentVariable("GRAB_RADIO")));
+        // In split the other one transmits, so the power is there.
+        QVERIFY(cat->setSplit(true));
+        QTRY_VERIFY(a.settings().size() == 4 && b.settings().contains(S::Power) && b.settings().contains(S::TxAntenna));
+        QVERIFY(cat->setSplit(false));
+        QTRY_COMPARE(a.settings().size(), 6);
+
+        // Too narrow for all of them: one button with the same menus.
+        VfoPanel small("A  MAIN", Qt::green);
+        small.resize(300, 112);
+        small.setState(s.vfo[0], true);
+        small.setRadio(s, 0, true);
+        QVERIFY(tidy(small) && !small.settingRect(S::All).isEmpty() && small.settingRect(S::Preamp).isEmpty());
+        if (qEnvironmentVariableIsSet("GRAB_RADIO")) QVERIFY(small.grab().save(qEnvironmentVariable("GRAB_RADIO") + "2.png"));
+
+        // Nothing changes while it transmits.
+        QTcpSocket key;
+        key.connectToHost("127.0.0.1", quint16(ports[2].toInt()));
+        QVERIFY(key.waitForConnected(2000));
+        key.write("TQ1;");
+        QTRY_VERIFY(s.transmitting);
+        QVERIFY(choose(a, S::Power, "100 W"));
+        QTest::qWait(700);
+        QVERIFY(s.watts() == 5 && !cat->setTxAntenna(1) && !cat->setPreamp(0, 1));
+        key.write("TQ0;");
+        QTRY_VERIFY(!s.transmitting);
+        w.close();
     }
     void mapsTheSpots()
     {

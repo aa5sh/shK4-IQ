@@ -194,6 +194,24 @@ private slots:
         QTRY_COMPARE(cat.state().vfo[0].hz, 14101230);
         QVERIFY(!cat.tune(0, 60000000));
     }
+    void readsTheFrontEnd()
+    {
+        RadioState s;
+        QVERIFY(s.apply("PA20") && s.frontEnd[0].preamp == 0 && s.frontEnd[0].preampKept == 2);
+        QVERIFY(s.apply("PA$31") && s.frontEnd[1].preamp == 3 && s.frontEnd[0].preamp == 0);
+        QVERIFY(s.apply("RA091") && s.frontEnd[0].attenuator == 9);
+        QVERIFY(s.apply("RA090") && s.frontEnd[0].attenuator == 0 && s.frontEnd[0].attenuatorKept == 9);
+        QVERIFY(s.apply("GT$2") && s.frontEnd[1].agc == 2);
+        QVERIFY(s.apply("GT004") && s.frontEnd[0].agc == 1);        // as a K3 says slow
+        QVERIFY(s.apply("PC050H") && s.watts() == 50);
+        QVERIFY(s.apply("PC075L") && s.watts() == 7.5);
+        QVERIFY(!s.apply("PC050") && !s.apply("PC05AH") && s.watts() == 7.5);
+        QVERIFY(s.apply("ACN1DIPOLE") && s.antennaNames[0] == "DIPOLE");
+        QVERIFY(s.apply("ACN240") && s.antennaNames[1] == "40" && !s.apply("ACN7X") && !s.apply("ACN"));
+        QVERIFY(!s.atu && s.apply("OM AP-S---4----") && s.atu == true);
+        QVERIFY(s.apply("OM -P-----4----") && s.atu == false);
+        QVERIFY(s.apply("AN2") && s.txAntenna == 2 && s.apply("AR$5") && s.frontEnd[1].antenna == 5);
+    }
     void catSetsModeAndFilter()
     {
         Sim sim({"--receivers", "1"});

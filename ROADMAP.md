@@ -31,6 +31,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Snap to signal (S):** a click near a CW signal lands exactly on it
 - [x] **Drag the filter edges (M)** to change the K4's width and shift
 - [x] **Mode, A/B, split and RIT controls (M)**
+- [x] **Radio settings (S-M):** the K4's preamp, attenuator, AGC, antennas and power
 - [x] **Band plan strip (S)** under the frequency scale: CW, digital and voice segments
 - [x] **Peak hold and time marks on the waterfall (S)**
 
@@ -46,6 +47,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Equalizer and squelch (M):** parametric, over the live audio levels, and remembered for each kind of mode
 - [x] **CW and voice messages (M):** the first feature that transmits, only once allowed, with Stop and Esc
 - [x] **Diversity (M):** MAIN and SUB on separate antennas as one signal, and a null for local noise
+- [ ] **Voice to text (L):** the text of SSB contacts, worked out on this computer
 - [x] **Clear frequency finder (M):** where there is room to call CQ, from what was heard across the span
 
 ## 4. Skimmer and spots
@@ -59,6 +61,8 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **RTTY and FT8 decoding across the span (L)**, with FT4, and a skimmer that runs with its list hidden
 - [x] **Pileup helper (M):** whom a CW station in split answers, where they were, and where to call next
 - [x] **PSK31 decoding (M)** in the skimmer, beside RTTY and FT8
+- [ ] **PSK Reporter (M):** who hears your FT8, FT4 and PSK31, on the map too; and, only if turned on, reporting what
+      the skimmer hears
 
 ## 5. Propagation
 
@@ -81,6 +85,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - Band activity over an evening: that an opening stands out, and local noise does not hide it
 - The beacon monitor on real beacons, and stepping through the bands and back
 - PSK31 on real signals
+- The radio settings on a real K4: each preamp, the attenuator, AGC, antennas and power
 - The pileup helper on a real pileup
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise

@@ -169,6 +169,21 @@ first, as both must be on the same frequency. This needs a K4 with the second re
 
 To hear the antennas separately, one in each ear, choose **MAIN + SUB** instead.
 
+## Radio settings
+
+Beside the digits of each VFO are the K4's own settings. They show what the K4 reports, also when you change something on
+the radio; click one to choose another value. If the window is too narrow for them, **Radio ▾** has the same menus.
+
+- **Pre** and **Att**, the preamp and attenuator, act before the I/Q leaves the K4, so they change the spectrum and the
+  audio of this app too. The 30 dB preamp is there from 12 m up.
+- **AGC** is that of the K4's own audio; this app has its own. The K4 may refuse **Off** while its noise reduction or
+  automatic notch is on, and strong signals can then be very loud in its speaker and headphones.
+- **RX** is the receive antenna, by the name you gave it in the K4. ANT1 to ANT3 are offered if the K4 has the ATU, and
+  the antenna choices are for HF and 6 m.
+- **TX**, the transmit antenna, and the power are on the VFO that transmits: B in split, otherwise A. With an amplifier,
+  mind that this is the power that drives it. A transverter's milliwatts are set on the radio.
+- Nothing is changed while the K4 transmits.
+
 ## Memories
 
 **Memories** (⇧⌘Y) lists frequencies to come back to, such as nets and skeds. **Store** (⌘D, also while the list is

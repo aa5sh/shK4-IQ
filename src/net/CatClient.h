@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QTcpSocket>
 #include <QTimer>
+#include <array>
 #include <optional>
 #include <utility>
 
@@ -18,8 +19,28 @@ struct VfoState {
     qint64 rxHz() const { return hz + (rit ? ritHz : 0); }
     bool operator==(const VfoState &) const = default;
 };
+// Ahead of a receiver, and its AGC. -1 until reported.
+struct FrontEnd {
+    int preamp = -1;                    // 0 off, 1 10 dB, 2 18 dB or from 12 m up 20 dB, 3 both
+    int attenuator = -1;                // dB
+    int agc = -1;                       // 0 off, 1 slow, 2 fast
+    int antenna = -1;                   // K4 AR value: 2 = as transmit, 5 to 7 = ANT1 to 3, 4 = RX1, 1 = RX2
+    int preampKept = 1, attenuatorKept = 0;     // what turning it on again brings back
+    bool operator==(const FrontEnd &) const = default;
+};
 struct RadioState {
     VfoState vfo[2];                    // A/MAIN, B/SUB
+    FrontEnd frontEnd[2];
+    int txAntenna = 0;                  // 1 to 3; 0 until reported
+    std::optional<bool> atu;            // without it there is one transmit antenna
+    std::array<QString, 5> antennaNames;        // ANT1 to 3, RX1, RX2; empty until reported
+    int power = 0;                      // in tenths of a watt in range L, watts in H, tenths of a milliwatt in X
+    char powerRange = 0;                // 0 until reported
+    int preampDb(int vfoIndex, int n) const { return n == 1 ? 10 : n == 2 ? (vfo[vfoIndex].hz >= 24000000 ? 20 : 18) : n == 3 ? 30 : 0; }
+    // The name given to it in the K4, or "ANT1". `both`: "BEAM (ANT1)".
+    QString antennaName(int n, bool both = false) const;        // as in antennaNames, from 1
+    QString rxAntennaName(int ar, bool both = false) const;     // by the AR value
+    double watts() const { return powerRange == 'H' ? power : power / 10.; }
     int cwPitchHz = 0;
     bool subOn = false;
     int panadapters = -1;               // #DPM: 0 = A only, 1 = B only, 2 = both, -1 = not reported
@@ -45,8 +66,8 @@ struct RadioState {
 };
 Q_DECLARE_METATYPE(RadioState)
 
-// ASCII CAT over the K4's TCP port 9200. Polls, and leaves AI and K3/K4 meta
-// modes as they are.
+// ASCII CAT over the K4's TCP port 9200. Polls, and leaves AI as it is. Asks for
+// the K4's full answers, which other programs' connections do not notice.
 class CatClient : public QObject {
     Q_OBJECT
 public:
@@ -89,6 +110,13 @@ public:
     // What the K4 can send of a text. Some characters are commands to it, among them the end of test mode.
     static QString cwText(const QString &text);
     bool setTxTest(bool on);
+    // The K4's own settings. Refused like tune(), and seen in state() once the radio has done them.
+    bool setPreamp(int vfoIndex, int n);
+    bool setAttenuator(int vfoIndex, int db);
+    bool setAgc(int vfoIndex, int n);
+    bool setRxAntenna(int vfoIndex, int n);
+    bool setTxAntenna(int n);
+    bool setPower(double watts);        // 0.1 to 110
     static constexpr int kDefaultPitch = -1;
     bool setFilter(int vfoIndex, int widthHz, int pitchHz);     // 0 leaves that one alone
 

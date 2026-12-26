@@ -73,6 +73,7 @@ private:
     void changeMode(int channel, int mode);
     void changeFilter(int channel, int width, int pitch);       // as CatClient::setFilter
     void modeMenu(int channel, QPoint at);
+    void settingMenu(int vfoIndex, VfoPanel::Setting what, QPoint at);
     void filterMenu(int channel, QPoint at);
     bool tellRadio(bool accepted);
     void updatePlayback();

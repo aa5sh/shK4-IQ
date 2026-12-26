@@ -51,6 +51,107 @@ void VfoPanel::setTransmit(bool split, bool xit)
     update();
 }
 
+void VfoPanel::setRadio(const RadioState &s, int index, bool shown)
+{
+    m_radio = s;
+    m_index = index;
+    m_shown = shown;
+    update();
+}
+
+QList<VfoPanel::Setting> VfoPanel::settings() const
+{
+    QList<Setting> l;
+    if (!m_shown || !m_v.hz) return l;
+    const FrontEnd &f = m_radio.frontEnd[m_index];
+    if (m_index == 0 || m_radio.subOn) {
+        if (f.preamp >= 0) l << Setting::Preamp;
+        if (f.attenuator >= 0) l << Setting::Attenuator;
+        if (f.agc >= 0) l << Setting::Agc;
+        if (f.antenna >= 0) l << Setting::RxAntenna;
+    }
+    if (m_index == m_radio.txVfo()) {
+        if (m_radio.txAntenna > 0) l << Setting::TxAntenna;
+        if (m_radio.powerRange == 'L' || m_radio.powerRange == 'H') l << Setting::Power;     // not a transverter's
+    }
+    return l;
+}
+
+QString VfoPanel::settingName(Setting s)
+{
+    switch (s) {
+    case Setting::Preamp: return tr("Preamp");
+    case Setting::Attenuator: return tr("Attenuator");
+    case Setting::Agc: return tr("AGC");
+    case Setting::RxAntenna: return tr("Receive Antenna");
+    case Setting::TxAntenna: return tr("Transmit Antenna");
+    case Setting::Power: return tr("Power");
+    case Setting::All: return tr("Radio");
+    }
+    return {};
+}
+
+QString VfoPanel::settingText(Setting s) const
+{
+    const FrontEnd &f = m_radio.frontEnd[m_index];
+    switch (s) {
+    case Setting::Preamp: return f.preamp ? tr("Pre %1").arg(m_radio.preampDb(m_index, f.preamp)) : tr("Pre off");
+    case Setting::Attenuator: return f.attenuator ? tr("Att %1").arg(f.attenuator) : tr("Att off");
+    case Setting::Agc: return f.agc == 0 ? tr("AGC off") : f.agc == 1 ? tr("AGC slow") : tr("AGC fast");
+    case Setting::RxAntenna: {
+        const QString name = m_radio.rxAntennaName(f.antenna);
+        return name.startsWith("RX") ? name : tr("RX %1").arg(name);
+    }
+    case Setting::TxAntenna: return tr("TX %1").arg(m_radio.antennaName(m_radio.txAntenna));
+    case Setting::Power: return tr("%1 W").arg(m_radio.watts());
+    case Setting::All: return tr("Radio");
+    }
+    return {};
+}
+
+// Two lines beside the digits: what the receiver has, then the antennas and the power.
+void VfoPanel::drawSettings(QPainter &p)
+{
+    m_settingChips.clear();
+    const QList<Setting> all = settings();
+    if (all.isEmpty()) return;
+    QFont f = font();
+    f.setPixelSize(11);
+    p.setFont(f);
+    const QFontMetricsF size(f);
+    const double left = digitRect(0).right() + 12, room = width() - kLeft - left;
+    QList<Setting> lines[2];
+    for (const Setting s : all) lines[s >= Setting::RxAntenna] << s;
+    const auto wide = [&](const QList<Setting> &l, bool arrows) {
+        double w = -5;
+        for (const Setting s : l) w += size.horizontalAdvance(settingText(s) + (arrows ? " ▾" : "")) + 12 + 5;
+        return w;
+    };
+    const auto fits = [&](bool arrows) { return std::max(wide(lines[0], arrows), wide(lines[1], arrows)) <= room; };
+    const bool arrows = fits(true);
+    if (!arrows && !fits(false)) {
+        lines[0] = {Setting::All};
+        lines[1].clear();
+    }
+    const FrontEnd &front = m_radio.frontEnd[m_index];
+    for (int row = 0; row < 2; ++row) {
+        const bool pointed = arrows || lines[0].contains(Setting::All);
+        double x = width() - kLeft - wide(lines[row], pointed);
+        for (const Setting s : lines[row]) {
+            const QString text = settingText(s) + (pointed ? " ▾" : "");
+            const QRectF r(x, kDigitTop + 1 + 20 * row, size.horizontalAdvance(text) + 12, 17);
+            const bool off = (s == Setting::Preamp && !front.preamp) || (s == Setting::Attenuator && !front.attenuator);
+            p.setPen(Qt::NoPen);
+            p.setBrush(kChip);
+            p.drawRoundedRect(r, 5, 5);
+            p.setPen(s == Setting::Agc && !front.agc ? QColor(250, 199, 117) : off || m_radio.transmitting ? kDim : kText);
+            p.drawText(r, Qt::AlignCenter, text);
+            m_settingChips[int(s)] = r;
+            x += r.width() + 5;
+        }
+    }
+}
+
 void VfoPanel::setActive(bool on)
 {
     m_active = on;
@@ -143,6 +244,8 @@ void VfoPanel::mousePressEvent(QMouseEvent *e)
     const auto below = [this](const QRectF &r) { return mapToGlobal(r.bottomLeft().toPoint() + QPoint(0, 2)); };
     if (m_modeChip.contains(e->position())) emit modeMenuRequested(below(m_modeChip));
     else if (m_filterChip.contains(e->position())) emit filterMenuRequested(below(m_filterChip));
+    for (auto i = m_settingChips.cbegin(); i != m_settingChips.cend(); ++i)
+        if (i->contains(e->position())) return emit settingMenuRequested(Setting(i.key()), below(*i));
 }
 
 void VfoPanel::leaveEvent(QEvent *)
@@ -194,6 +297,8 @@ void VfoPanel::paintEvent(QPaintEvent *)
         p.setPen(kText);
         p.drawText(QRectF(width() - 72, 8, 60, 20), Qt::AlignVCenter | Qt::AlignRight, RadioState::sUnits(*m_v.dbm));
     }
+
+    drawSettings(p);
 
     // Digits
     QFont big = QFontDatabase::systemFont(QFontDatabase::FixedFont);

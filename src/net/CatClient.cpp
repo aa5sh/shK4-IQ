@@ -15,6 +15,20 @@ QString RadioState::sUnits(double dbm)
     return QStringLiteral("S%1").arg(std::clamp(qRound(9 + over / 6), 0, 9));
 }
 
+QString RadioState::antennaName(int n, bool both) const
+{
+    static const char *plain[] = {"ANT1", "ANT2", "ANT3", "RX1", "RX2"};
+    if (n < 1 || n > 5) return QStringLiteral("—");
+    const QString own = antennaNames[size_t(n - 1)], usual = plain[n - 1];
+    return own.isEmpty() || own == usual ? usual : both ? QStringLiteral("%1 (%2)").arg(own, usual) : own;
+}
+
+QString RadioState::rxAntennaName(int ar, bool both) const
+{
+    return ar >= 5 && ar <= 7 ? antennaName(ar - 4, both) : ar == 4 ? antennaName(4, both) : ar == 1 ? antennaName(5, both)
+         : ar == 2 ? antennaName(txAntenna, both) : ar == 3 ? QStringLiteral("XVTR") : QStringLiteral("—");
+}
+
 std::optional<std::pair<int, int>> RadioState::passband(int i) const
 {
     const VfoState &v = vfo[i];
@@ -54,6 +68,28 @@ bool RadioState::apply(const QByteArray &r)
     const QByteArray cmd = r.left(n);
     const int sub = n < r.size() && r[n] == '$';
     const QByteArray arg = r.mid(n + sub);
+    FrontEnd &f = frontEnd[sub];
+    if (cmd == "PC") {                  // PC050H. Without a letter it is the K3's form, which has no range.
+        const char range = arg.size() == 4 ? arg[3] : 0;
+        bool number = false;
+        const int n = arg.left(3).toInt(&number);
+        if (!number || (range != 'L' && range != 'H' && range != 'X')) return false;
+        power = n;
+        powerRange = range;
+        return true;
+    }
+    if (cmd == "ACN") {                 // ACN1DIPOLE
+        const int n = arg.isEmpty() ? 0 : arg[0] - '0';
+        if (n < 1 || n > 5) return false;
+        antennaNames[size_t(n - 1)] = QString::fromLatin1(arg.mid(1, 6)).trimmed();
+        return true;
+    }
+    if (cmd == "OM") {                  // the letters are option modules, A in front the ATU
+        const QByteArray modules = arg.trimmed();
+        if (modules.isEmpty()) return false;
+        atu = modules[0] == 'A';
+        return true;
+    }
     bool ok = false;
     const qint64 value = arg.trimmed().toLongLong(&ok);
     if (!ok) return false;
@@ -84,6 +120,21 @@ bool RadioState::apply(const QByteArray &r)
     else if (cmd == "TQ") transmitting = value != 0;
     else if (cmd == "TS") txTest = value != 0;
     else if (cmd == "KS") keyerWpm = int(value);
+    else if (cmd == "PA" && arg.size() == 2) {          // which one, then whether it is on
+        if (value / 10 > 0) f.preampKept = int(value / 10);
+        f.preamp = value % 10 ? int(value / 10) : 0;
+    }
+    else if (cmd == "RA" && arg.size() == 3) {          // dB, then whether it is on
+        if (value / 10 > 0) f.attenuatorKept = int(value / 10);
+        f.attenuator = value % 10 ? int(value / 10) : 0;
+    }
+    else if (cmd == "GT") {             // 0 to 2, or from a K4 that answers like a K3, 002 fast and 004 slow
+        if (arg.size() == 1) f.agc = int(value);
+        else if (value == 2 || value == 4) f.agc = value == 2 ? 2 : 1;
+        else return false;
+    }
+    else if (cmd == "AN") txAntenna = int(value);
+    else if (cmd == "AR") f.antenna = int(value);
     else return false;
     return true;
 }
@@ -105,6 +156,8 @@ CatClient::CatClient(QObject *parent) : QObject(parent)
         m_awaiting = false;
         m_sinceReply.start();
         m_poll.start();
+        // Full answers on this connection only. Without it the K4 answers like a K3: that the preamp is on, but not which.
+        m_socket.write("K41;");
         poll();
     });
     auto lost = [this] {
@@ -182,8 +235,9 @@ void CatClient::poll()
     // One request in flight at a time, so a slow link never builds a backlog.
     if (m_awaiting && m_sincePoll.elapsed() < 1000) return;
     QByteArray q = "FA;FB;";
+    if (m_tick % 50 == 0) q += "OM;ACN1;ACN2;ACN3;ACN4;ACN5;";       // seldom changed
     if (m_tick++ % 5 == 0)
-        q += "SB;#DPM;FT;XT;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;TS;KS;";
+        q += "SB;#DPM;FT;XT;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;TS;KS;PA;PA$;RA;RA$;GT;GT$;AN;AR;AR$;PCX;";
     q += "RT;RT$;RO;RO$;SMH;";
     if (m_state.subOn) q += "SMH$;";
     q += "TQ;";                 // its reply marks the end of the batch
@@ -299,6 +353,47 @@ bool CatClient::setXit(bool on) { return send(on ? "XT1;XT;" : "XT0;XT;"); }
 bool CatClient::setRit(int i, bool on) { return send(QByteArray(i ? "RT$" : "RT") + (on ? "1;" : "0;") + (i ? "RT$;" : "RT;")); }
 bool CatClient::swapVfos() { return send("AB5;FA;FB;MD;MD$;BW;BW$;IS;IS$;"); }
 bool CatClient::copyAToB() { return send("AB3;FA;FB;MD;MD$;BW;BW$;IS;IS$;"); }
+
+bool CatClient::setPreamp(int i, int n)
+{
+    if (n < 0 || n > 3) return false;
+    const QByteArray name = i ? "PA$" : "PA";
+    return send(name + QByteArray::number(n ? n : m_state.frontEnd[i].preampKept) + (n ? "1;" : "0;") + name + ';');
+}
+
+bool CatClient::setAttenuator(int i, int db)
+{
+    if (db < 0 || db > 21 || db % 3) return false;
+    const QByteArray name = i ? "RA$" : "RA";
+    return send(name + QByteArray::number(db ? db : m_state.frontEnd[i].attenuatorKept).rightJustified(2, '0') + (db ? "1;" : "0;") + name + ';');
+}
+
+bool CatClient::setAgc(int i, int n)
+{
+    const QByteArray name = i ? "GT$" : "GT";
+    return n >= 0 && n <= 2 && send(name + QByteArray::number(n) + ';' + name + ';');
+}
+
+bool CatClient::setRxAntenna(int i, int n)
+{
+    const QByteArray name = i ? "AR$" : "AR";
+    if (n < 1 || n > 7 || n == 3 || (n >= 5 && !m_state.atu.value_or(false))) return false;
+    return send(name + QByteArray::number(n) + ';' + name + ';');
+}
+
+bool CatClient::setTxAntenna(int n)
+{
+    if (n < 1 || n > 3 || (n > 1 && !m_state.atu.value_or(false))) return false;
+    return send("AN" + QByteArray::number(n) + ";AN;AR;AR$;");
+}
+
+bool CatClient::setPower(double watts)
+{
+    // In a transverter's range the number would mean something else.
+    if (!(watts >= .1 && watts <= 110) || (m_state.powerRange != 'L' && m_state.powerRange != 'H')) return false;
+    const bool low = watts < 10.05;
+    return send("PC" + QByteArray::number(int(std::lround(low ? watts * 10 : watts))).rightJustified(3, '0') + (low ? "L;PCX;" : "H;PCX;"));
+}
 
 bool CatClient::setOffset(int i, int hz)
 {

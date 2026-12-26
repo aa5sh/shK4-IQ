@@ -12,6 +12,7 @@
 #include <QStandardPaths>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
@@ -759,6 +760,7 @@ QWidget *MainWindow::buildHeader()
         connect(m_vfo[i], &VfoPanel::activated, this, [this, i] { selectVfo(i); applyAudio(); showOffsets(); });
         connect(m_vfo[i], &VfoPanel::modeMenuRequested, this, [this, i](QPoint at) { modeMenu(i, at); });
         connect(m_vfo[i], &VfoPanel::filterMenuRequested, this, [this, i](QPoint at) { filterMenu(i, at); });
+        connect(m_vfo[i], &VfoPanel::settingMenuRequested, this, [this, i](VfoPanel::Setting what, QPoint at) { settingMenu(i, what, at); });
         connect(m_vfo[i], &VfoPanel::tuneRequested, this, [this, i](qint64 hz) {
             if (!tune(i, hz)) m_vfo[i]->cancelTuning();
         });
@@ -1397,6 +1399,57 @@ void MainWindow::modeMenu(int i, QPoint at)
         a->setCheckable(true);
         a->setChecked(mode == radio().vfo[i].mode);
     }
+    menu.exec(at);
+}
+
+void MainWindow::settingMenu(int i, VfoPanel::Setting what, QPoint at)
+{
+    using S = VfoPanel::Setting;
+    const RadioState s = radio();
+    QMenu menu(this);
+    const auto fill = [&](QMenu *m, S one) {
+        const FrontEnd &f = s.frontEnd[i];
+        const auto add = [&](const QString &text, bool now, std::function<bool()> set) {
+            QAction *a = m->addAction(text, this, [this, set] { tellRadio(set()); });
+            a->setCheckable(true);
+            a->setChecked(now);
+        };
+        switch (one) {
+        case S::Preamp:
+            for (int n = 0; n <= (s.vfo[i].hz >= 24000000 ? 3 : 2); ++n)
+                add(n ? tr("%1 dB").arg(s.preampDb(i, n)) : tr("Off"), n == f.preamp, [this, i, n] { return m_cat.setPreamp(i, n); });
+            break;
+        case S::Attenuator:
+            for (int db = 0; db <= 21; db += 3) add(db ? tr("%1 dB").arg(db) : tr("Off"), db == f.attenuator, [this, i, db] { return m_cat.setAttenuator(i, db); });
+            break;
+        case S::Agc: {
+            const QString names[] = {tr("Off"), tr("Slow"), tr("Fast")};
+            for (int n = 0; n < 3; ++n) add(names[n], n == f.agc, [this, i, n] { return m_cat.setAgc(i, n); });
+            break;
+        }
+        case S::RxAntenna:
+            add(tr("As Transmit"), f.antenna == 2, [this, i] { return m_cat.setRxAntenna(i, 2); });
+            for (const int n : {5, 6, 7, 4, 1})
+                if (n < 5 || s.atu.value_or(false)) add(s.rxAntennaName(n, true), n == f.antenna, [this, i, n] { return m_cat.setRxAntenna(i, n); });
+            break;
+        case S::TxAntenna:
+            for (int n = 1; n <= (s.atu.value_or(false) ? 3 : 1); ++n) add(s.antennaName(n, true), n == s.txAntenna, [this, n] { return m_cat.setTxAntenna(n); });
+            break;
+        case S::Power:
+            for (const int w : {5, 10, 25, 50, 75, 100, 110}) add(tr("%1 W").arg(w), s.watts() == w, [this, w] { return m_cat.setPower(w); });
+            m->addSeparator();
+            m->addAction(tr("Other…"), this, [this, now = s.watts()] {
+                bool ok = false;
+                const double w = QInputDialog::getDouble(this, tr("Power"), tr("Transmitter power, 0.1 to 110 W:"), now, .1, 110, 1, &ok);
+                if (ok) tellRadio(m_cat.setPower(w));
+            });
+            break;
+        case S::All: break;
+        }
+    };
+    if (what != S::All) fill(&menu, what);
+    else
+        for (const S one : m_vfo[i]->settings()) fill(menu.addMenu(VfoPanel::settingName(one)), one);
     menu.exec(at);
 }
 
@@ -2303,6 +2356,7 @@ void MainWindow::onRadioState(const RadioState &s)
     for (int i = 0; i < 2; ++i) {
         const VfoState &v = s.vfo[i];
         m_vfo[i]->setState(v, !s.transmitting && (i == 0 || s.subOn));
+        m_vfo[i]->setRadio(s, i, !m_playing && m_cat.isOnline());
         m_vfo[i]->setToolTip(v.hz ? tr("Wheel over a digit tunes it. Click to choose the VFO for the band buttons.\n"
                                        "Click the mode or the filter width to change it.\n"
                                        "Filter pitch as sent by the K4: %1").arg(m_cat.rawFilterReplies()) : QString());
