@@ -1,4 +1,5 @@
 #include "audio/AudioEngine.h"
+#include "dsp/BandActivity.h"
 #include "dsp/ClearFrequency.h"
 #include "dsp/SnapToSignal.h"
 #include "dsp/WidebandBlanker.h"
@@ -250,6 +251,82 @@ private slots:
         QCOMPARE(after.carriers(), std::vector<qint64>{14091500});
         demodulate(96000, {14090000, 3, -250, 250, 600}, s, {{}, true}, 3, &after);
         QVERIFY(after.carriers().empty());
+    }
+    void remembersBandActivity()
+    {
+        // Noise and stations as the spectrum gives them, through ClearFrequency as in the app.
+        std::mt19937 rng(7);
+        std::gamma_distribution<float> chi(3, 1 / 3.f);
+        BandActivity a;
+        ClearFrequency c;
+        const qint64 start = 29000000 * qint64(60000);
+        qint64 ms = start;
+        const auto listen = [&](qint64 center, int seconds, std::vector<std::pair<double, float>> carriers) {
+            for (int i = 0; i < 10 * seconds; ++i, ms += 100) {
+                SpectrumRow r;
+                r.rate = 192000;
+                r.centerHz = center;
+                r.utcMs = ms;
+                for (int k = 0; k < 4096; ++k) {
+                    const double hz = center - 96000 + k * 192000 / 4096.;
+                    float p = chi(rng);
+                    for (const auto &[at, db] : carriers)
+                        if (std::abs(hz - at) < 47) p += std::pow(10.f, db / 10);
+                    r.db.push_back(-110 + 10 * std::log10(p + 1e-9f));
+                }
+                if (c.add(r)) a.add(ms, c.firstHz(), ClearFrequency::kCell, c.over(), c.heard());
+            }
+        };
+        const int b20 = bandOf(14030000), b40 = bandOf(7030000);
+        const auto level = [&](int band, qint64 minute, qint64 hz) {
+            const auto &all = a.minutes(band);
+            const auto i = all.find(start / 60000 + minute);
+            return i == all.end() ? 0 : i->second.at(hz / BandActivity::kCell);
+        };
+        listen(14080000, 60, {{14030250, 20}});
+        listen(14080000, 60, {{14030250, 20}, {14060250, 30}});
+        listen(14080000, 30, {});
+        QCOMPARE(a.minutes(b20).size(), size_t(3));         // the one under way too
+        QVERIFY(level(b20, 0, 14030250) > 12 && level(b20, 1, 14030250) > 12);
+        QVERIFY(level(b20, 1, 14060250) > level(b20, 1, 14030250) + 6);
+        QCOMPARE(level(b20, 0, 14060250), 1);
+        QCOMPARE(level(b20, 2, 14030250), 1);
+        QCOMPARE(level(b20, 0, 14250000), 0);               // outside the span: not known
+        QCOMPARE(level(b20, 0, 13995000), 0);               // and outside the band
+        QVERIFY(a.minutes(b20).begin()->second.busy() > 0 && a.minutes(b20).begin()->second.busy() < .03);
+        // Noise alone leaves nearly nothing.
+        QVERIFY(a.minutes(b20).rbegin()->second.busy() < .01);
+
+        // Tuned about within a minute, and to another band and back.
+        listen(14200000, 15, {{14250250, 20}});
+        listen(7100000, 10, {{7030250, 20}});
+        QVERIFY(level(b20, 2, 14250250) > 12 && level(b20, 2, 14020000) == 1);
+        QVERIFY(level(b40, 2, 7030250) > 12);
+
+        // Kept in a file, in time with the clock.
+        const QByteArray file = a.save();
+        BandActivity b;
+        QVERIFY(!b.load("nonsense", ms) && !b.load({}, ms) && !b.load(qCompress("nonsense"), ms));
+        QVERIFY(b.load(file, ms));
+        QCOMPARE(b.minutes(b20).size(), size_t(3));
+        QCOMPARE(b.minutes(b20).begin()->second.level, a.minutes(b20).begin()->second.level);
+        QVERIFY(b.load(file, ms) && b.minutes(b20).size() == 3);    // twice changes nothing
+        BandActivity later;
+        QVERIFY(later.load(file, start + qint64(BandActivity::kKept + 1) * 60000));
+        QCOMPARE(later.minutes(b20).size(), size_t(1));
+        // A minute from before a restart and after it is one.
+        std::vector<float> over(1000, 1.f);
+        std::vector<bool> heard(1000);
+        over[300] = 100;
+        heard[300] = true;                                  // 14.030 MHz
+        for (int i = 0; i < 10; ++i) b.add(start + i * 500, 14000000, 100, over, heard);
+        QVERIFY(b.minutes(b20).size() == 3 && b.minutes(b20).begin()->second.at(28060) == 21);
+        QVERIFY(b.minutes(b20).begin()->second.at(28120) == 1);
+        // Never more than a day.
+        for (int i = 0; i < 2000; ++i)
+            for (int k = 0; k < 6; ++k) b.add(start + (qint64(i) * 60 + k) * 1000, 14000000, 100, over, heard);
+        QCOMPARE(b.minutes(b20).size(), size_t(BandActivity::kKept));
+        QVERIFY(b.save().size() < 200000);
     }
     void findsClearFrequencies()
     {

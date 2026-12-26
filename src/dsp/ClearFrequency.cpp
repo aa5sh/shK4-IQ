@@ -37,9 +37,9 @@ void ClearFrequency::place(double center, int rate)
     m_stretch = 0;
 }
 
-void ClearFrequency::add(const SpectrumRow &row)
+bool ClearFrequency::add(const SpectrumRow &row)
 {
-    if (row.db.empty() || row.rate <= 0) return;
+    if (row.db.empty() || row.rate <= 0) return false;
     // A recording wound back, or a long time without the radio: what was heard no longer counts.
     const qint64 since = m_utcMs ? row.utcMs - m_utcMs : 0;
     if (since < -1000 || since > 180000) reset();
@@ -60,7 +60,9 @@ void ClearFrequency::add(const SpectrumRow &row)
         m_cells[i].power += sum / float(b - a);
     }
     m_stretch += double(std::clamp<qint64>(since, 0, 200)) / 1000;     // transmitting is a pause
-    if (m_stretch >= kStretch) finish();
+    if (m_stretch < kStretch) return false;
+    finish();
+    return true;
 }
 
 void ClearFrequency::finish()
@@ -77,13 +79,16 @@ void ClearFrequency::finish()
         std::nth_element(some.begin(), low, some.end());
         noise.push_back(*low * 1.08f + 1e-30f);         // it lies this much under the mean of noise alone
     }
-    std::vector<float> over(static_cast<size_t>(n), 0.f);
+    std::vector<float> &over = m_over;
+    over.assign(size_t(n), 0.f);
+    m_heard.assign(size_t(n), false);
     for (int i = 0; i < n; ++i) over[size_t(i)] = m_cells[size_t(i)].power / noise[size_t(i / kStep)];
     const float dt = float(m_stretch), a = 1 - std::exp(-dt / 10);
     for (int i = 0; i < n; ++i) {
         Cell &c = m_cells[size_t(i)];
         const float x = over[size_t(i)], beside = std::max(i ? over[size_t(i - 1)] : 0, i + 1 < n ? over[size_t(i + 1)] : 0);
         const bool heard = x > 4 || (x > 2.5f && beside > 2.5f);        // 6 dB, or 4 dB in two cells together
+        m_heard[size_t(i)] = heard;
         c.excess += std::max(a, dt / (c.seconds + dt)) * (std::min(x, 4.f) - 1 - c.excess);
         c.seconds = std::min(c.seconds + dt, kLongest);
         c.quiet = heard ? 0 : std::min(c.quiet + dt, kLongest);

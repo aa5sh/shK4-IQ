@@ -58,8 +58,16 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Decoded text for the station being listened to (S)**, in a line under the spectrum
 - [x] **RTTY and FT8 decoding across the span (L)**, with FT4, and a skimmer that runs with its list hidden
 - [x] **Pileup helper (M):** whom a CW station in split answers, where they were, and where to call next
+- [ ] **PSK31 decoding (M)** in the skimmer, beside RTTY and FT8
 
-## 5. Sharing it
+## 5. Propagation
+
+- [x] **Band activity over time (M):** the last hours of each band in a strip, to spot an opening that was missed
+- [ ] **Beacon monitor (M):** follow the NCDXF beacons on their schedule, and show which parts of the world are heard on
+      each band
+- [ ] **Spot map (M-L):** cluster spots and the stations that hear you on a world map, with the day and night line
+
+## 6. Sharing it
 
 - [x] **Ready-to-run Mac app (M):** libraries and their licenses bundled, then signed and notarized with
       AA5SH's Apple Developer account
@@ -70,6 +78,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 ## Still to confirm on the air
 
+- Band activity over an evening: that an opening stands out, and local noise does not hide it
 - The pileup helper on a real pileup
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise

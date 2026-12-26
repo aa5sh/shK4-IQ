@@ -17,7 +17,12 @@ struct ClearSpot {
 class ClearFrequency {
 public:
     static constexpr int kNeeded = 10;          // seconds to listen before anything is suggested
-    void add(const SpectrumRow &row);
+    // True each half second, when `over` and `heard` are new.
+    bool add(const SpectrumRow &row);
+    static constexpr int kCell = 100;           // Hz
+    qint64 firstHz() const { return m_first * kCell; }
+    const std::vector<float> &over() const { return m_over; }       // power over the noise in each cell
+    const std::vector<bool> &heard() const { return m_heard; }      // whether that is a signal
     void reset();
 
     struct Query {
@@ -41,7 +46,6 @@ public:
     // Whether any of the span is.
     bool anyAllowed(const Query &q) const;
 private:
-    static constexpr int kCell = 100;           // Hz
     struct Cell {
         float power = 0;                        // sum over the stretch under way
         float excess = 0;                       // over the noise, averaged over about 10 s
@@ -52,6 +56,8 @@ private:
     void finish();
     std::optional<ClearSpot> judge(qint64 hz, std::pair<int, int> width, float &faint) const;
     std::vector<Cell> m_cells;
+    std::vector<float> m_over;
+    std::vector<bool> m_heard;
     qint64 m_first = 0;                         // number of the first cell: it starts at m_first * kCell
     double m_center = 0;
     int m_rate = 0;

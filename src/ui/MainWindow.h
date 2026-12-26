@@ -10,6 +10,7 @@
 #include "ui/PanadapterWidget.h"
 #include "ui/HeardByPanel.h"
 #include "ui/ClearPanel.h"
+#include "ui/ActivityPanel.h"
 #include "ui/MemoryPanel.h"
 #include "ui/PileupPanel.h"
 #include "ui/MessagePanel.h"
@@ -126,6 +127,7 @@ private:
     void storePassword();
 
     std::unique_ptr<QSettings> m_settings;
+    bool m_ownSettings;         // in a file of their own, as the tests have
     QThread m_worker;
     IqClient *m_iq;             // lives on m_worker
     IqConditioner *m_conditioner;   // lives on m_worker
@@ -188,6 +190,13 @@ private:
     HeardByPanel *m_heardBy;
     PileupPanel *m_pileup;
     PileupTracker m_tracker;
+    BandActivity m_activity;            // of both receivers, live only
+    ActivityPanel *m_activityPanel;
+    QPushButton *m_activityButton;
+    QTimer m_activityTimer, m_activitySaver;
+    void showActivity();
+    QString activityFile() const;
+    void saveActivity();
     MemoryPanel *m_memories;
     QPushButton *m_memoryButton;
     void storeMemory();

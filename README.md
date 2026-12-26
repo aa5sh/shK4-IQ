@@ -177,6 +177,20 @@ the chosen VFO to it. This does not transmit.
 - They are kept by this app on this computer, apart from the K4's own memories. RIT, XIT and split are not stored.
 - Storing the same frequency and mode again renews the filter and keeps the name. **Undo** puts back the one last removed.
 
+## Band activity
+
+**Activity** (⇧⌘A) shows when signals came up on the band over the last hours, to spot an opening you missed. Time runs to
+the right and frequency up. The brighter a line, the stronger the signal was; the bars above show how much of the band
+was in use, and the text beside the menus names the busiest time.
+
+- It remembers the last 24 hours of each band, minute by minute, while the app is connected, also with the strip closed.
+  What it did not hear is black: other bands, frequencies outside the span, and the time the app was closed.
+- Choose **Band of the VFO** or one band, and from 1 to 24 hours. Point at a line for its frequency, time and level.
+  Double-click to tune the chosen VFO there; the mode stays as it is.
+- Levels are dB over the noise at that moment, so a quiet band and a noisy one compare fairly. Steady carriers and local
+  noise with a tone count as signals too.
+- Recordings and replays are left out. The history is saved every few minutes and when the app closes.
+
 ## Find a clear frequency
 
 **Find clear** (⇧⌘F) shows where there is room to call CQ, in the mode of the chosen VFO. The places are marked green on

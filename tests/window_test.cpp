@@ -1,5 +1,7 @@
 #include "ui/MainWindow.h"
+#include "dsp/BandActivity.h"
 #include "net/CatClient.h"
+#include <random>
 #include "ui/SkimmerPanel.h"
 #include <QTableWidget>
 #include <QCheckBox>
@@ -507,6 +509,70 @@ private slots:
         const auto &kept = again.findChild<MemoryPanel *>()->memories();
         QCOMPARE(kept.size(), 1);
         QVERIFY((kept[0] == Memory{14044000, 3, 250, 550, "CW net"}));
+    }
+    void showsBandActivity()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        const QString ini = dir.filePath("t.ini");
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        {
+            // Five hours before now: an opening that came and went.
+            std::mt19937 rng(3);
+            BandActivity a;
+            std::vector<float> over(1800, 1.f);
+            for (int m = 300; m > 5; --m) {
+                if (m > 200 && m < 215) continue;           // not connected
+                const double open = std::exp(-std::pow((m - 130) / 40., 2)) * .9 + .06;
+                std::vector<bool> heard(1800);
+                for (int s = 0; s < 60; ++s) {
+                    std::mt19937 place(unsigned(s * 7919 + m / 12 * 31));
+                    const size_t at = place() % 1790;
+                    if (double(place() % 1000) / 1000 > open) continue;
+                    for (size_t k = at; k < at + (s % 3 ? 2 : 10); ++k) heard[k] = true, over[k] = std::pow(10.f, float(8 + place() % 25) / 10);
+                }
+                for (int i = 0; i < 8; ++i) a.add(now - m * qint64(60000), 13990000, 100, over, heard);
+            }
+            QFile f(ini + ".activity");
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(a.save()) > 0);
+        }
+        {
+            MainWindow w(ini);
+            w.show();
+            w.resize(1500, 900);
+            auto *cat = w.findChild<CatClient *>();
+            auto *panel = w.findChild<QDockWidget *>("activity");
+            auto *info = w.findChild<QLabel *>("activityInfo");
+            auto *map = w.findChild<QWidget *>("activityMap");
+            button(w, "Activity")->click();
+            QVERIFY(panel->isVisible() && info->text().contains("choose a band"));
+            w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+            QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].hz == 14074000, 10000);
+            QTRY_VERIFY2_WITH_TIMEOUT(info->text().contains("20 m") && info->text().contains("in use now"), qPrintable(info->text()), 20000);
+            QVERIFY2(info->text().contains("busiest at"), qPrintable(info->text()));
+            if (qEnvironmentVariableIsSet("GRAB_ACTIVITY")) {
+                QTest::qWait(3500);
+                QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_ACTIVITY")));
+            }
+            // A double-click tunes, and the mode stays.
+            const int mode = cat->state().vfo[0].mode;
+            QTest::mouseDClick(map, Qt::LeftButton, {}, {map->width() / 2, map->height() / 2});
+            QTRY_VERIFY(cat->state().vfo[0].hz != 14074000);
+            QVERIFY(bandOf(cat->state().vfo[0].hz) == bandOf(14074000) && cat->state().vfo[0].hz % 500 == 0 && cat->state().vfo[0].mode == mode);
+            w.findChild<QComboBox *>("activityBand")->setCurrentIndex(1);
+            QVERIFY(info->text().contains("160 m was not listened to"));
+            w.close();
+        }
+        BandActivity kept;                                  // with what was heard just now
+        QFile f(ini + ".activity");
+        QVERIFY(f.open(QIODevice::ReadOnly) && kept.load(f.readAll(), QDateTime::currentMSecsSinceEpoch()));
+        const auto &all = kept.minutes(bandOf(14074000));
+        QVERIFY(all.size() > 270 && all.rbegin()->first >= now / 60000);
     }
     void findsAClearFrequency()
     {

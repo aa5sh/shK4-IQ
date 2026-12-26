@@ -17,6 +17,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -100,7 +101,7 @@ int nrKind(int mode)        // -1 while the mode is not known
 
 MainWindow::MainWindow(const QString &settingsFile)
     : m_settings(settingsFile.isEmpty() ? new QSettings : new QSettings(settingsFile, QSettings::IniFormat)),
-      m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine),
+      m_ownSettings(!settingsFile.isEmpty()), m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine),
       m_player(new IqPlayer), m_history(new IqHistory), m_recorder(new IqRecorder), m_audioRecorder(new AudioRecorder)
 {
     setWindowTitle("shK4-IQ");
@@ -116,6 +117,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_memories = new MemoryPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_memories);
     m_memories->hide();
+    m_activityPanel = new ActivityPanel(&m_activity, this);
+    addDockWidget(Qt::BottomDockWidgetArea, m_activityPanel);
+    m_activityPanel->hide();
     m_clearPanel = new ClearPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_clearPanel);
     m_clearPanel->hide();
@@ -259,6 +263,13 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_memories->save(*m_settings);
         labelSpots();
     });
+    connect(m_activityPanel, &ActivityPanel::closed, this, [this] { m_activityButton->setChecked(false); });
+    connect(m_activityPanel, &ActivityPanel::tuneRequested, this, [this](qint64 hz) { tune(m_activeVfo, hz); });
+    m_activityTimer.setInterval(3000);
+    connect(&m_activityTimer, &QTimer::timeout, this, &MainWindow::showActivity);
+    m_activitySaver.setInterval(5 * 60000);
+    connect(&m_activitySaver, &QTimer::timeout, this, &MainWindow::saveActivity);
+    m_activitySaver.start();
     connect(m_clearPanel, &ClearPanel::closed, this, [this] { m_clearButton->setChecked(false); });
     connect(m_clearPanel, &ClearPanel::tuneRequested, this, [this](qint64 hz) {
         const RadioState s = radio();
@@ -441,7 +452,10 @@ MainWindow::MainWindow(const QString &settingsFile)
         }
         m_pan[row->channel]->addRow(row);
         // Not from a replay, nor the last rows of one: what is heard now is what counts.
-        if (!m_replaying && (m_playing || std::abs(QDateTime::currentMSecsSinceEpoch() - row->utcMs) < 5000)) m_clear[row->channel].add(*row);
+        if (!m_replaying && (m_playing || std::abs(QDateTime::currentMSecsSinceEpoch() - row->utcMs) < 5000)) {
+            ClearFrequency &c = m_clear[row->channel];
+            if (c.add(*row) && !m_playing) m_activity.add(row->utcMs, c.firstHz(), ClearFrequency::kCell, c.over(), c.heard());
+        }
         m_spanCenter[row->channel] = row->centerHz;
         m_spanRate[row->channel] = row->rate;
         if (m_playing) {
@@ -681,6 +695,7 @@ QWidget *MainWindow::buildHeader()
     m_pileupButton = toggle(tr("Pileup"), tr("For a CW station working split: whom it answers, where they were, and where to call next"));
     m_memoryButton = toggle(tr("Memories"), tr("Frequencies to come back to, with their mode and filter"));
     m_clearButton = toggle(tr("Find clear"), tr("Where there is room to call CQ, in the mode of the chosen VFO"));
+    m_activityButton = toggle(tr("Activity"), tr("When signals came up on the band over the last hours"));
     m_messageButton = toggle(tr("Messages"), tr("Send CW texts and the K4's voice messages. This transmits, once allowed there."));
     m_displayButton = new QPushButton(tr("Display"));
     m_displayButton->setToolTip(tr("Spectrum and waterfall settings"));
@@ -696,7 +711,7 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // In groups, so that a small screen can have them on several lines.
     top->add(FlowLayout::group({m_record, play, m_replay, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_memoryButton, m_messageButton}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_activityButton, m_memoryButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
@@ -813,6 +828,12 @@ QWidget *MainWindow::buildHeader()
     connect(m_heardButton, &QPushButton::toggled, m_heardBy, &QDockWidget::setVisible);
     connect(m_messageButton, &QPushButton::toggled, this, [this](bool on) { m_messages->setVisible(on); showMessages(); });
     connect(m_memoryButton, &QPushButton::toggled, m_memories, &QDockWidget::setVisible);
+    connect(m_activityButton, &QPushButton::toggled, this, [this](bool on) {
+        m_activityPanel->setVisible(on);
+        if (on) m_activityTimer.start();
+        else m_activityTimer.stop();
+        showActivity();
+    });
     connect(m_clearButton, &QPushButton::toggled, this, [this](bool on) {
         m_clearPanel->setVisible(on);
         m_clearShown.clear();
@@ -960,6 +981,7 @@ void MainWindow::buildMenu()
     mirror(tr("Equalizer"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, m_eqButton);
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     mirror(tr("Find Clear"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, m_clearButton);
+    mirror(tr("Band Activity"), Qt::CTRL | Qt::SHIFT | Qt::Key_A, m_activityButton);
     mirror(tr("Memories"), Qt::CTRL | Qt::SHIFT | Qt::Key_Y, m_memoryButton);
     menu->addAction(tr("Store in Memories"), QKeySequence(Qt::CTRL | Qt::Key_D), this, &MainWindow::storeMemory);
     mirror(tr("Messages"), Qt::CTRL | Qt::SHIFT | Qt::Key_M, m_messageButton);
@@ -1506,6 +1528,25 @@ void MainWindow::followPileup()
                    [this](const QString &call) { return m_spots.log().countryOf(call); });
 }
 
+void MainWindow::showActivity()
+{
+    if (m_activityButton->isChecked()) m_activityPanel->refresh(radio().vfo[m_activeVfo].hz, QDateTime::currentMSecsSinceEpoch());
+}
+
+QString MainWindow::activityFile() const
+{
+    if (m_ownSettings) return m_settings->fileName() + ".activity";
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/activity";
+}
+
+void MainWindow::saveActivity()
+{
+    const QString name = activityFile();
+    QDir().mkpath(QFileInfo(name).path());
+    QSaveFile f(name);
+    if (f.open(QIODevice::WriteOnly) && f.write(m_activity.save()) >= 0) f.commit();
+}
+
 void MainWindow::storeMemory()
 {
     const VfoState &v = radio().vfo[m_activeVfo];
@@ -1929,6 +1970,9 @@ void MainWindow::loadSettings()
     m_skim->setChecked(s.value("skimmer", false).toBool());
     m_pileupButton->setChecked(s.value("pileup", false).toBool());
     m_clearButton->setChecked(s.value("findClear", false).toBool());
+    if (QFile f(activityFile()); f.open(QIODevice::ReadOnly)) m_activity.load(f.readAll(), QDateTime::currentMSecsSinceEpoch());
+    m_activityPanel->setHours(s.value("activityHours", 6).toInt());
+    m_activityButton->setChecked(s.value("activity", false).toBool());
     m_memories->load(s);
     m_memoryButton->setChecked(s.value("memoriesShown", false).toBool());
     labelSpots();
@@ -2002,6 +2046,8 @@ void MainWindow::saveSettings()
     s.setValue("heardBy", m_heardButton->isChecked());
     s.setValue("pileup", m_pileupButton->isChecked());
     s.setValue("findClear", m_clearButton->isChecked());
+    s.setValue("activity", m_activityButton->isChecked());
+    s.setValue("activityHours", m_activityPanel->hours());
     s.setValue("memoriesShown", m_memoryButton->isChecked());
     m_messages->save(s);
     s.setValue("messagesShown", m_messageButton->isChecked());
@@ -2013,6 +2059,7 @@ void MainWindow::saveSettings()
 void MainWindow::closeEvent(QCloseEvent *e)
 {
     saveSettings();
+    saveActivity();
     if (m_cat.sending()) m_cat.stop();
     e->accept();
 }
