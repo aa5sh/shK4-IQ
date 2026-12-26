@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.20.1 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.21.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 20)
