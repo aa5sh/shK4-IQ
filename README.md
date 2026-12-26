@@ -191,6 +191,24 @@ was in use, and the text beside the menus names the busiest time.
   noise with a tone count as signals too.
 - Recordings and replays are left out. The history is saved every few minutes and when the app closes.
 
+## Beacons
+
+**Beacons** (⇧⌘B) shows which parts of the world you hear. The 18 beacons of the
+[NCDXF/IARU project](https://www.ncdxf.org/beacon/) take turns on 14.100, 18.110, 21.150, 24.930 and 28.200 MHz, 10 seconds
+each, day and night. The app knows from the clock whose turn it is and listens for the Morse of that callsign.
+
+- It listens while the list is open, wherever a beacon frequency is in the span of MAIN or SUB; the VFO can be elsewhere on
+  the band. All 18 beacons take three minutes.
+- Each beacon sends its callsign and a dash with 100 W, then dashes with 10, 1 and 0.1 W. The list shows the least power
+  that you heard: **1 W** is a much better path than **100 W**, and **weak** means the callsign only. A – was listened to but
+  not heard. Results stay for 20 minutes; point at one for its time and level.
+- **Step through the bands** is off unless you turn it on. It tunes the chosen VFO to the five frequencies in turn, a little
+  over three minutes each, 16 minutes in all. Turned off, it takes the VFO back to its frequency, mode and filter. Tuning
+  that VFO yourself or transmitting stops it at once, and the VFO stays where it is.
+- Double-click a band in the list to tune to its beacons. Use CW mode to hear them.
+- **Never transmit on these frequencies.** The computer's clock has to be right to about a second. Some beacons are off the
+  air for months at a time; the project's page tells which.
+
 ## Find a clear frequency
 
 **Find clear** (⇧⌘F) shows where there is room to call CQ, in the mode of the chosen VFO. The places are marked green on
@@ -399,6 +417,7 @@ On a Linux PC, run `scripts/release-linux.sh`. `.github/workflows/linux.yml` lis
 
     python3 tools/k4sim.py                       # then connect to 127.0.0.1, password "test"
     python3 tools/k4sim.py --pulses              # the same, with power-line noise for NB and WNB
+    python3 tools/k4sim.py --rate 48000 --beacons   # the NCDXF beacons, by the clock
     cd build && ctest -j6 --output-on-failure
 
 ## Layout

@@ -1,8 +1,10 @@
+#include "cw/BeaconMonitor.h"
 #include "cw/CwModel.h"
 #include "cw/CwSkimmer.h"
 #include "cw/DigitalSkimmer.h"
 #include "cw/PileupTracker.h"
 #include "cw/SuperCheckPartial.h"
+#include <QElapsedTimer>
 #include <QStandardPaths>
 #include <QTest>
 #include <ctime>
@@ -146,6 +148,126 @@ QList<SkimmerSpot> skimDigital(const Band &band, const DigitalSettings &settings
 class CwTest : public QObject {
     Q_OBJECT
 private slots:
+    void knowsTheBeaconSchedule()
+    {
+        using namespace beacons;
+        const auto who = [](int band, int minute, int second) {
+            return QString(kBeacons[sending(band, (qint64(490000) * 3600 + minute * 60 + second) * 1000 + 500)].call);
+        };
+        // From the table on ncdxf.org
+        QCOMPARE(who(0, 0, 0), "4U1UN");
+        QCOMPARE(who(1, 0, 0), "YV5B");
+        QCOMPARE(who(4, 0, 40), "4U1UN");
+        QCOMPARE(who(0, 2, 10), "OH2B");
+        QCOMPARE(who(4, 2, 50), "OH2B");
+        QCOMPARE(who(4, 0, 0), "CS3B");
+        QCOMPARE(who(3, 0, 0), "LU4AA");
+        QCOMPARE(who(2, 57, 20), "4U1UN");
+        QVERIFY(bandIn(14080000, 192000) == 0 && bandIn(14080000, 24000) == -1 && bandIn(28200000, 48000) == 4 && bandIn(7000000, 192000) == -1);
+    }
+    void hearsBeacons()
+    {
+        // Slices as the monitor cuts them. Noise power is 1 per sample, that is, in 500 Hz.
+        std::mt19937 rng(11);
+        std::normal_distribution<float> noise(0, std::sqrt(.5f));
+        constexpr int kRate = BeaconMonitor::kRate, kLength = (beacons::kSlotMs + BeaconMonitor::kEarlyMs + BeaconMonitor::kLateMs) * kRate / 1000;
+        const auto slice = [&](int beacon, double snrDb, double hz, double lateMs, double pauseMs = 160) {
+            std::vector<C> x(kLength);
+            for (C &v : x) v = {noise(rng), noise(rng)};
+            if (beacon < 0) return x;
+            auto marks = BeaconMonitor::keying(beacon);
+            std::vector<double> amp(marks.size(), std::pow(10, snrDb / 20));
+            for (int k = 0; k < 4; ++k) {
+                const double from = marks.back().second + pauseMs;
+                marks.push_back({from, from + 1000});
+                amp.push_back(std::pow(10, (snrDb - 10 * k) / 20));
+            }
+            for (size_t m = 0; m < marks.size(); ++m)
+                for (int i = 0; i < kLength; ++i)
+                    if (const double t = i * 1000. / kRate - BeaconMonitor::kEarlyMs - lateMs; t >= marks[m].first && t < marks[m].second)
+                        x[size_t(i)] += C(std::polar(amp[m], kTwoPi * hz * i / kRate));
+            return x;
+        };
+        for (int b = 0; b < beacons::kCount; ++b) {
+            const double hz = b * 4 - 34, late = b * 90 - 400;
+            const auto x = slice(b, 22, hz, late, 60 + b * 10);
+            const BeaconReport r = BeaconMonitor::judge(x.data(), x.size(), b);
+            const QString what = QStringLiteral("%1: %2 dB, %3 dashes, %4 ms").arg(beacons::kBeacons[b].call).arg(r.snr).arg(r.dashes).arg(r.lateMs);
+            QVERIFY2(r.heard && std::abs(r.snr - 22) < 2.5 && std::abs(r.lateMs - late) < 60, qPrintable(what));
+            QVERIFY2(r.dashes == 3 || r.dashes == 4, qPrintable(what));        // 0.1 W is 8 dB under the noise in 500 Hz
+            // Out of turn it is not taken for the one due.
+            QVERIFY(!BeaconMonitor::judge(x.data(), x.size(), (b + 1) % beacons::kCount).heard);
+        }
+        // Weak ones, 5 dB under the noise in 500 Hz; and the power heard follows the strength.
+        int weak = 0, dashes = 0;
+        for (int i = 0; i < 40; ++i) {
+            auto x = slice(i % beacons::kCount, -5, 10, 200);
+            weak += BeaconMonitor::judge(x.data(), x.size(), i % beacons::kCount).heard;
+            x = slice(i % beacons::kCount, 3, 10, 200);
+            const BeaconReport r = BeaconMonitor::judge(x.data(), x.size(), i % beacons::kCount);
+            QVERIFY(r.heard);
+            dashes += r.dashes;
+        }
+        // Noise, a carrier, and another station's Morse are no beacons.
+        int wrong = 0;
+        QElapsedTimer t;
+        t.start();
+        for (int i = 0; i < 400; ++i) {
+            auto x = slice(-1, 0, 0, 0);
+            const int kind = i % 4;
+            if (kind == 1) for (int k = 0; k < kLength; ++k) x[size_t(k)] += C(std::polar(3., kTwoPi * 7 * k / kRate));
+            if (kind > 1)
+                for (const auto &[a, z] : keying(i % 8 < 4 ? "CQ DE W1AW W1AW K" : "599 TU 73 DE K1ABC", 16 + i % 13, 12.4, .01 * (i % 90)))
+                    for (int k = int(a * kRate); k < std::min(kLength, int(z * kRate)); ++k) x[size_t(k)] += C(std::polar(2., kTwoPi * 7 * k / kRate));
+            wrong += BeaconMonitor::judge(x.data(), x.size(), i % beacons::kCount).heard;
+        }
+        qInfo("weak: %d of 40, dashes at 3 dB: %.1f, wrong: %d of 400, %.1f ms each", weak, dashes / 40., wrong, double(t.elapsed()) / 400);
+        QVERIFY(weak >= 32 && dashes >= 40 && dashes <= 110);
+        QVERIFY(wrong <= 1);
+    }
+    void followsBeaconsInTheStream()
+    {
+        // 14.100 MHz at the side of a 48 kHz span, for three turns, then a gap as when transmitting.
+        constexpr int kRate = 48000, kBlock = 4096;
+        const qint64 start = qint64(1766700000) * 1000 + 4000;      // in the turn of the first beacon
+        std::mt19937 rng(4);
+        std::normal_distribution<float> noise(0, 1e-3f);
+        BeaconMonitor m;
+        QList<BeaconReport> got;
+        connect(&m, &BeaconMonitor::reported, &m, [&](const BeaconReport &r) { got << r; });
+        m.setOn(true);
+        for (qint64 n = 0; n * 1000 < qint64(76000) * kRate; n += kBlock) {
+            const double seconds = double(n) / kRate;
+            if (seconds > 40 && seconds < 45) continue;
+            auto f = std::make_shared<IqFrame>();
+            f->rate = kRate;
+            f->centerHz = 14081000;
+            f->utcMs = start + qint64(seconds * 1000);
+            f->samples.resize(kBlock);
+            for (int i = 0; i < kBlock; ++i) {
+                const double t = double(start % 1000000) + double(n + i) * 1000 / kRate;        // ms
+                C v{noise(rng), noise(rng)};
+                const qint64 turn = qint64(t) / beacons::kSlotMs * beacons::kSlotMs + (start - start % 1000000);
+                const int who = beacons::sending(0, turn);
+                const double in = t + double(start - start % 1000000 - turn);
+                static std::map<int, std::vector<std::pair<double, double>>> marks;
+                if (!marks.count(who)) marks[who] = BeaconMonitor::keying(who);
+                for (const auto &[a, z] : marks[who])
+                    if (in >= a && in < z) v += C(std::polar(3e-3, kTwoPi * 19000 * double(n + i) / kRate));
+                f->samples[size_t(i)] = v;
+            }
+            m.process(f);
+        }
+        // Whole turns only: from the 2nd to the 4th, and again from the one after the gap.
+        const qint64 first = (start / beacons::kSlotMs + 1) * beacons::kSlotMs;
+        QList<qint64> turns;
+        for (const BeaconReport &r : got) {
+            QVERIFY2(r.heard && r.band == 0 && r.beacon == beacons::sending(0, r.utcMs), qPrintable(QString::number(r.utcMs - first)));
+            QVERIFY2(std::abs(r.lateMs) < 80, qPrintable(QString::number(r.lateMs)));
+            turns << (r.utcMs - first) / 10000;
+        }
+        QVERIFY2(turns == (QList<qint64>{0, 1, 2, 4, 5}) || turns == (QList<qint64>{0, 1, 2, 5, 6}) || turns == (QList<qint64>{0, 1, 2, 4, 5, 6}), qPrintable(QString::number(turns.size())));
+    }
     void initTestCase()
     {
         QCoreApplication::setOrganizationName("AA5SH");

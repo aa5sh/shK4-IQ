@@ -126,8 +126,14 @@ CatClient::~CatClient()
 
 void CatClient::silence()
 {
-    if (!m_sending || !stopSending()) return;
-    // Closing at once could drop the command, so wait for the answer to one after it.
+    if (m_sending && stopSending()) settle();
+}
+
+void CatClient::settle()
+{
+    if (!m_online) return;
+    flush();
+    // Closing at once could drop the last command, so wait for the answer to one after it.
     const QSignalBlocker block(m_socket);
     m_socket.write("KY;");
     QByteArray heard;

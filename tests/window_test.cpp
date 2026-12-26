@@ -510,6 +510,82 @@ private slots:
         QCOMPARE(kept.size(), 1);
         QVERIFY((kept[0] == Memory{14044000, 3, 250, 550, "CW net"}));
     }
+    void stepsThroughTheBeacons()
+    {
+        if (qEnvironmentVariableIsSet("SKIP_SLOW")) QSKIP("CTest runs this one by itself");
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0", "--rate", "48000", "--beacons"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        const QString ini = dir.filePath("t.ini");
+        QSettings(ini, QSettings::IniFormat).setValue("beaconSeconds", 3);
+        MainWindow w(ini);
+        w.show();
+        auto *cat = w.findChild<CatClient *>();
+        auto *panel = w.findChild<QDockWidget *>("beacons");
+        auto *now = w.findChild<QLabel *>("beaconNow");
+        auto *step = w.findChild<QCheckBox *>("beaconStep");
+        auto *table = w.findChild<QTableWidget *>("beaconTable");
+        button(w, "Beacons")->click();
+        QVERIFY(panel->isVisible() && now->text().contains("No beacon frequency"));
+        step->click();
+        QVERIFY(!step->isChecked());                        // no radio
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        const auto hz = [&] { return cat->state().vfo[0].hz; };
+        QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && hz() == 14074000 && w.findChild<PanadapterWidget *>("MAIN")->isLive(), 10000);
+        QTest::qWait(500);
+        const int mode = cat->state().vfo[0].mode, width = cat->state().vfo[0].bandwidthHz;
+        QVERIFY(hz() == 14074000 && !step->isChecked());    // on its own it tunes nowhere
+
+        step->click();
+        for (const qint64 at : {14100000, 18110000, 21150000, 24930000, 28200000, 14100000})
+            QTRY_VERIFY2_WITH_TIMEOUT(hz() == at, qPrintable(QString::number(hz())), 6000);
+        QTRY_VERIFY2(now->text().contains("20 m"), qPrintable(now->text()));
+        QCOMPARE(cat->state().vfo[1].hz, 14030000);
+        step->click();                                      // and back, as it was
+        QTRY_VERIFY(hz() == 14074000 && cat->state().vfo[0].mode == mode && cat->state().vfo[0].bandwidthHz == width);
+        QTest::qWait(3500);
+        QCOMPARE(hz(), 14074000);
+
+        step->click();                                      // tuned by hand: it lets go and stays there
+        QTRY_COMPARE(hz(), 14100000);
+        QTest::qWait(300);
+        QVERIFY(cat->tune(0, 7030000));
+        QTRY_VERIFY_WITH_TIMEOUT(!step->isChecked(), 4000);
+        QTest::qWait(3500);
+        QCOMPARE(hz(), 7030000);
+
+        emit table->cellDoubleClicked(0, 1);                // to the beacons of 20 m, and listen
+        QTRY_COMPARE(hz(), 14100000);
+        const auto heard = [&] {
+            int n = 0;
+            for (int r = 0; r < table->rowCount(); ++r) n += table->item(r, 1)->text().endsWith(" W");
+            return n;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(heard() >= 1, 45000);      // one in three is not heard
+        QVERIFY(w.findChild<QLabel *>("beaconSummary")->text().contains("20 m: "));
+        if (qEnvironmentVariableIsSet("GRAB_BEACONS")) {
+            QTest::qWait(qEnvironmentVariableIntValue("BEACON_WAIT") * 1000);
+            w.resize(1500, 900);
+            QTest::qWait(600);
+            QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_BEACONS")));
+        }
+        // Closing while it steps takes the radio back first.
+        QVERIFY(cat->tune(0, 14060000));
+        QTRY_COMPARE(hz(), 14060000);
+        step->click();
+        QTRY_COMPARE(hz(), 14100000);
+        w.close();
+        QTcpSocket radio;
+        radio.connectToHost("127.0.0.1", quint16(ports[2].toInt()));
+        QVERIFY(radio.waitForConnected(3000));
+        radio.write("FA;");
+        QVERIFY(radio.waitForReadyRead(3000));
+        QCOMPARE(radio.readAll(), QByteArray("FA00014060000;"));
+    }
     void showsBandActivity()
     {
         QProcess sim;

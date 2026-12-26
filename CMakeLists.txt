@@ -116,6 +116,7 @@ add_library(k4core STATIC
   src/dsp/SnapToSignal.cpp src/dsp/SnapToSignal.h
   src/dsp/SpectrumEngine.h src/dsp/ClearFrequency.cpp src/dsp/ClearFrequency.h
   src/dsp/BandActivity.cpp src/dsp/BandActivity.h
+  src/cw/BeaconMonitor.cpp src/cw/BeaconMonitor.h
   src/cw/CwDecoder.cpp src/cw/CwDecoder.h src/cw/CwModel.cpp src/cw/CwModel.h
   src/cw/SignalFinder.cpp src/cw/SignalFinder.h src/cw/SkimChannel.cpp src/cw/SkimChannel.h
   src/cw/SkimmerSpot.h src/cw/Fir.h src/cw/AudioChannel.cpp src/cw/AudioChannel.h
@@ -181,7 +182,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
-  src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
+  src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
   src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
   src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/FlowLayout.h
   ${NOTIFIER} ${DEEPFILTER_RESOURCE})
@@ -244,12 +245,14 @@ if(BUILD_TESTING)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
   add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h
-    src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
+    src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
     src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)
   target_link_libraries(window_test PRIVATE k4core Qt6::Widgets Qt6::Test)
   target_compile_definitions(window_test PRIVATE
     PYTHON="${Python3_EXECUTABLE}" K4SIM="${PROJECT_SOURCE_DIR}/tools/k4sim.py")
   add_test(NAME window_test COMMAND window_test)
-  set_tests_properties(window_test PROPERTIES TIMEOUT 300 ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+  add_test(NAME stepsThroughTheBeacons COMMAND window_test stepsThroughTheBeacons)
+  set_tests_properties(window_test PROPERTIES TIMEOUT 300 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SKIP_SLOW=1")
+  set_tests_properties(stepsThroughTheBeacons PROPERTIES TIMEOUT 180 ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endif()

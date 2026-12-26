@@ -31,6 +31,8 @@ class Radio:
         self.sent = []
         self.filters = {}               # (vfo, mode): (BW, IS), as the K4 keeps them
 
+    follow = False                      # the span goes where the VFO goes
+
     def message(self, cmd):
         """Starts and stops messages as the K4 does. Voice message 8 is empty. LOG shows them; nothing is transmitted."""
         stop = cmd in ('KY @', 'PB0', 'RX', 'DA0')
@@ -85,6 +87,8 @@ class Radio:
                 if name == 'BW' + vfo and not 5 <= value <= 1500:
                     return f"{name}{self.v[name]:04d};"
                 self.v[name] = value
+                if self.follow and name in ('FA', 'FB'):
+                    self.v['FI' if name == 'FA' else 'FI$'] = value + 5000
                 return ''
             if name in ('RO', 'RO$'):
                 return f'{name}{self.v[name]:+05d};'
@@ -214,6 +218,48 @@ def make_signal(channel, rate, pulses=False):
     return out
 
 
+# Every third NCDXF beacon is not heard; the others at these amplitudes for 100 W.
+BEACONS = '4U1UN VE8AT W6WX KH6RS ZL6B VK6RBP JA2IGY RR9O VR2B 4S7B ZS6DN 5Z4B 4X6TU OH2B CS3B LU4AA OA4B YV5B'.split()
+BEACON_HZ = (14100000, 18110000, 21150000, 24930000, 28200000)
+BEACON_AMP = (1e-3, 1.5e-4, 0)
+
+
+def beacon_marks(n):
+    """(from, to, amplitude) of one turn, in seconds."""
+    unit, t, amp = 1.2 / 22, .05, BEACON_AMP[n % 3]
+    for c in BEACONS[n]:
+        for mark in MORSE[c]:
+            length = unit * (3 if mark == '-' else 1)
+            yield t, t + length, amp
+            t += length + unit
+        t += 2 * unit
+    for k in range(4):
+        yield t, t + 1, amp * 10 ** (-k / 2)
+        t += 1.1
+
+
+def beacon_block(noise, first, center, rate):
+    """One block from sample `first`, counted from the epoch."""
+    at = first % (len(noise) // 2 - BLOCK)
+    out = noise[2 * at:2 * (at + BLOCK)]
+    for band, hz in enumerate(BEACON_HZ):
+        if abs(hz - center) > .45 * rate:
+            continue
+        turn, i = divmod(first, 10 * rate)
+        w = 2 * math.pi * (hz - center) / rate
+        rot = complex(math.cos(w), math.sin(w))
+        for a, b, amp in beacon_marks((turn - band) % 18):
+            a, b = max(0, int(a * rate) - i), min(BLOCK, int(b * rate) - i)
+            if amp and a < b:
+                p = w * ((first + a) % rate)            # whole Hz, so it repeats each second
+                z = amp * complex(math.cos(p), math.sin(p))
+                for k in range(a, b):
+                    out[2 * k] += z.real
+                    out[2 * k + 1] += z.imag
+                    z *= rot
+    return out
+
+
 def encode(samples, bits):
     width = bits // 8
     scale = 32768 if width == 2 else 1048576
@@ -244,6 +290,10 @@ class Server:
             self.radio.v.update({'FB': 14074000, 'FI$': 14080000, 'MD$': 2, 'BW$': 270, 'IS$': 150})
         if args.cw:
             self.radio.v.update({'FA': 14031000, 'FB': 14028000, 'FI': 14035000, 'FI$': 14035000, 'MD': 3, 'BW': 50, 'IS': 60})
+        if args.beacons:
+            self.radio.follow = True
+            self.radio.v.update({'FI': 14079000, 'FI$': 14035000})
+            self.noise = [array('d', (random.gauss(0, 2e-4) for _ in range(6 * args.rate))) for _ in range(args.receivers)]
         if args.digital:
             self.radio.v.update({'FA': 14074000, 'FB': 14089085, 'FI': DIGITAL_CENTER, 'FI$': DIGITAL_CENTER, 'MD': 6, 'MD$': 6})
         self.block = BLOCK * width
@@ -303,6 +353,7 @@ class Server:
         start, seq = time.monotonic(), 0
         # FT8 keeps to the clock.
         first = int(time.time() % 15 * rate) * 2 * width if self.args.digital else 0
+        epoch = int(time.time() * rate)
         while True:
             seq += 1
             delay = start + seq * BLOCK / rate - time.monotonic()
@@ -315,8 +366,11 @@ class Server:
                     continue
                 at = (first + (seq - 1) * self.block) % self.length
                 center = self.radio.v['FI$' if c else 'FI']
+                block = data[at:at + self.block]
+                if self.args.beacons:
+                    block = encode(beacon_block(self.noise[c], epoch + (seq - 1) * BLOCK, center, rate), self.args.bits)
                 s.sendall(HEADER.pack(b'K4IQ', c, width, seq == 1, rate, center, seq, time.monotonic_ns(),
-                                      self.block, 0) + data[at:at + self.block])
+                                      self.block, 0) + block)
 
     def cat(self, conn):
         with conn:
@@ -354,6 +408,7 @@ if __name__ == '__main__':
     p.add_argument('--cw', action='store_true', help='a CW band with Morse stations; use --rate 48000, it starts slowly')
     p.add_argument('--diversity', action='store_true', help='SUB hears the same as MAIN, on the same frequency')
     p.add_argument('--digital', action='store_true', help='FT8 on 14.074 and RTTY on 14.089; use --rate 48000')
+    p.add_argument('--beacons', action='store_true', help='the NCDXF beacons, by the clock; use --rate 48000')
     p.add_argument('--receivers', type=int, default=2, choices=(1, 2))
     args = p.parse_args()
     server = Server(args)

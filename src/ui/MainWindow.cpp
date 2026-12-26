@@ -101,7 +101,7 @@ int nrKind(int mode)        // -1 while the mode is not known
 
 MainWindow::MainWindow(const QString &settingsFile)
     : m_settings(settingsFile.isEmpty() ? new QSettings : new QSettings(settingsFile, QSettings::IniFormat)),
-      m_ownSettings(!settingsFile.isEmpty()), m_iq(new IqClient), m_conditioner(new IqConditioner), m_engine(new SpectrumEngine), m_audio(new AudioEngine),
+      m_ownSettings(!settingsFile.isEmpty()), m_iq(new IqClient), m_conditioner(new IqConditioner), m_beacons(new BeaconMonitor), m_engine(new SpectrumEngine), m_audio(new AudioEngine),
       m_player(new IqPlayer), m_history(new IqHistory), m_recorder(new IqRecorder), m_audioRecorder(new AudioRecorder)
 {
     setWindowTitle("shK4-IQ");
@@ -120,6 +120,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_activityPanel = new ActivityPanel(&m_activity, this);
     addDockWidget(Qt::BottomDockWidgetArea, m_activityPanel);
     m_activityPanel->hide();
+    m_beaconPanel = new BeaconPanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, m_beaconPanel);
+    m_beaconPanel->hide();
     m_clearPanel = new ClearPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_clearPanel);
     m_clearPanel->hide();
@@ -270,6 +273,22 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_activitySaver.setInterval(5 * 60000);
     connect(&m_activitySaver, &QTimer::timeout, this, &MainWindow::saveActivity);
     m_activitySaver.start();
+    connect(m_beaconPanel, &BeaconPanel::closed, this, [this] { m_beaconButton->setChecked(false); });
+    connect(m_beaconPanel, &BeaconPanel::tuneRequested, this, [this](qint64 hz) {
+        stopStepping(false);
+        tune(m_activeVfo, hz);
+    });
+    connect(m_beaconPanel, &BeaconPanel::stepRequested, this, [this](bool on) {
+        if (on) startStepping();
+        else stopStepping(true);
+    });
+    connect(m_beacons, &BeaconMonitor::reported, this, [this](const BeaconReport &r) {
+        if (m_playing) return;                              // it was still under way
+        m_beaconPanel->add(r);
+        followBeacons();
+    });
+    m_beaconTimer.setInterval(500);
+    connect(&m_beaconTimer, &QTimer::timeout, this, &MainWindow::followBeacons);
     connect(m_clearPanel, &ClearPanel::closed, this, [this] { m_clearButton->setChecked(false); });
     connect(m_clearPanel, &ClearPanel::tuneRequested, this, [this](qint64 hz) {
         const RadioState s = radio();
@@ -339,6 +358,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_iq->moveToThread(&m_worker);
     m_conditioner->moveToThread(&m_worker);
     m_engine->moveToThread(&m_worker);
+    m_beacons->moveToThread(&m_worker);
     m_audio->moveToThread(&m_worker);
     m_player->moveToThread(&m_worker);
     m_history->moveToThread(&m_worker);
@@ -412,12 +432,14 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(&m_worker, &QThread::finished, m_iq, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_engine, &QObject::deleteLater);
+    connect(&m_worker, &QThread::finished, m_beacons, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_audio, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_conditioner, &QObject::deleteLater);
     connect(m_iq, &IqClient::frameReceived, m_history, &IqHistory::process);
     connect(m_history, &IqHistory::frameReceived, m_conditioner, &IqConditioner::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_engine, &SpectrumEngine::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_audio, &AudioEngine::process);
+    connect(m_conditioner, &IqConditioner::frameReady, m_beacons, &BeaconMonitor::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->skimmer(), &CwSkimmer::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->digital(), &DigitalSkimmer::process);
     connect(m_conditioner, &IqConditioner::pulseRate, this, [this](int n) {
@@ -696,6 +718,7 @@ QWidget *MainWindow::buildHeader()
     m_memoryButton = toggle(tr("Memories"), tr("Frequencies to come back to, with their mode and filter"));
     m_clearButton = toggle(tr("Find clear"), tr("Where there is room to call CQ, in the mode of the chosen VFO"));
     m_activityButton = toggle(tr("Activity"), tr("When signals came up on the band over the last hours"));
+    m_beaconButton = toggle(tr("Beacons"), tr("Which parts of the world you hear, from the NCDXF beacons"));
     m_messageButton = toggle(tr("Messages"), tr("Send CW texts and the K4's voice messages. This transmits, once allowed there."));
     m_displayButton = new QPushButton(tr("Display"));
     m_displayButton->setToolTip(tr("Spectrum and waterfall settings"));
@@ -711,7 +734,7 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // In groups, so that a small screen can have them on several lines.
     top->add(FlowLayout::group({m_record, play, m_replay, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_activityButton, m_memoryButton, m_messageButton}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_activityButton, m_beaconButton, m_memoryButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
     column->addWidget(topRow);
 
@@ -828,6 +851,11 @@ QWidget *MainWindow::buildHeader()
     connect(m_heardButton, &QPushButton::toggled, m_heardBy, &QDockWidget::setVisible);
     connect(m_messageButton, &QPushButton::toggled, this, [this](bool on) { m_messages->setVisible(on); showMessages(); });
     connect(m_memoryButton, &QPushButton::toggled, m_memories, &QDockWidget::setVisible);
+    connect(m_beaconButton, &QPushButton::toggled, this, [this](bool on) {
+        m_beaconPanel->setVisible(on);
+        if (!on) stopStepping(true);
+        applyBeacons();
+    });
     connect(m_activityButton, &QPushButton::toggled, this, [this](bool on) {
         m_activityPanel->setVisible(on);
         if (on) m_activityTimer.start();
@@ -982,6 +1010,7 @@ void MainWindow::buildMenu()
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     mirror(tr("Find Clear"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, m_clearButton);
     mirror(tr("Band Activity"), Qt::CTRL | Qt::SHIFT | Qt::Key_A, m_activityButton);
+    mirror(tr("Beacons"), Qt::CTRL | Qt::SHIFT | Qt::Key_B, m_beaconButton);
     mirror(tr("Memories"), Qt::CTRL | Qt::SHIFT | Qt::Key_Y, m_memoryButton);
     menu->addAction(tr("Store in Memories"), QKeySequence(Qt::CTRL | Qt::Key_D), this, &MainWindow::storeMemory);
     mirror(tr("Messages"), Qt::CTRL | Qt::SHIFT | Qt::Key_M, m_messageButton);
@@ -1175,7 +1204,9 @@ void MainWindow::startPlayback(const QString &name)
         m_liveWidth = m_width->currentData();
     }
     if (m_cat.sending()) stopMessage();
+    stopStepping(true);
     m_playing = true;
+    applyBeacons();
     m_paused = false;
     m_asRecorded = true;
     m_recorded = m_played = {};
@@ -1209,6 +1240,7 @@ void MainWindow::closePlayback(bool reconnect)
     });
     const bool replayed = m_replaying;
     m_playing = m_paused = m_replaying = false;
+    applyBeacons();
     m_playbackBar->hide();
     {
         const QSignalBlocker a(m_mode), b(m_width);
@@ -1526,6 +1558,66 @@ void MainWindow::followPileup()
                        : !m_skim->isChecked() ? tr("Turn on the Skimmer, with CW: it reads the station and its callers.") : QString();
     m_pileup->show(m_tracker, hint, m_spots.ownCall(), !m_playing && m_cat.isOnline(), r.split ? r.txHz() : 0,
                    [this](const QString &call) { return m_spots.log().countryOf(call); });
+}
+
+void MainWindow::applyBeacons()
+{
+    const bool on = m_beaconButton->isChecked() && !m_playing;
+    QMetaObject::invokeMethod(m_beacons, [b = m_beacons, on] { b->setOn(on); });
+    if (m_beaconButton->isChecked()) m_beaconTimer.start();
+    else m_beaconTimer.stop();
+    followBeacons();
+}
+
+void MainWindow::followBeacons()
+{
+    if (!m_beaconButton->isChecked()) return;
+    if (m_stepBand >= 0) {
+        const RadioState &s = m_cat.state();
+        if (!m_cat.isOnline()) stopStepping(false, tr("Stopped stepping: the CAT connection was lost."));
+        else if (s.transmitting) stopStepping(false, tr("Stopped stepping through the beacons, because the K4 transmits."));
+        else if (m_stepSince.elapsed() > 2000 && s.vfo[m_stepVfo].hz != beacons::kHz[m_stepBand])       // it takes a moment to get there
+            stopStepping(false, tr("Stopped stepping through the beacons, because the VFO was tuned."));
+        else if (m_stepSince.elapsed() > m_stepSeconds * 1000) stepTo((m_stepBand + 1) % beacons::kBands);
+    }
+    QList<int> listening;
+    for (int i = 0; i < 2 && !m_playing; ++i)
+        if (const int b = beacons::bandIn(m_spanCenter[i], m_spanRate[i]); m_pan[i]->isLive() && b >= 0 && !listening.contains(b)) listening << b;
+    m_beaconPanel->refresh(listening, QDateTime::currentMSecsSinceEpoch());
+}
+
+void MainWindow::startStepping()
+{
+    const VfoState &v = m_cat.state().vfo[m_activeVfo];
+    m_beaconPanel->setStepping(false);
+    if (m_playing) {
+        statusBar()->showMessage(tr("Go back to live first"), 4000);
+    } else if (!m_pan[m_activeVfo]->isLive()) {
+        statusBar()->showMessage(tr("Waiting for the spectrum of the chosen VFO"), 4000);
+    } else if (tellRadio(m_cat.isOnline() && !m_cat.state().transmitting && v.hz)) {
+        m_stepVfo = m_activeVfo;
+        m_stepHome = {v.hz, v.mode, v.bandwidthHz, v.pitchHz, {}};
+        m_beaconPanel->setStepping(true);
+        stepTo(0);
+    }
+}
+
+void MainWindow::stepTo(int band)
+{
+    m_stepBand = band;
+    m_stepSince.start();
+    if (!tune(m_stepVfo, beacons::kHz[band])) stopStepping(false);
+}
+
+void MainWindow::stopStepping(bool goBack, const QString &why)
+{
+    if (m_stepBand < 0) return;
+    m_stepBand = -1;
+    m_beaconPanel->setStepping(false);
+    if (!why.isEmpty()) statusBar()->showMessage(why, 8000);
+    if (!goBack || !tune(m_stepVfo, m_stepHome.hz) || !m_stepHome.mode) return;
+    m_cat.setMode(m_stepVfo, m_stepHome.mode);
+    if (m_stepHome.widthHz) m_cat.setFilter(m_stepVfo, m_stepHome.widthHz, m_stepHome.pitchHz);
 }
 
 void MainWindow::showActivity()
@@ -1973,6 +2065,8 @@ void MainWindow::loadSettings()
     if (QFile f(activityFile()); f.open(QIODevice::ReadOnly)) m_activity.load(f.readAll(), QDateTime::currentMSecsSinceEpoch());
     m_activityPanel->setHours(s.value("activityHours", 6).toInt());
     m_activityButton->setChecked(s.value("activity", false).toBool());
+    m_stepSeconds = s.value("beaconSeconds", 195).toInt();      // only the tests set it
+    m_beaconButton->setChecked(s.value("beacons", false).toBool());
     m_memories->load(s);
     m_memoryButton->setChecked(s.value("memoriesShown", false).toBool());
     labelSpots();
@@ -2047,6 +2141,7 @@ void MainWindow::saveSettings()
     s.setValue("pileup", m_pileupButton->isChecked());
     s.setValue("findClear", m_clearButton->isChecked());
     s.setValue("activity", m_activityButton->isChecked());
+    s.setValue("beacons", m_beaconButton->isChecked());
     s.setValue("activityHours", m_activityPanel->hours());
     s.setValue("memoriesShown", m_memoryButton->isChecked());
     m_messages->save(s);
@@ -2058,6 +2153,10 @@ void MainWindow::saveSettings()
 
 void MainWindow::closeEvent(QCloseEvent *e)
 {
+    if (m_stepBand >= 0) {
+        stopStepping(true);
+        m_cat.settle();
+    }
     saveSettings();
     saveActivity();
     if (m_cat.sending()) m_cat.stop();
@@ -2109,6 +2208,10 @@ void MainWindow::beginConnection()
 
 void MainWindow::endConnection()
 {
+    if (m_stepBand >= 0) {
+        stopStepping(true);
+        m_cat.settle();
+    }
     setRecording(false);
     setAudioRecording(false);
     QMetaObject::invokeMethod(m_iq, &IqClient::stop);
@@ -2158,7 +2261,8 @@ void MainWindow::onRadioState(const RadioState &s)
         m_vfo[i]->setToolTip(v.hz ? tr("Wheel over a digit tunes it. Click to choose the VFO for the band buttons.\n"
                                        "Click the mode or the filter width to change it.\n"
                                        "Filter pitch as sent by the K4: %1").arg(m_cat.rawFilterReplies()) : QString());
-        if (const int band = bandOf(v.hz); band >= 0 && !m_playing) m_bandHz[i][band] = v.hz;
+        if (const int band = bandOf(v.hz); band >= 0 && !m_playing && std::find(std::begin(beacons::kHz), std::end(beacons::kHz), v.hz) == std::end(beacons::kHz))
+            m_bandHz[i][band] = v.hz;                   // the beacons' own frequencies are not for coming back to
         m_pan[i]->setVfo(v.rxHz(), s.passband(i));
         m_pan[i]->setFilterHandles((m_playing || m_cat.isOnline()) && !s.transmitting, v.mode == 4 || v.mode == 5);
         if (v.dbm && !s.transmitting && (i == 0 || s.subOn) && (!m_playing || m_asRecorded)) m_pan[i]->calibrate(*v.dbm);

@@ -54,6 +54,7 @@ public:
     explicit CatClient(QObject *parent = nullptr);
     ~CatClient() override;
     void start(const QString &host, quint16 port);
+    void settle();              // waits until the radio has every command, before closing
     void stop();
     bool isOnline() const { return m_online; }
     // What the radio reports, with changes just asked for already in place.

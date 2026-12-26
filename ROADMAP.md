@@ -63,7 +63,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 ## 5. Propagation
 
 - [x] **Band activity over time (M):** the last hours of each band in a strip, to spot an opening that was missed
-- [ ] **Beacon monitor (M):** follow the NCDXF beacons on their schedule, and show which parts of the world are heard on
+- [x] **Beacon monitor (M):** follow the NCDXF beacons on their schedule, and show which parts of the world are heard on
       each band
 - [ ] **Spot map (M-L):** cluster spots and the stations that hear you on a world map, with the day and night line
 
@@ -79,6 +79,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 ## Still to confirm on the air
 
 - Band activity over an evening: that an opening stands out, and local noise does not hide it
+- The beacon monitor on real beacons, and stepping through the bands and back
 - The pileup helper on a real pileup
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise

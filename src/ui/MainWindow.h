@@ -11,6 +11,7 @@
 #include "ui/HeardByPanel.h"
 #include "ui/ClearPanel.h"
 #include "ui/ActivityPanel.h"
+#include "ui/BeaconPanel.h"
 #include "ui/MemoryPanel.h"
 #include "ui/PileupPanel.h"
 #include "ui/MessagePanel.h"
@@ -190,6 +191,20 @@ private:
     HeardByPanel *m_heardBy;
     PileupPanel *m_pileup;
     PileupTracker m_tracker;
+    BeaconMonitor *m_beacons;       // lives on m_worker
+    BeaconPanel *m_beaconPanel;
+    QPushButton *m_beaconButton;
+    QTimer m_beaconTimer;
+    // Stepping through the beacon bands: which VFO, where it was, and which band it is on (-1: not stepping).
+    int m_stepVfo = 0, m_stepBand = -1;
+    qint64 m_stepSeconds = 195;     // all 18 beacons, and the one cut short by tuning
+    Memory m_stepHome;
+    QElapsedTimer m_stepSince;
+    void applyBeacons();
+    void followBeacons();
+    void startStepping();
+    void stepTo(int band);
+    void stopStepping(bool goBack, const QString &why = {});
     BandActivity m_activity;            // of both receivers, live only
     ActivityPanel *m_activityPanel;
     QPushButton *m_activityButton;
