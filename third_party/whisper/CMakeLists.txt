@@ -1,4 +1,5 @@
-# Our own: whisper.cpp 1.9.6 (MIT) with ggml's CPU and Metal parts. Everything else in here is as published.
+# Our own: whisper.cpp 1.9.6 (MIT) with ggml's CPU and Metal parts. Everything else in here is as
+# published, but for the lower priority in ggml_graph_compute, marked shK4-IQ in ggml-cpu.c.
 if(APPLE)
   enable_language(OBJC)                             # or the .m files are taken for C++
 endif()

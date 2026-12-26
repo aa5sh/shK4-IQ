@@ -36,7 +36,7 @@ void Transcriber::load(const QString &model)
     whisper_context_params p = whisper_context_default_params();
     p.flash_attn = true;
     m_context.reset(whisper_init_from_file_with_params(QFile::encodeName(model).constData(), p));
-    emit loaded(m_context ? QString() : tr("The speech model could not be opened"));
+    emit loaded(m_context ? QString() : tr("The speech model could not be opened"), model);
 }
 
 void Transcriber::unload() { m_context.reset(); }
@@ -66,11 +66,20 @@ void Transcriber::work(const VoicePhrasePtr &phrase)
     p.suppress_blank = p.suppress_nst = true;
     p.temperature_inc = 0;              // no guessing again: what is unsure stays so
     p.max_tokens = int(phrase->seconds() * 8) + 16;             // it can get stuck repeating
-    p.n_threads = std::clamp(QThread::idealThreadCount() - 2, 2, 8);
+    p.n_threads = std::clamp(QThread::idealThreadCount() / 2, 1, 8);        // leaves the other half alone
     p.abort_callback = [](void *me) { return static_cast<Transcriber *>(me)->m_quit.load(); };
     p.abort_callback_user_data = this;
     p.strategy = WHISPER_SAMPLING_BEAM_SEARCH;
     p.beam_search.beam_size = 5;
+    // It works through half a minute however short the phrase is, unless told not to. The small model reads as well with a
+    // third of that. The large one loses a little, so only where there is no graphics chip to help.
+    const bool small = whisper_model_n_audio_state(m_context.get()) <= 768;
+#ifdef Q_OS_MACOS
+    const int least = small ? 512 : whisper_model_n_audio_ctx(m_context.get());
+#else
+    const int least = small ? 512 : 768;
+#endif
+    p.audio_ctx = std::min(std::max(least, int(audio.size() * 50 / VoicePhrase::kRate) + 64), whisper_model_n_audio_ctx(m_context.get()));
     // What to expect. No callsign, or it turns up in the text.
     p.initial_prompt = "Ham radio contact. CQ CQ CQ, calling CQ and standing by. QRZ? QSL, QTH, 5 and 9, 73, DX, watts, Yagi, dipole. Alpha, Bravo, Charlie, "
                        "Delta, Echo, Foxtrot, Golf, Hotel, India, Juliet, Kilo, Lima, Mike, November, Oscar, Papa, Quebec, Romeo, Sierra, Tango, Uniform, "

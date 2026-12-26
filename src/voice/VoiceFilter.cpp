@@ -46,7 +46,7 @@ QString spelled(const QString &word)
     const QString w = bare(word);
     if (const auto i = table.constFind(w); i != table.constEnd()) return *i;
     // WA3, UKC, W-A-3, 9, W1AW/4: capitals and digits, but not "a" or "I".
-    static const QRegularExpression letters("^[A-Z0-9/-]{1,10}$"), edges("^[^A-Z0-9]+|[^A-Z0-9]+$");
+    static const QRegularExpression letters("^[A-Z0-9/-]{1,20}$"), edges("^[^A-Z0-9]+|[^A-Z0-9]+$");
     const QString plain = QString(word).remove(edges);
     if (plain.isEmpty() || plain == "I" || !letters.match(plain).hasMatch()) return {};
     return QString(plain).remove('-');

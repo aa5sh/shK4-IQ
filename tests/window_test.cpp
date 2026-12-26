@@ -117,6 +117,13 @@ private slots:
         auto *text = panel.findChild<QTextBrowser *>("voiceText");
         auto *download = panel.findChild<QPushButton *>("voiceDownload");
         QTemporaryDir dir;
+        auto *size = panel.findChild<QComboBox *>("voiceModel");
+        panel.setOn(true);
+        size->setCurrentIndex(size->findText("Small model"));
+        QVERIFY2(status->text().contains("190 MB"), qPrintable(status->text()));
+        size->setCurrentIndex(size->findText("Large model"));
+        QVERIFY2(status->text().contains("574 MB"), qPrintable(status->text()));
+        panel.setOn(false);
         QTcpServer web;                                     // has no such file; a refused connection can take Qt 30 s to notice
         QVERIFY(web.listen(QHostAddress::LocalHost));
         connect(&web, &QTcpServer::newConnection, this, [&web] {

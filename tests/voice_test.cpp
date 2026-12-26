@@ -95,6 +95,7 @@ private slots:
         const auto row = [](const char *said, const char *text, const char *calls) { QTest::newRow(said) << said << text << calls; };
         row("This is WA3UKC, Whiskey Alpha 3, Uniform Kilo Charlie. Go", "This is WA3UKC. Go", "WA3UKC");
         row("Kilo Bravo 3, Bravo X-Ray, Lima, WA3, UKC. Thanks", "KB3BXL, WA3UKC. Thanks", "KB3BXL WA3UKC");
+        row("This is W-A-3-U-K-C, over", "This is WA3UKC, over", "WA3UKC");
         row("Okay, Whiskey, Bravo 9, Mexico, United Delta. 5x7", "Okay, WB9MUD. 5x7", "WB9MUD");
         row("Charlie Alpha number three Papa Hotel X-ray.", "CA3PHX.", "CA3PHX");
         row("Whiskey one alpha whiskey portable four, hello", "W1AW/4, hello", "W1AW/4");

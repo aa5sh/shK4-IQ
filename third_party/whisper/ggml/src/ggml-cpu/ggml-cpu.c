@@ -3414,6 +3414,9 @@ enum ggml_status ggml_graph_compute(struct ggml_cgraph * cgraph, struct ggml_cpl
         disposable_threadpool = true;
 
         struct ggml_threadpool_params ttp = ggml_threadpool_params_default(n_threads);
+#ifndef __APPLE__
+        ttp.prio = GGML_SCHED_PRIO_LOW; // shK4-IQ: sound and spectrum come first
+#endif
         threadpool = ggml_threadpool_new_impl(&ttp, cgraph, cplan);
     } else {
         // Reset some of the parameters that need resetting

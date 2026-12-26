@@ -21,7 +21,7 @@ public slots:
     void load(const QString &model);
     void unload();
 signals:
-    void loaded(const QString &problem);        // empty if all went well
+    void loaded(const QString &problem, const QString &model);          // the problem is empty if all went well
     void heard(const VoiceText &text);
     void skipped();
 private:

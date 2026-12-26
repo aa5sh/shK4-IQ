@@ -43,7 +43,7 @@ Whoever passes on an app bundle with these libraries has to include their licens
 
 - Weekly updates of the [Big CTY country file](https://www.country-files.com), once you have chosen a log
 - The DeepCW model from [deepcw-engine](https://github.com/e04/deepcw-engine), AGPL 3.0
-- OpenAI's [Whisper](https://github.com/openai/whisper) large-v3-turbo model, MIT, in the [whisper.cpp format](https://huggingface.co/ggerganov/whisper.cpp), once you ask for it in Voice text
+- OpenAI's [Whisper](https://github.com/openai/whisper) large-v3-turbo and small.en models, MIT, in the [whisper.cpp format](https://huggingface.co/ggerganov/whisper.cpp), once you ask for it in Voice text
 - The [Super Check Partial](https://www.supercheckpartial.com) callsign database
 
 ## Thanks

@@ -8,6 +8,7 @@
 #include <functional>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QPushButton;
 class QSettings;
@@ -34,6 +35,7 @@ protected:
     void closeEvent(QCloseEvent *e) override;
 private:
     void start();
+    void stop();
     void redraw();
     QString line(size_t i) const;
     void showStatus();
@@ -51,6 +53,7 @@ private:
     int m_percent = -1;
     QLabel *m_status;
     QPushButton *m_download;
+    QComboBox *m_size;
     QCheckBox *m_doubtful;
     QTextBrowser *m_text;
 };

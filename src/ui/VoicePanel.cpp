@@ -3,6 +3,7 @@
 #include "voice/VoiceFilter.h"
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDateTime>
 #include <QLabel>
 #include <QPushButton>
@@ -22,6 +23,13 @@ VoicePanel::VoicePanel(QWidget *parent) : QDockWidget(tr("Voice text"), parent),
     m_status->setWordWrap(true);
     m_download = new QPushButton;
     m_download->setObjectName("voiceDownload");
+    m_size = new QComboBox;
+    m_size->setObjectName("voiceModel");
+    m_size->addItem(tr("Large model"), int(SpeechModel::Large));
+    m_size->addItem(tr("Small model"), int(SpeechModel::Small));
+    m_size->setCurrentIndex(m_size->findData(int(SpeechModel::kUsual)));
+    m_size->setToolTip(tr("Large (574 MB) reads best, and needs a Mac or a fast computer.\n"
+                          "Small (190 MB) takes much less of the processor, and gets more words and calls wrong."));
     m_doubtful = new QCheckBox(tr("Doubtful too"));
     m_doubtful->setObjectName("voiceDoubtful");
     m_doubtful->setChecked(true);
@@ -39,7 +47,7 @@ VoicePanel::VoicePanel(QWidget *parent) : QDockWidget(tr("Voice text"), parent),
     column->setContentsMargins(8, 6, 8, 6);
     auto *row = new QWidget;
     auto *flow = new FlowLayout(row, 8);
-    for (QWidget *w : std::initializer_list<QWidget *>{m_download, m_doubtful, clear}) flow->add(w);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_download, m_size, m_doubtful, clear}) flow->add(w);
     column->addWidget(m_status);
     column->addWidget(row);
     column->addWidget(m_text, 1);
@@ -51,7 +59,8 @@ VoicePanel::VoicePanel(QWidget *parent) : QDockWidget(tr("Voice text"), parent),
     connect(m_reader, &VoiceReader::phraseReady, m_transcriber, &Transcriber::offer, Qt::DirectConnection);      // made for any thread
     connect(m_transcriber, &Transcriber::heard, this, [this](const VoiceText &t) { m_behind = false; if (m_on) add(t); showStatus(); });
     connect(m_transcriber, &Transcriber::skipped, this, [this] { m_behind = true; showStatus(); });
-    connect(m_transcriber, &Transcriber::loaded, this, [this](const QString &problem) {
+    connect(m_transcriber, &Transcriber::loaded, this, [this](const QString &problem, const QString &model) {
+        if (!m_loading || model != m_model.source().path) return;       // another was chosen meanwhile
         m_loading = false;
         m_loaded = problem.isEmpty() && m_on;
         m_problem = problem;
@@ -71,6 +80,13 @@ VoicePanel::VoicePanel(QWidget *parent) : QDockWidget(tr("Voice text"), parent),
             m_model.download();
         }
         showStatus();
+    });
+    connect(m_size, &QComboBox::currentIndexChanged, this, [this] {
+        m_model.setSource(SpeechModel::standard(SpeechModel::Size(m_size->currentData().toInt())));
+        m_percent = -1;
+        m_problem.clear();
+        stop();
+        start();
     });
     connect(m_doubtful, &QCheckBox::toggled, this, &VoicePanel::redraw);
     connect(clear, &QPushButton::clicked, this, [this] { m_said.clear(); redraw(); });
@@ -94,13 +110,15 @@ void VoicePanel::setOn(bool on)
 {
     if (on == m_on) return;
     m_on = on;
-    if (on) {
-        start();
-    } else {                            // it takes about a gigabyte
-        m_loaded = m_loading = m_behind = false;
-        QMetaObject::invokeMethod(m_transcriber, &Transcriber::unload);
-    }
+    if (on) start();
+    else stop();
     showStatus();
+}
+
+void VoicePanel::stop()                 // the model takes much memory
+{
+    m_loaded = m_loading = m_behind = false;
+    QMetaObject::invokeMethod(m_transcriber, &Transcriber::unload);
 }
 
 void VoicePanel::start()
@@ -137,7 +155,8 @@ void VoicePanel::showStatus()
                              .arg(m_model.source().bytes / 1000000);
     else if (m_loading) s = tr("Opening the speech model");
     else if (!m_tuning) s = m_why;
-    else if (m_behind) s = tr("This computer cannot keep up, so some is left out.");
+    else if (m_behind) s = m_size->currentData().toInt() == SpeechModel::Large ? tr("This computer cannot keep up, so some is left out. The small model is faster.")
+                                                                               : tr("This computer cannot keep up, so some is left out.");
     else s = tr("Listening to VFO %1, %2 kHz").arg(m_vfo ? "B" : "A").arg(double(m_tuning->tuneHz) / 1000, 0, 'f', 1);
     m_status->setText(s);
     m_status->setVisible(!s.isEmpty());
@@ -192,5 +211,15 @@ void VoicePanel::redraw()
     m_text->verticalScrollBar()->setValue(m_text->verticalScrollBar()->maximum());
 }
 
-void VoicePanel::load(const QSettings &s) { m_doubtful->setChecked(s.value("voice/doubtful", true).toBool()); }
-void VoicePanel::save(QSettings &s) const { s.setValue("voice/doubtful", m_doubtful->isChecked()); }
+void VoicePanel::load(const QSettings &s)
+{
+    m_doubtful->setChecked(s.value("voice/doubtful", true).toBool());
+    const int size = m_size->findData(s.value("voice/model", int(SpeechModel::kUsual)));
+    if (size >= 0) m_size->setCurrentIndex(size);
+}
+
+void VoicePanel::save(QSettings &s) const
+{
+    s.setValue("voice/doubtful", m_doubtful->isChecked());
+    s.setValue("voice/model", m_size->currentData());
+}
