@@ -24,6 +24,7 @@
 #include <QProcess>
 #include <QSettings>
 #include <QSlider>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextBrowser>
@@ -116,12 +117,22 @@ private slots:
         auto *text = panel.findChild<QTextBrowser *>("voiceText");
         auto *download = panel.findChild<QPushButton *>("voiceDownload");
         QTemporaryDir dir;
-        panel.model().setSource({QUrl("http://127.0.0.1:9/none"), "00", 1000, dir.filePath("model.bin")});
+        QTcpServer web;                                     // has no such file; a refused connection can take Qt 30 s to notice
+        QVERIFY(web.listen(QHostAddress::LocalHost));
+        connect(&web, &QTcpServer::newConnection, this, [&web] {
+            auto *s = web.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [s] {
+                s->readAll();
+                s->write("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                s->disconnectFromHost();
+            });
+        });
+        panel.model().setSource({QUrl(QString("http://127.0.0.1:%1/none").arg(web.serverPort())), "00", 1000, dir.filePath("model.bin")});
         panel.resize(520, 320);
         panel.show();
         panel.setOn(true);
         QVERIFY2(status->text().contains("no sound leaves it") && download->isVisible(), qPrintable(status->text()));
-        download->click();                                  // nobody answers there
+        download->click();
         QTRY_VERIFY2(status->text().contains("did not download"), qPrintable(status->text()));
         QVERIFY(!QFile::exists(dir.filePath("model.bin.part")));
 
