@@ -88,6 +88,9 @@ tune to it.
 - **Peak hold** under **Display** adds a line at the highest level each frequency has reached, for 5 or 30 seconds or
   until you press **Clear peaks**. It starts over when the span moves.
 - **Display** has the waterfall colors, FFT size, speed and levels.
+- **Buttons at the Top** in the Display menu chooses which buttons the top row has; right-clicking an empty part of the row
+  opens the same list. At first **List**, **Spots…**, **Heard by**, **Find clear**, **Activity**, **Beacons**, **Memories** and
+  **Messages** are left out. All of them are in the Display menu, with their shortcuts.
 - **Full screen** (⌃⌘F, or the green button) leaves just the VFOs and the spectrum. **Controls** (⇧⌘C) brings the band
   buttons, audio strip and status bar back, or hides them in a window too.
 - **SUB** turns on the K4's sub receiver together with its panadapter, which K4-IQ needs to stream it. If SUB shows only
@@ -285,8 +288,8 @@ Click **Skimmer** to find and decode the CW, RTTY, FT8 and FT4 in both receivers
 signals on the spectrum, and a list shows frequency, mode, speed, signal-to-noise ratio (in 500 Hz, for FT8 and FT4 in
 2500 Hz) and the latest text.
 
-- **List** hides the list, as does closing it. The skimmer goes on: names on the spectrum, spots for your logger and
-  alerts all still work. Click **List** to bring it back.
+- **Skimmer List** (⇧⌘L) in the Display menu hides the list, as does closing it, and brings it back. The skimmer goes on
+  without it: names on the spectrum, spots for your logger and alerts all still work.
 - **CW**, **RTTY** and **FT8, FT4** choose what to decode, and **List only CQ** leaves the rest out of the list.
 - **Usual places only** looks for CW in the CW part of each band, and for FT8 and FT4 at their standard frequencies.
   Without it the whole span is searched, which also finds FT8 on unusual frequencies but takes more of the processor:
@@ -325,7 +328,7 @@ on one frequency, moves up or down in steps, or listens here and there. The call
 
 ## Spots: DX clusters and your logger
 
-**Spots…** brings several sources together and hands them to your logger as if they were one DX cluster:
+**Spots…** (⇧⌘S, in the Display menu) brings several sources together and hands them to your logger as if they were one DX cluster:
 
 - the skimmer, as spots from `YOURCALL-#`: only stations calling CQ, with any words before the callsign, such as
   `CQ TEST DE`, `CQ POTA DE` or just `CQ`

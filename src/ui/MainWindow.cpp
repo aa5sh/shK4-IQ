@@ -736,6 +736,10 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_record, play, m_replay, m_skim, m_skimList}, 8), true);
     top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_activityButton, m_beaconButton, m_memoryButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
+    m_topButtons = {{"list", m_skimList}, {"spots", spots}, {"heardBy", m_heardButton}, {"pileup", m_pileupButton}, {"findClear", m_clearButton},
+                    {"activity", m_activityButton}, {"beacons", m_beaconButton}, {"memories", m_memoryButton}, {"messages", m_messageButton}};
+    topRow->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(topRow, &QWidget::customContextMenuRequested, this, [this, topRow](QPoint at) { m_topMenu->popup(topRow->mapToGlobal(at)); });
     column->addWidget(topRow);
 
     auto *vfos = new QHBoxLayout;
@@ -843,7 +847,7 @@ QWidget *MainWindow::buildHeader()
     });
     connect(m_skim, &QPushButton::toggled, this, [this](bool on) {
         m_skimmer->setOn(on);
-        m_skimList->setVisible(on);
+        showTopButtons();
         m_skimmer->setVisible(on && m_skimList->isChecked());
         showDecoded();
     });
@@ -1005,6 +1009,7 @@ void MainWindow::buildMenu()
     QAction *list = mirror(tr("Skimmer List"), Qt::CTRL | Qt::SHIFT | Qt::Key_L, m_skimList);
     list->setEnabled(false);
     connect(m_skim, &QPushButton::toggled, list, &QAction::setEnabled);
+    menu->addAction(tr("Spots…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), this, &MainWindow::showSpots);
     mirror(tr("Heard By"), Qt::CTRL | Qt::SHIFT | Qt::Key_H, m_heardButton);
     mirror(tr("Equalizer"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, m_eqButton);
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
@@ -1022,6 +1027,13 @@ void MainWindow::buildMenu()
     menu->addAction(tr("Full Span"), QKeySequence(Qt::CTRL | Qt::Key_0), this, [this] { for (auto *p : m_pan) p->showFullSpan(); });
     mirror(tr("Keep VFO Centered"), Qt::CTRL | Qt::SHIFT | Qt::Key_V, m_center);
     menu->addSeparator();
+    m_topMenu = menu->addMenu(tr("Buttons at the Top"));
+    const QString names[] = {tr("Skimmer List"), tr("Spots"), tr("Heard By"), tr("Pileup"), tr("Find Clear"), tr("Band Activity"), tr("Beacons"), tr("Memories"), tr("Messages")};
+    for (int i = 0; i < m_topButtons.size(); ++i) {
+        m_topButtons[i].shown = m_topMenu->addAction(names[i]);
+        m_topButtons[i].shown->setCheckable(true);
+        connect(m_topButtons[i].shown, &QAction::toggled, this, &MainWindow::showTopButtons);
+    }
     menu->addAction(tr("Full Screen"), QKeySequence(QKeySequence::FullScreen), this,
                     [this] { setWindowState(windowState() ^ Qt::WindowFullScreen); });
     connect(m_controls, &QAction::toggled, this, [this](bool on) {
@@ -1032,6 +1044,17 @@ void MainWindow::buildMenu()
     connect(statusBar(), &QStatusBar::messageChanged, this, [this](const QString &text) {
         statusBar()->setVisible(m_showControls[isFullScreen()] || !text.isEmpty());
     });
+}
+
+void MainWindow::showTopButtons()
+{
+    bool any = false;
+    for (const TopButton &b : m_topButtons) {
+        const bool on = b.shown && b.shown->isChecked();
+        b.button->setVisible(on && (b.button != m_skimList || m_skim->isChecked()));
+        any |= on && b.button != m_skimList;
+    }
+    m_heardButton->parentWidget()->setVisible(any);         // an empty group would leave a gap
 }
 
 QWidget *MainWindow::buildPlaybackBar()
@@ -2054,6 +2077,9 @@ void MainWindow::loadSettings()
     if (m_spots.settings().notify && m_spots.alertsOn()) m_notifier.requestPermission();
     m_spots.log().refreshCountries();
     if (m_spots.settings().onSpectrum) m_labelTimer.start();
+    const QStringList top = s.value("topButtons", QStringList{"pileup"}).toStringList();
+    for (const TopButton &b : m_topButtons) b.shown->setChecked(top.contains(b.key));
+    showTopButtons();
     m_skimList->setChecked(s.value("skimmerList", true).toBool());
     m_alsoPlain->setChecked(s.value("recordPlainAudio", false).toBool());
     m_keep->setCurrentIndex(std::max(0, m_keep->findData(s.value("keepMinutes", 3).toInt())));
@@ -2136,6 +2162,9 @@ void MainWindow::saveSettings()
         for (int b = 0; b < kBandCount; ++b)
             if (m_bandHz[i][b]) s.setValue(QStringLiteral("bands/%1%2").arg(i ? "B" : "A").arg(kBands[b].name), m_bandHz[i][b]);
     m_skimmer->save(s);
+    QStringList top;
+    for (const TopButton &b : m_topButtons) if (b.shown->isChecked()) top << b.key;
+    s.setValue("topButtons", top);
     s.setValue("skimmerList", m_skimList->isChecked());
     s.setValue("heardBy", m_heardButton->isChecked());
     s.setValue("pileup", m_pileupButton->isChecked());

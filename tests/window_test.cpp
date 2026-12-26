@@ -35,7 +35,11 @@ private slots:
     void fitsSmallScreens()
     {
         QTemporaryDir dir;
-        QSettings(dir.filePath("small.ini"), QSettings::IniFormat).setValue("skimmerDecoder", "ggmorse");    // no download
+        {
+            QSettings s(dir.filePath("small.ini"), QSettings::IniFormat);
+            s.setValue("skimmerDecoder", "ggmorse");        // no download
+            s.setValue("topButtons", QStringList{"list", "spots", "heardBy", "pileup", "findClear", "activity", "beacons", "memories", "messages"});
+        }
         MainWindow w(dir.filePath("small.ini"));
         w.show();
         w.findChild<QDockWidget *>("skimmer")->show();
@@ -57,6 +61,44 @@ private slots:
             }
             if (qEnvironmentVariableIsSet("GRAB_SMALL")) QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_SMALL") + QString::number(width) + ".png"));
         }
+    }
+    void choosesTheButtonsAtTheTop()
+    {
+        QTemporaryDir dir;
+        // The one in the submenu, as the menu has another of that name for the panel itself.
+        const auto choice = [](QWidget &w, const QString &text) -> QAction * {
+            for (auto *m : w.findChildren<QMenu *>())
+                if (m->title() == "Buttons at the Top") for (auto *a : m->actions()) if (a->text() == text) return a;
+            return nullptr;
+        };
+        const QStringList out{"List", "Spots…", "Heard by", "Find clear", "Activity", "Beacons", "Memories", "Messages"};
+        {
+            MainWindow w(dir.filePath("t.ini"));
+            w.show();
+            for (const QString &b : out) QVERIFY2(!button(w, b)->isVisible(), qPrintable(b));
+            for (const char *b : {"Record", "Play…", "Replay", "Skimmer", "Pileup", "Display", "Setup…", "Controls"}) QVERIFY2(button(w, b)->isVisible(), b);
+            if (qEnvironmentVariableIsSet("GRAB_TOP")) {
+                w.resize(1310, 800);
+                QTest::qWait(100);
+                QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_TOP")));
+            }
+            // The menu opens the panel all the same.
+            auto *panel = w.findChild<QDockWidget *>("clear");
+            for (auto *a : w.findChildren<QAction *>()) if (a->text() == "Find Clear" && a != choice(w, "Find Clear")) a->trigger();
+            QVERIFY(panel->isVisible() && !button(w, "Find clear")->isVisible());
+            for (auto *a : w.findChildren<QAction *>()) if (a->text() == "Spots…") QCOMPARE(a->shortcut(), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+            choice(w, "Beacons")->trigger();
+            choice(w, "Pileup")->trigger();
+            QVERIFY(button(w, "Beacons")->isVisible() && !button(w, "Pileup")->isVisible());
+            QVERIFY(!w.findChild<QDockWidget *>("beacons")->isVisible());
+            choice(w, "Beacons")->trigger();                // none left
+            QVERIFY(!button(w, "Beacons")->parentWidget()->isVisible());
+            choice(w, "Memories")->trigger();
+            w.close();
+        }
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        QVERIFY(button(w, "Memories")->isVisible() && !button(w, "Pileup")->isVisible() && !button(w, "Beacons")->isVisible());
     }
     void zoomsFromButtonsAndKeys()
     {
@@ -154,6 +196,7 @@ private slots:
             s.setValue("skimmerCw", false);
             s.setValue("listen", 0);
             s.setValue("volumeLevel", 0);
+            s.setValue("topButtons", QStringList{"list"});
         }
         {
             MainWindow w(dir.filePath("t.ini"));

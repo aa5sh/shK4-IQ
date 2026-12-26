@@ -243,6 +243,11 @@ private:
     bool m_connectAtStart = false;
     QDialog *m_setup;
     QFrame *m_display;
+    // Buttons of the top row that can be left out, as the Display menu has them too.
+    struct TopButton { const char *key; QPushButton *button; QAction *shown = nullptr; };
+    QList<TopButton> m_topButtons;
+    QMenu *m_topMenu = nullptr;
+    void showTopButtons();
     QPushButton *m_connect, *m_setupConnect, *m_displayButton, *m_skim, *m_skimList, *m_heardButton, *m_pileupButton, *m_clearButton, *m_sub, *m_center;
     QButtonGroup *m_bands;
     VfoPanel *m_vfo[2];
