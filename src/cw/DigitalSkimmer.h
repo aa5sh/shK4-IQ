@@ -71,7 +71,7 @@ private:
         qint64 heardMs;
         std::unique_ptr<AudioChannel> channel;
         std::unique_ptr<Psk31Demodulator> demodulator;
-        std::deque<bool> last;          // whether the latest characters were ones that people type
+        std::deque<float> last;         // how clear the first characters were; 0 for unlikely ones
         bool steady = false, active = true;
         CallTracker calls;
         QString text;

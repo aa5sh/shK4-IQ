@@ -63,7 +63,7 @@ struct Band {
     std::vector<C> x;
     explicit Band(double seconds, int rate = 96000) : kRate(rate), x(size_t(seconds * kRate))
     {
-        std::mt19937 rng(7);
+        std::mt19937 rng(7 + unsigned(qEnvironmentVariableIntValue("BAND_NOISE")));      // another noise, as other systems have
         std::normal_distribution<float> g(0, float(kNoise));
         for (C &v : x) v = {g(rng), g(rng)};
     }

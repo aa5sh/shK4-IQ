@@ -714,7 +714,7 @@ QWidget *MainWindow::buildHeader()
     connect(m_replay, &QPushButton::clicked, this, &MainWindow::replay);
     connect(m_record, &QPushButton::clicked, this, &MainWindow::setRecording);
     connect(play, &QPushButton::clicked, this, &MainWindow::choosePlayback);
-    m_skim = toggle(tr("Skimmer"), tr("Find and decode the CW, RTTY, FT8 and FT4 in the span"));
+    m_skim = toggle(tr("Skimmer"), tr("Find and decode the CW, RTTY, PSK31, FT8 and FT4 in the span"));
     m_skimList = toggle(tr("List"), tr("Show or hide the skimmer's list. The skimmer goes on without it."));
     m_skimList->setChecked(true);
     m_skimList->hide();
@@ -742,7 +742,8 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // In groups, so that a small screen can have them on several lines.
     top->add(FlowLayout::group({m_record, play, m_replay, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_activityButton, m_mapButton, m_beaconButton, m_memoryButton, m_messageButton}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton}, 8), true);
+    top->add(FlowLayout::group({m_activityButton, m_mapButton, m_beaconButton, m_memoryButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
     m_topButtons = {{"list", m_skimList}, {"spots", spots}, {"heardBy", m_heardButton}, {"pileup", m_pileupButton}, {"findClear", m_clearButton},
                     {"activity", m_activityButton}, {"map", m_mapButton}, {"beacons", m_beaconButton}, {"memories", m_memoryButton}, {"messages", m_messageButton}};
@@ -1058,13 +1059,13 @@ void MainWindow::buildMenu()
 
 void MainWindow::showTopButtons()
 {
-    bool any = false;
+    QHash<QWidget *, bool> any;
     for (const TopButton &b : m_topButtons) {
         const bool on = b.shown && b.shown->isChecked();
         b.button->setVisible(on && (b.button != m_skimList || m_skim->isChecked()));
-        any |= on && b.button != m_skimList;
+        any[b.button->parentWidget()] |= on;
     }
-    m_heardButton->parentWidget()->setVisible(any);         // an empty group would leave a gap
+    for (auto *b : {m_heardButton, m_activityButton}) b->parentWidget()->setVisible(any.value(b->parentWidget()));     // an empty group would leave a gap
 }
 
 QWidget *MainWindow::buildPlaybackBar()

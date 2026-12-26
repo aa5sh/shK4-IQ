@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 
 namespace {
 constexpr int kRate = AudioChannel::kRate;
@@ -14,7 +15,7 @@ constexpr int kGrid = 2950;                     // between slices when searching
 constexpr double kRttyTone = 1500;              // Hz of audio, the middle of the pair
 constexpr double kPause = 6, kTrial = 10;       // s unseen before RTTY is let go, and to produce text
 constexpr double kPskTone = 1500, kPskTrial = 30;       // typed by hand, with pauses
-constexpr double kLookBack = 6;                 // s: RTTY and PSK31 are noticed up to this long after they start
+constexpr double kLookBack = 9;                 // s: RTTY and PSK31 are noticed up to this long after they start
 constexpr size_t kRun = 14;                     // characters
 constexpr qint64 kForget = 180000;              // ms a callsign stays listed
 qint64 period(bool ft4) { return ft4 ? 7500 : 15000; }
@@ -383,10 +384,15 @@ void DigitalSkimmer::listen(Psk &p, const IqFrame &f)
     for (const auto &[c, quality] : chars) {
         if (quality < .45f) continue;                           // noise, before or after the signal
         const bool blank = c == ' ' || c == '\r' || c == '\n';
-        if (blank && !p.steady && (p.text + s).trimmed().isEmpty()) continue;       // nothing said yet
-        p.last.push_back(blank || (c > ' ' && c < 127 && !strchr("$%&<>[\\]^`{|}~#*;\"", c)));
-        if (p.last.size() > kRun) p.last.pop_front();
-        if (std::count(p.last.begin(), p.last.end(), true) >= std::ptrdiff_t(kRun) - 1) p.steady = true;
+        const QString before = p.text + s;
+        if (blank && (before.isEmpty() || before.back().isSpace())) continue;
+        // What Morse and noise yield now and then is less clear, and has more punctuation.
+        if (!p.steady) {
+            p.last.push_back(blank || QChar(c).isLetterOrNumber() || (c && strchr(".,?/-=:'", c)) ? quality : 0);
+            if (p.last.size() > kRun) p.last.pop_front();
+            const auto clear = std::count_if(p.last.begin(), p.last.end(), [](float q) { return q > 0; });
+            p.steady = clear >= std::ptrdiff_t(kRun) - 1 && std::accumulate(p.last.begin(), p.last.end(), 0.f) > .62f * float(kRun);
+        }
         if (blank) s += ' ';
         else if (c > ' ' && c < 127) s += QLatin1Char(c);
         else if (c == '\b') p.text.chop(1);
