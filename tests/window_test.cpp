@@ -1,6 +1,11 @@
 #include "ui/MainWindow.h"
 #include "dsp/BandActivity.h"
+#include "net/Bands.h"
 #include "net/CatClient.h"
+#include "net/SpotCenter.h"
+#include "ui/MapPanel.h"
+#include "ui/WorldMap.h"
+#include <QSignalSpy>
 #include <random>
 #include "ui/SkimmerPanel.h"
 #include <QTableWidget>
@@ -38,7 +43,7 @@ private slots:
         {
             QSettings s(dir.filePath("small.ini"), QSettings::IniFormat);
             s.setValue("skimmerDecoder", "ggmorse");        // no download
-            s.setValue("topButtons", QStringList{"list", "spots", "heardBy", "pileup", "findClear", "activity", "beacons", "memories", "messages"});
+            s.setValue("topButtons", QStringList{"list", "spots", "heardBy", "pileup", "findClear", "activity", "map", "beacons", "memories", "messages"});
         }
         MainWindow w(dir.filePath("small.ini"));
         w.show();
@@ -552,6 +557,103 @@ private slots:
         const auto &kept = again.findChild<MemoryPanel *>()->memories();
         QCOMPARE(kept.size(), 1);
         QVERIFY((kept[0] == Memory{14044000, 3, 250, 550, "CW net"}));
+    }
+    void mapsTheSpots()
+    {
+        QTemporaryDir dir;
+        SpotCenter center;
+        SpotSettings settings;
+        settings.login = "AA5SH";
+        center.apply(settings);
+        MapPanel panel(&center);
+        auto *map = panel.findChild<WorldMap *>("worldMap");
+        auto *info = panel.findChild<QLabel *>("mapInfo");
+        auto *band = panel.findChild<QComboBox *>("mapBand");
+        auto *locator = panel.findChild<QLineEdit *>("mapLocator");
+        panel.resize(1000, 520);
+        panel.show();
+        QVERIFY2(info->text().contains("under Spots"), qPrintable(info->text()));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const auto spot = [&](const char *call, const char *by, double khz, const char *comment, bool machine = false) {
+            ClusterSpot s;
+            s.call = call;
+            s.spotter = by;
+            s.hz = qRound64(khz * 1000);
+            s.comment = comment;
+            s.skimmer = machine;
+            s.heardMs = now;
+            center.receive(s);
+        };
+        for (const char *c : {"DL1ABC", "DL2ABC", "G4XYZ", "F5XYZ", "EA8ABC", "OH2BH", "ZS6DN", "5Z4XY", "VU2ABC", "PY2XYZ", "W6XYZ", "VE3ABC"})
+            spot(c, "W3LPL", 14020 + c[1] % 20, "CW");
+        for (const char *c : {"JA1XYZ", "VK3ABC", "ZL2ABC", "KH6RS", "HL1ABC"}) spot(c, "K9LA", 21030 + c[1] % 20, "CW");
+        spot("AA5SH", "DL9GTB-#", 14030, "CW 18 dB 25 WPM CQ", true);
+        spot("AA5SH", "VK4CT-#", 14030, "CW 7 dB 25 WPM CQ", true);
+        band->setCurrentIndex(1);
+        band->setCurrentIndex(0);                           // drawn anew at once
+        QVERIFY2(info->text().contains("spots") && info->text().contains("2 stations hear you, the farthest VK4CT"), qPrintable(info->text()));
+        QVERIFY(panel.home() && std::abs(panel.home()->lon + 95) < .1);     // from the callsign
+        QTest::keyClicks(locator, "EM12");
+        QVERIFY(std::abs(panel.home()->lat - 32.5) < .01 && std::abs(panel.home()->lon + 97) < .01);
+        if (qEnvironmentVariableIsSet("GRAB_MAP")) QVERIFY(panel.grab().save(qEnvironmentVariable("GRAB_MAP")));
+
+        // Land and sea are where they should be: home is in the middle, and the Pacific is to its left.
+        const QImage picture = map->grab().toImage();
+        const auto land = [&](GeoPoint p) {
+            MapMark m;
+            m.at = p;
+            const QPointF at = map->place(m);
+            int n = 0;                                      // of 25 around it: lines may run through
+            for (int x = -2; x <= 2; ++x)
+                for (int y = -2; y <= 2; ++y) n += picture.pixelColor(((at + QPointF(3 * x, 3 * y)) * picture.devicePixelRatio()).toPoint()).red() > 21;
+            return n > 12;                                  // land is lighter, also by night
+        };
+        for (const GeoPoint &p : {GeoPoint{47, -105}, {-10, -60}, {22, 5}, {60, 100}, {-25, 125}, {48, 25}}) QVERIFY2(land(p), qPrintable(QString("%1 %2").arg(p.lat).arg(p.lon)));
+        for (const GeoPoint &p : {GeoPoint{40, -145}, {-40, -20}, {45, -40}, {-25, 80}, {10, -172}}) QVERIFY2(!land(p), qPrintable(QString("%1 %2").arg(p.lat).arg(p.lon)));
+
+        // A double-click on a spot tunes; stations in one country are apart, and stay where they are when zoomed.
+        QSignalSpy tuned(&panel, &MapPanel::tuneRequested);
+        const Countries countries;
+        const auto mark = [&](const char *call, double khz) {
+            MapMark m;
+            m.call = call;
+            m.hz = qRound64(khz * 1000);
+            m.at = *countries.where(call);
+            return map->place(m);
+        };
+        const QPointF one = mark("DL1ABC", 14020 + 'L' % 20), two = mark("DL2ABC", 14020 + 'L' % 20);
+        QVERIFY(QLineF(one, two).length() > 5);
+        QTest::mouseDClick(map, Qt::LeftButton, {}, mark("ZS6DN", 14020 + 'S' % 20).toPoint());
+        QCOMPARE(tuned.size(), 1);
+        QCOMPARE(tuned[0][0].toLongLong(), 14020000 + 'S' % 20 * 1000);
+        const QPointF germany = one;
+        for (int i = 0; i < 6; ++i) {
+            QWheelEvent e(germany, map->mapToGlobal(germany), {}, {0, 120}, Qt::NoButton, {}, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(map, &e);
+        }
+        QVERIFY2(QLineF(mark("DL1ABC", 14020 + 'L' % 20), germany).length() < 12, "zooms around the pointer");
+        if (qEnvironmentVariableIsSet("GRAB_MAP")) QVERIFY(panel.grab().save(qEnvironmentVariable("GRAB_MAP") + "2.png"));
+        QTest::mouseDClick(map, Qt::LeftButton, {}, {5, 5});    // on nothing: the whole world again
+        QVERIFY(QLineF(mark("DL1ABC", 14020 + 'L' % 20), germany).length() < 1 && tuned.size() == 1);
+
+        band->setCurrentIndex(band->findData(bandOf(21030000)));
+        QVERIFY2(info->text().contains("0 stations hear you"), qPrintable(info->text()));
+        band->setCurrentIndex(1);
+        QVERIFY(info->text().contains("outside the amateur bands"));
+        panel.setVfo(14030000);
+        QVERIFY(info->text().contains("2 stations hear you"));
+        {
+            QSettings s(dir.filePath("t.ini"), QSettings::IniFormat);
+            panel.save(s);
+            MapPanel again(&center);
+            again.load(s);
+            QCOMPARE(again.findChild<QLineEdit *>("mapLocator")->text(), "EM12");
+            QCOMPARE(again.findChild<QComboBox *>("mapBand")->currentIndex(), 1);
+        }
+        MainWindow w(dir.filePath("w.ini"));                // and it opens from the menu
+        w.show();
+        for (auto *a : w.findChildren<QAction *>()) if (a->text() == "Spot Map" && !a->shortcut().isEmpty()) a->trigger();
+        QVERIFY(w.findChild<QDockWidget *>("map")->isVisible());
     }
     void stepsThroughTheBeacons()
     {

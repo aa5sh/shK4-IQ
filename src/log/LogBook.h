@@ -30,6 +30,7 @@ public:
     void refreshCountries();                    // a newer country file, weekly
     Need need(const QString &call, qint64 hz, SpotMode mode) const;
     QString countryOf(const QString &call) const { return m_countries.name(m_countries.find(call)); }
+    std::optional<GeoPoint> whereIs(const QString &call) const { return m_countries.where(call); }
     bool isLoaded() const { return m_log && m_log->contacts > 0; }
     QString status() const { return m_status; }
     static QString suggestedFolder();           // where QLog keeps its log, if it does

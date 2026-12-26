@@ -65,7 +65,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Band activity over time (M):** the last hours of each band in a strip, to spot an opening that was missed
 - [x] **Beacon monitor (M):** follow the NCDXF beacons on their schedule, and show which parts of the world are heard on
       each band
-- [ ] **Spot map (M-L):** cluster spots and the stations that hear you on a world map, with the day and night line
+- [x] **Spot map (M-L):** cluster spots and the stations that hear you on a world map, with the day and night line
 
 ## 6. Sharing it
 

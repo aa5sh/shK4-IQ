@@ -123,6 +123,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_beaconPanel = new BeaconPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_beaconPanel);
     m_beaconPanel->hide();
+    m_map = new MapPanel(&m_spots, this);
+    addDockWidget(Qt::BottomDockWidgetArea, m_map);
+    m_map->hide();
     m_clearPanel = new ClearPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_clearPanel);
     m_clearPanel->hide();
@@ -289,6 +292,8 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     m_beaconTimer.setInterval(500);
     connect(&m_beaconTimer, &QTimer::timeout, this, &MainWindow::followBeacons);
+    connect(m_map, &MapPanel::closed, this, [this] { m_mapButton->setChecked(false); });
+    connect(m_map, &MapPanel::tuneRequested, this, [this](qint64 hz) { tune(m_activeVfo, hz); });
     connect(m_clearPanel, &ClearPanel::closed, this, [this] { m_clearButton->setChecked(false); });
     connect(m_clearPanel, &ClearPanel::tuneRequested, this, [this](qint64 hz) {
         const RadioState s = radio();
@@ -718,6 +723,7 @@ QWidget *MainWindow::buildHeader()
     m_memoryButton = toggle(tr("Memories"), tr("Frequencies to come back to, with their mode and filter"));
     m_clearButton = toggle(tr("Find clear"), tr("Where there is room to call CQ, in the mode of the chosen VFO"));
     m_activityButton = toggle(tr("Activity"), tr("When signals came up on the band over the last hours"));
+    m_mapButton = toggle(tr("Map"), tr("Spots and the stations that hear you on a map of the world"));
     m_beaconButton = toggle(tr("Beacons"), tr("Which parts of the world you hear, from the NCDXF beacons"));
     m_messageButton = toggle(tr("Messages"), tr("Send CW texts and the K4's voice messages. This transmits, once allowed there."));
     m_displayButton = new QPushButton(tr("Display"));
@@ -734,10 +740,10 @@ QWidget *MainWindow::buildHeader()
     top->add(FlowLayout::group({m_dot, m_status, m_connect, m_txLabel}, 8));
     // In groups, so that a small screen can have them on several lines.
     top->add(FlowLayout::group({m_record, play, m_replay, m_skim, m_skimList}, 8), true);
-    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_activityButton, m_beaconButton, m_memoryButton, m_messageButton}, 8), true);
+    top->add(FlowLayout::group({spots, m_heardButton, m_pileupButton, m_clearButton, m_activityButton, m_mapButton, m_beaconButton, m_memoryButton, m_messageButton}, 8), true);
     top->add(FlowLayout::group({m_displayButton, setup, controls}, 8), true);
     m_topButtons = {{"list", m_skimList}, {"spots", spots}, {"heardBy", m_heardButton}, {"pileup", m_pileupButton}, {"findClear", m_clearButton},
-                    {"activity", m_activityButton}, {"beacons", m_beaconButton}, {"memories", m_memoryButton}, {"messages", m_messageButton}};
+                    {"activity", m_activityButton}, {"map", m_mapButton}, {"beacons", m_beaconButton}, {"memories", m_memoryButton}, {"messages", m_messageButton}};
     topRow->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(topRow, &QWidget::customContextMenuRequested, this, [this, topRow](QPoint at) { m_topMenu->popup(topRow->mapToGlobal(at)); });
     column->addWidget(topRow);
@@ -855,6 +861,7 @@ QWidget *MainWindow::buildHeader()
     connect(m_heardButton, &QPushButton::toggled, m_heardBy, &QDockWidget::setVisible);
     connect(m_messageButton, &QPushButton::toggled, this, [this](bool on) { m_messages->setVisible(on); showMessages(); });
     connect(m_memoryButton, &QPushButton::toggled, m_memories, &QDockWidget::setVisible);
+    connect(m_mapButton, &QPushButton::toggled, m_map, &QDockWidget::setVisible);
     connect(m_beaconButton, &QPushButton::toggled, this, [this](bool on) {
         m_beaconPanel->setVisible(on);
         if (!on) stopStepping(true);
@@ -1015,6 +1022,7 @@ void MainWindow::buildMenu()
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     mirror(tr("Find Clear"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, m_clearButton);
     mirror(tr("Band Activity"), Qt::CTRL | Qt::SHIFT | Qt::Key_A, m_activityButton);
+    mirror(tr("Spot Map"), Qt::CTRL | Qt::SHIFT | Qt::Key_G, m_mapButton);
     mirror(tr("Beacons"), Qt::CTRL | Qt::SHIFT | Qt::Key_B, m_beaconButton);
     mirror(tr("Memories"), Qt::CTRL | Qt::SHIFT | Qt::Key_Y, m_memoryButton);
     menu->addAction(tr("Store in Memories"), QKeySequence(Qt::CTRL | Qt::Key_D), this, &MainWindow::storeMemory);
@@ -1028,7 +1036,7 @@ void MainWindow::buildMenu()
     mirror(tr("Keep VFO Centered"), Qt::CTRL | Qt::SHIFT | Qt::Key_V, m_center);
     menu->addSeparator();
     m_topMenu = menu->addMenu(tr("Buttons at the Top"));
-    const QString names[] = {tr("Skimmer List"), tr("Spots"), tr("Heard By"), tr("Pileup"), tr("Find Clear"), tr("Band Activity"), tr("Beacons"), tr("Memories"), tr("Messages")};
+    const QString names[] = {tr("Skimmer List"), tr("Spots"), tr("Heard By"), tr("Pileup"), tr("Find Clear"), tr("Band Activity"), tr("Spot Map"), tr("Beacons"), tr("Memories"), tr("Messages")};
     for (int i = 0; i < m_topButtons.size(); ++i) {
         m_topButtons[i].shown = m_topMenu->addAction(names[i]);
         m_topButtons[i].shown->setCheckable(true);
@@ -1474,6 +1482,7 @@ void MainWindow::changeEvent(QEvent *e)
 void MainWindow::selectVfo(int i)
 {
     m_activeVfo = i;
+    m_map->setVfo(radio().vfo[i].hz);
     for (int k = 0; k < 2; ++k) m_vfo[k]->setActive(k == i);
     const int band = bandOf(radio().vfo[i].hz);
     for (QAbstractButton *b : m_bands->buttons()) b->setChecked(m_bands->id(b) == band);
@@ -2093,6 +2102,8 @@ void MainWindow::loadSettings()
     m_activityButton->setChecked(s.value("activity", false).toBool());
     m_stepSeconds = s.value("beaconSeconds", 195).toInt();      // only the tests set it
     m_beaconButton->setChecked(s.value("beacons", false).toBool());
+    m_map->load(s);
+    m_mapButton->setChecked(s.value("map/shown", false).toBool());
     m_memories->load(s);
     m_memoryButton->setChecked(s.value("memoriesShown", false).toBool());
     labelSpots();
@@ -2171,6 +2182,8 @@ void MainWindow::saveSettings()
     s.setValue("findClear", m_clearButton->isChecked());
     s.setValue("activity", m_activityButton->isChecked());
     s.setValue("beacons", m_beaconButton->isChecked());
+    m_map->save(s);
+    s.setValue("map/shown", m_mapButton->isChecked());
     s.setValue("activityHours", m_activityPanel->hours());
     s.setValue("memoriesShown", m_memoryButton->isChecked());
     m_messages->save(s);

@@ -89,8 +89,8 @@ tune to it.
   until you press **Clear peaks**. It starts over when the span moves.
 - **Display** has the waterfall colors, FFT size, speed and levels.
 - **Buttons at the Top** in the Display menu chooses which buttons the top row has; right-clicking an empty part of the row
-  opens the same list. At first **List**, **Spots…**, **Heard by**, **Find clear**, **Activity**, **Beacons**, **Memories** and
-  **Messages** are left out. All of them are in the Display menu, with their shortcuts.
+  opens the same list. At first **List**, **Spots…**, **Heard by**, **Find clear**, **Activity**, **Map**, **Beacons**,
+  **Memories** and **Messages** are left out. All of them are in the Display menu, with their shortcuts.
 - **Full screen** (⌃⌘F, or the green button) leaves just the VFOs and the spectrum. **Controls** (⇧⌘C) brings the band
   buttons, audio strip and status bar back, or hides them in a window too.
 - **SUB** turns on the K4's sub receiver together with its panadapter, which K4-IQ needs to stream it. If SUB shows only
@@ -193,6 +193,21 @@ was in use, and the text beside the menus names the busiest time.
 - Levels are dB over the noise at that moment, so a quiet band and a noisy one compare fairly. Steady carriers and local
   noise with a tone count as signals too.
 - Recordings and replays are left out. The history is saved every few minutes and when the app closes.
+
+## Spot map
+
+**Spot Map** (⇧⌘G) in the Display menu puts the spots of the last half hour or so on a map of the world, with day and night.
+It takes them from the sources under **Spots…**, and its filter applies.
+
+- A dot is a spotted station, in the color of its band. A pink ring marks one that you need, if you have chosen a log.
+  Point at a dot for the details, with the distance and beam heading; double-click to tune the chosen VFO to it. The mode
+  stays as it is.
+- A diamond is a station that reported hearing you in the last hour, with the short path to it. That needs a Reverse
+  Beacon source.
+- The wheel zooms around the pointer and dragging moves the map. Double-click an empty place to see the whole world.
+- Type your grid **locator**, such as FN31, for exact paths and headings. Otherwise your place is guessed from your callsign.
+- Stations stand in the middle of their country, or of their call district in the US, Canada, Australia and Asiatic
+  Russia. The real place may be far from it, above all for US stations that have moved and kept their callsign.
 
 ## Beacons
 

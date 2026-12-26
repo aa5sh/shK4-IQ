@@ -12,6 +12,7 @@
 #include "ui/ClearPanel.h"
 #include "ui/ActivityPanel.h"
 #include "ui/BeaconPanel.h"
+#include "ui/MapPanel.h"
 #include "ui/MemoryPanel.h"
 #include "ui/PileupPanel.h"
 #include "ui/MessagePanel.h"
@@ -191,6 +192,8 @@ private:
     HeardByPanel *m_heardBy;
     PileupPanel *m_pileup;
     PileupTracker m_tracker;
+    MapPanel *m_map;
+    QPushButton *m_mapButton;
     BeaconMonitor *m_beacons;       // lives on m_worker
     BeaconPanel *m_beaconPanel;
     QPushButton *m_beaconButton;

@@ -1,3 +1,4 @@
+#include "log/Geo.h"
 #include "net/SpotCenter.h"
 #include "net/Bands.h"
 #include <QFile>
@@ -58,6 +59,41 @@ private slots:
         QFETCH(int, dxcc);
         QCOMPARE(c.find(QTest::currentDataTag()), dxcc);
         if (dxcc == 248) QCOMPARE(c.name(dxcc), "Italy");
+    }
+    void placesAndTheSun()
+    {
+        static const Countries c;
+        const auto close = [](std::optional<GeoPoint> p, double lat, double lon, double within) {
+            return p && std::abs(p->lat - lat) < within && std::abs(p->lon - lon) < within;
+        };
+        QVERIFY(close(c.where("DL1ABC"), 51, 10, 1));
+        QVERIFY(close(c.where("JA1XYZ-#"), 36.4, 138.4, 1));        // east is positive
+        QVERIFY(close(c.where("LU4AA"), -32.5, -62.1, 1));
+        QVERIFY(close(c.where("W6XYZ"), 36.5, -120, .1) && close(c.where("AA5SH"), 32.5, -95, .1));
+        QVERIFY(close(c.where("AA5SH/6"), 36.5, -120, .1) && close(c.where("VE3/AA5SH"), 45, -79.5, .1));
+        QVERIFY(close(c.where("VE7ABC"), 51, -121.5, .1) && close(c.where("VO1ABC"), 48.5, -56, .1) && close(c.where("VK6RBP"), -28.5, 120, .1));
+        QVERIFY(close(c.where("KH6RS"), 21, -157.5, 2) && close(c.where("M/AA5SH"), 52.8, -1.5, 1) && close(c.where("RR9O"), 56, 80, 1));
+        QVERIFY(!c.where("QQ1ABC") && !c.where("DL1ABC/MM") && !c.where(""));
+
+        QVERIFY(close(geo::fromLocator("FN31"), 41.5, -73, .001) && close(geo::fromLocator("fn31pr"), 41.729, -72.708, .001));
+        QVERIFY(close(geo::fromLocator("RE78"), -41.5, 175, .001));
+        QVERIFY(!geo::fromLocator("FN3") && !geo::fromLocator("ZZ99") && !geo::fromLocator("FN31p") && !geo::fromLocator(""));
+
+        // New York to London, and Sydney to Santiago across the date line
+        const GeoPoint ny{40.7, -74}, london{51.5, -.1}, sydney{-33.9, 151.2}, santiago{-33.4, -70.7};
+        QVERIFY(std::abs(geo::distanceKm(ny, london) - 5570) < 20 && std::abs(geo::bearing(ny, london) - 51.2) < .5);
+        QVERIFY(std::abs(geo::distanceKm(sydney, santiago) - 11340) < 40);
+        const auto path = geo::shortPath(ny, london, 10);
+        QVERIFY(path.size() == 11 && close(path.first(), ny.lat, ny.lon, 1e-6) && close(path.last(), london.lat, london.lon, 1e-6) && path[5].lat > 52);
+
+        // Overhead: the solstices and an equinox, and noon at Greenwich to the equation of time
+        const auto sun = [](const char *t) { return geo::sunAt(QDateTime::fromString(t, Qt::ISODate).toMSecsSinceEpoch()); };
+        QVERIFY(close(sun("2026-06-21T12:00:00Z"), 23.44, .45, .2));
+        QVERIFY(close(sun("2026-12-21T12:00:00Z"), -23.44, -.45, .3));
+        QVERIFY(close(sun("2026-03-20T14:46:00Z"), 0, -39.6, .3));
+        QVERIFY(close(sun("2026-11-03T00:00:00Z"), -14.9, 175.9, .4));      // the sun is 16 minutes ahead
+        // Sunset in New York on December 25, 2026 is at 21:33 UTC, with the sun .8 degrees down.
+        QVERIFY(std::abs(geo::sunHeight(ny, sun("2026-12-25T21:33:00Z")) + .8) < .5);
     }
     void logSaysWhatIsNeeded_data()
     {
