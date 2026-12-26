@@ -39,7 +39,8 @@ SkimmerPanel::SkimmerPanel(QWidget *parent) : QDockWidget(tr("Skimmer"), parent)
     m_cw = check(tr("CW"), true, tr("Decode Morse"));
     m_rtty = check(tr("RTTY"), true, tr("Decode RTTY: 45.45 baud with 170 Hz shift, anywhere in the span"));
     m_ft8 = check(tr("FT8, FT4"), true, tr("Decode FT8 every 15 seconds and FT4 every 7.5. This computer's clock must be right within a second."));
-    m_segments = check(tr("Usual places only"), true, tr("CW in the CW part of each band, and FT8 and FT4 at their standard frequencies.\n"
+    m_psk = check(tr("PSK31"), true, tr("Decode PSK31, also called BPSK31. With \"Usual places only\" around 14.070 and the like."));
+    m_segments = check(tr("Usual places only"), true, tr("CW in the CW part of each band, and FT8, FT4 and PSK31 at their standard frequencies.\n"
                                                          "Without this the whole span is searched, which takes much more of the processor."));
     m_cqOnly = check(tr("List only CQ"), false, tr("Leave stations that are not calling CQ out of the list"));
     m_status = new QLabel;
@@ -71,7 +72,7 @@ SkimmerPanel::SkimmerPanel(QWidget *parent) : QDockWidget(tr("Skimmer"), parent)
     column->setContentsMargins(8, 6, 8, 6);
     auto *row = new QWidget;
     auto *controls = new FlowLayout(row, 14);
-    for (QWidget *w : std::initializer_list<QWidget *>{m_cw, m_rtty, m_ft8, m_segments, m_cqOnly, m_decoder, m_limit}) controls->add(w);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_cw, m_rtty, m_ft8, m_psk, m_segments, m_cqOnly, m_decoder, m_limit}) controls->add(w);
     column->addWidget(row);
     column->addWidget(m_status);
     column->addWidget(m_table, 1);
@@ -95,7 +96,7 @@ SkimmerPanel::SkimmerPanel(QWidget *parent) : QDockWidget(tr("Skimmer"), parent)
     connect(m_digital, &DigitalSkimmer::spotsChanged, this, heard(1));
     connect(m_skimmer, &CwSkimmer::statusChanged, this, [this](const QString &t) { m_state[0] = t; showStatus(); });
     connect(m_digital, &DigitalSkimmer::statusChanged, this, [this](const QString &t) { m_state[1] = t; showStatus(); });
-    for (QCheckBox *c : {m_cw, m_rtty, m_ft8}) connect(c, &QCheckBox::toggled, this, &SkimmerPanel::apply);
+    for (QCheckBox *c : {m_cw, m_rtty, m_ft8, m_psk}) connect(c, &QCheckBox::toggled, this, &SkimmerPanel::apply);
     connect(m_cqOnly, &QCheckBox::toggled, this, &SkimmerPanel::refresh);
     connect(m_decoder, &QComboBox::currentIndexChanged, this, &SkimmerPanel::apply);
     connect(m_limit, &QSpinBox::valueChanged, this, &SkimmerPanel::apply);
@@ -126,6 +127,7 @@ void SkimmerPanel::load(const QSettings &s)
     m_segments->setChecked(s.value("skimmerSegments", true).toBool());
     m_cw->setChecked(s.value("skimmerCw", true).toBool());
     m_rtty->setChecked(s.value("skimmerRtty", true).toBool());
+    m_psk->setChecked(s.value("skimmerPsk", true).toBool());
     m_ft8->setChecked(s.value("skimmerFt8", true).toBool());
     m_cqOnly->setChecked(s.value("skimmerCqOnly", false).toBool());
 }
@@ -138,6 +140,7 @@ void SkimmerPanel::save(QSettings &s) const
     s.setValue("skimmerSegments", m_segments->isChecked());
     s.setValue("skimmerCw", m_cw->isChecked());
     s.setValue("skimmerRtty", m_rtty->isChecked());
+    s.setValue("skimmerPsk", m_psk->isChecked());
     s.setValue("skimmerFt8", m_ft8->isChecked());
     s.setValue("skimmerCqOnly", m_cqOnly->isChecked());
 }
@@ -175,6 +178,7 @@ void SkimmerPanel::apply()
     DigitalSettings d;
     d.ft8 = m_on && m_ft8->isChecked();
     d.rtty = m_on && m_rtty->isChecked();
+    d.psk = m_on && m_psk->isChecked();
     d.everywhere = !m_segments->isChecked();
     QMetaObject::invokeMethod(m_digital, [k = m_digital, d] { k->configure(d); });
     if (m_on) m_calls.ensure();

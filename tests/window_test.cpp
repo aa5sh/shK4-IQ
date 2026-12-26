@@ -217,12 +217,12 @@ private slots:
             panel->close();                             // the X on the panel
             QVERIFY(!panel->isVisible() && !list()->isChecked() && button(w, "Skimmer")->isChecked());
             const auto count = [&heard](SkimMode m) { return std::count_if(heard.begin(), heard.end(), [m](auto &s) { return s.mode == m && !s.call.isEmpty(); }); };
-            QTRY_VERIFY_WITH_TIMEOUT(count(SkimMode::Ft8) == 6 && count(SkimMode::Rtty) == 2, 45000);
+            QTRY_VERIFY_WITH_TIMEOUT(count(SkimMode::Ft8) == 6 && count(SkimMode::Rtty) == 2 && count(SkimMode::Psk31) == 2, 45000);
             QVERIFY(!panel->isVisible());
             list()->click();
             QVERIFY(panel->isVisible());
             auto *table = panel->findChild<QTableWidget *>();
-            QVERIFY(table->rowCount() >= 8);            // filled at once
+            QVERIFY(table->rowCount() >= 10);            // filled at once
             // RTTY where the K4's DATA mode would have it: the second VFO is on its mark.
             for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("MAIN + SUB") >= 0) c->setCurrentText("MAIN + SUB");
             auto *sub = w.findChild<DecodedLine *>("decodedSUB");
@@ -316,7 +316,7 @@ private slots:
         QTemporaryDir dir;
         {
             QSettings s(dir.filePath("m.ini"), QSettings::IniFormat);
-            for (const char *mode : {"skimmerCw", "skimmerRtty", "skimmerFt8", "skimmerList"}) s.setValue(mode, false);
+            for (const char *mode : {"skimmerCw", "skimmerRtty", "skimmerPsk", "skimmerFt8", "skimmerList"}) s.setValue(mode, false);
             s.setValue("messagesShown", true);
             s.setValue("messages/text1", "CQ TEST {CALL} {CALL} {CALL} {CALL}");
             s.setValue("messages/text2", "TU {MYCAL}");
@@ -859,7 +859,7 @@ private slots:
         QTemporaryDir dir;
         {
             QSettings s(dir.filePath("t.ini"), QSettings::IniFormat);
-            for (const char *mode : {"skimmerCw", "skimmerRtty", "skimmerFt8", "skimmerList"}) s.setValue(mode, false);     // what is heard comes from here
+            for (const char *mode : {"skimmerCw", "skimmerRtty", "skimmerPsk", "skimmerFt8", "skimmerList"}) s.setValue(mode, false);     // what is heard comes from here
         }
         MainWindow w(dir.filePath("t.ini"));
         w.show();

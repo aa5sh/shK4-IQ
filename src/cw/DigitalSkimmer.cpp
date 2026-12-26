@@ -5,6 +5,7 @@
 #include <QThread>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 constexpr int kRate = AudioChannel::kRate;
@@ -12,7 +13,8 @@ constexpr double kLow = 100, kHigh = 3100;      // Hz of audio searched above a 
 constexpr int kGrid = 2950;                     // between slices when searching everywhere
 constexpr double kRttyTone = 1500;              // Hz of audio, the middle of the pair
 constexpr double kPause = 6, kTrial = 10;       // s unseen before RTTY is let go, and to produce text
-constexpr double kLookBack = 5;                 // s: RTTY is noticed up to this long after it starts
+constexpr double kPskTone = 1500, kPskTrial = 30;       // typed by hand, with pauses
+constexpr double kLookBack = 6;                 // s: RTTY and PSK31 are noticed up to this long after they start
 constexpr size_t kRun = 14;                     // characters
 constexpr qint64 kForget = 180000;              // ms a callsign stays listed
 qint64 period(bool ft4) { return ft4 ? 7500 : 15000; }
@@ -88,6 +90,7 @@ void DigitalSkimmer::clear()
     m_slices.clear();
     m_stations.clear();
     m_rtty.clear();
+    m_psk.clear();
     for (Receiver &r : m_rx) r = Receiver();
 }
 
@@ -98,15 +101,18 @@ void DigitalSkimmer::configure(const DigitalSettings &s)
     if (s.ft8 != before.ft8 || s.everywhere != before.everywhere) m_slices.clear();
     if (!s.ft8) m_stations.clear();
     if (!s.rtty) m_rtty.clear();
+    if (!s.psk) m_psk.clear();
     if (s.rtty != before.rtty)
         for (Receiver &r : m_rx) r.finder.reset();
-    if (!s.ft8 && !s.rtty) clear();
+    if (s.psk != before.psk)
+        for (Receiver &r : m_rx) r.pskFinder.reset();
+    if (!s.ft8 && !s.rtty && !s.psk) clear();
     publish();
 }
 
 void DigitalSkimmer::process(const IqFramePtr &frame)
 {
-    if (!m_settings.ft8 && !m_settings.rtty) return;
+    if (!m_settings.ft8 && !m_settings.rtty && !m_settings.psk) return;
     const IqFrame &f = *frame;
     if (f.rate < 2 * kRate) return;
     Receiver &rx = m_rx[f.channel];
@@ -115,6 +121,7 @@ void DigitalSkimmer::process(const IqFramePtr &frame)
     if (f.rate != rx.rate) {
         std::erase_if(m_slices, [&f](const Slice &s) { return s.rx == f.channel; });
         for (Rtty &t : m_rtty) if (t.rx == f.channel) t.channel.reset();
+        for (Psk &p : m_psk) if (p.rx == f.channel) p.channel.reset();
         rx.recent.clear();
         rx.recentSeconds = 0;
     }
@@ -132,6 +139,13 @@ void DigitalSkimmer::process(const IqFramePtr &frame)
         std::vector<RttyCandidate> found;
         if (rx.finder.process(f, found)) match(f.channel, found);
         for (Rtty &t : m_rtty) if (t.rx == f.channel && t.active) listen(t, f);
+    }
+    if (m_settings.psk) {
+        std::vector<PskCandidate> found;
+        if (rx.pskFinder.process(f, m_settings.everywhere, found)) match(f.channel, found);
+        for (Psk &p : m_psk) if (p.rx == f.channel && p.active) listen(p, f);
+    }
+    if (m_settings.rtty || m_settings.psk) {
         rx.recent.push_back(frame);
         rx.recentSeconds += length;
         while (rx.recentSeconds > kLookBack) {
@@ -309,6 +323,79 @@ void DigitalSkimmer::listen(Rtty &t, const IqFrame &f)
     t.hz = t.start + better->demodulator.centerHz() - kRttyTone;
 }
 
+void DigitalSkimmer::match(int rx, const std::vector<PskCandidate> &found)
+{
+    Receiver &r = m_rx[rx];
+    const qint64 wall = QDateTime::currentMSecsSinceEpoch();
+    for (const PskCandidate &c : found) {
+        Psk *p = nullptr;
+        for (Psk &k : m_psk) if (std::abs(k.hz - c.hz) < (p ? std::abs(p->hz - c.hz) : 20)) p = &k;
+        if (p && p->rx != rx && p->active) continue;            // the other receiver has it
+        if (!p) {
+            if (m_psk.size() >= 60) break;
+            m_psk.push_back({});
+            p = &m_psk.back();
+            p->active = false;
+        }
+        if (!p->active) {                                       // new, or back again
+            p->active = true;
+            p->rx = rx;
+            p->hz = p->start = c.hz;
+            p->since = r.now;
+            p->channel.reset();
+            p->snrDb = c.snrDb;
+        } else if (!p->steady && std::abs(p->hz - c.hz) > 5) {   // the first look was off
+            p->hz = p->start = c.hz;
+            p->channel.reset();
+            p->last.clear();
+            p->text.clear();
+            p->calls = {};
+        }
+        p->snrDb = std::max(c.snrDb, p->snrDb - .3f);          // it looks weaker as it ends
+        p->lastSeen = r.now;
+        p->heardMs = wall;
+    }
+    for (Psk &p : m_psk)
+        if (p.rx == rx && r.now - p.lastSeen > kPause) p.active = false;
+    std::erase_if(m_psk, [&](const Psk &p) {
+        return p.rx == rx && ((!p.steady && (!p.active || r.now - p.since > kPskTrial)) || wall - p.heardMs > (p.calls.call().isEmpty() ? 15000 : kForget));
+    });
+}
+
+void DigitalSkimmer::listen(Psk &p, const IqFrame &f)
+{
+    if (std::abs(p.start - double(f.centerHz)) > f.rate * .48) {
+        p.active = false;
+        return;
+    }
+    std::vector<float> audio;
+    if (!p.channel) {
+        p.channel = std::make_unique<AudioChannel>(f.rate, kPskTone, 100);
+        p.demodulator = std::make_unique<Psk31Demodulator>(kPskTone);
+        for (const IqFramePtr &old : m_rx[p.rx].recent)
+            p.channel->process(old->samples.data(), old->samples.size(), p.start - double(old->centerHz), audio);
+    }
+    p.channel->process(f.samples.data(), f.samples.size(), p.start - double(f.centerHz), audio);
+    std::vector<Psk31Demodulator::Char> chars;
+    p.demodulator->process(audio, chars);
+    p.hz = p.start + p.demodulator->toneHz() - kPskTone;
+    QString s;
+    for (const auto &[c, quality] : chars) {
+        if (quality < .45f) continue;                           // noise, before or after the signal
+        const bool blank = c == ' ' || c == '\r' || c == '\n';
+        if (blank && !p.steady && (p.text + s).trimmed().isEmpty()) continue;       // nothing said yet
+        p.last.push_back(blank || (c > ' ' && c < 127 && !strchr("$%&<>[\\]^`{|}~#*;\"", c)));
+        if (p.last.size() > kRun) p.last.pop_front();
+        if (std::count(p.last.begin(), p.last.end(), true) >= std::ptrdiff_t(kRun) - 1) p.steady = true;
+        if (blank) s += ' ';
+        else if (c > ' ' && c < 127) s += QLatin1Char(c);
+        else if (c == '\b') p.text.chop(1);
+    }
+    for (const QChar c : s) if (!c.isSpace() || (!p.text.isEmpty() && !p.text.back().isSpace())) p.text += c;
+    p.text = p.text.right(200);
+    p.calls.feed(s);
+}
+
 void DigitalSkimmer::publish()
 {
     const qint64 utc = std::max(m_rx[0].utcMs, m_rx[1].utcMs), wall = QDateTime::currentMSecsSinceEpoch();
@@ -335,6 +422,19 @@ void DigitalSkimmer::publish()
         s.heardMs = t.heardMs;
         spots.push_back(s);
     }
+    for (const Psk &p : m_psk) {
+        if (!p.steady) continue;
+        SkimmerSpot s;
+        s.mode = SkimMode::Psk31;
+        s.hz = std::llround(p.hz);
+        s.call = p.calls.call();
+        s.cq = p.calls.callingCq();
+        s.text = p.text.trimmed();
+        s.active = p.active;
+        s.snrDb = int(std::lround(p.snrDb));
+        s.heardMs = p.heardMs;
+        spots.push_back(s);
+    }
     std::sort(spots.begin(), spots.end(), [](auto &a, auto &b) { return a.hz < b.hz; });
     emit spotsChanged(spots);
     QStringList status;
@@ -345,6 +445,7 @@ void DigitalSkimmer::publish()
         else status += count(false) && count(true) ? tr("FT8 and FT4") : count(true) ? tr("FT4") : tr("FT8");
     }
     if (m_settings.rtty) status += tr("RTTY");
+    if (m_settings.psk) status += tr("PSK31");
     QString text = status.join(", ");
     if (std::exchange(m_late, 0)) text += tr(". This computer cannot keep up with FT8");
     emit statusChanged(text);

@@ -166,6 +166,13 @@ def rtty_bits(text):
         yield 1, 1.5
 
 
+# The middle from center, amplitude, text
+PSK31 = ((-9100, .001, 'CQ CQ de AA5SH AA5SH k '), (-8400, .0003, 'W1AW de G4XYZ G4XYZ tnx fer call '))
+VARICODE = dict(zip(' ACGHQSWXYZ145acdefhklnrtx', (
+    '1 1111101 10101101 11111101 101010101 111011101 1101111 101011101 101110101 101111011 1010101101 10111101 101110111 '
+    '101011011 1011 101111 101101 11 111101 101011 10111111 11011 1111 10101 101 11011111').split()))
+
+
 def make_digital(channel, rate):
     """One FT8 period, to be played from its start. MAIN only; SUB has noise."""
     rng = random.Random(channel)
@@ -191,6 +198,18 @@ def make_digital(channel, rate):
             fsk(.5 * rate, amp, [(base + hz + 6.25 * int(t), .16) for t in tones])
         for hz, amp, text in RTTY:
             fsk(0, amp, [(hz - (0 if mark else 170), length / 45.45) for mark, length in list(rtty_bits(text)) * 12])
+        for hz, amp, text in PSK31:
+            bits = '0' * 12 + ''.join(VARICODE[c] + '00' for c in text) * 20
+            length, sign, i = rate / 31.25, amp, 0
+            z, turn = 1 + 0j, complex(math.cos(2 * math.pi * hz / rate), math.sin(2 * math.pi * hz / rate))
+            for b, bit in enumerate(bits):
+                while i < min(n, (b + 1) * length):
+                    v = z * (sign if bit == '1' else sign * math.cos(math.pi * (i / length - b)))
+                    out[2 * i] += v.real
+                    out[2 * i + 1] += v.imag
+                    z *= turn
+                    i += 1
+                sign = sign if bit == '1' else -sign
     return out
 
 
@@ -407,7 +426,7 @@ if __name__ == '__main__':
     p.add_argument('--pulses', action='store_true', help='add power-line impulse noise')
     p.add_argument('--cw', action='store_true', help='a CW band with Morse stations; use --rate 48000, it starts slowly')
     p.add_argument('--diversity', action='store_true', help='SUB hears the same as MAIN, on the same frequency')
-    p.add_argument('--digital', action='store_true', help='FT8 on 14.074 and RTTY on 14.089; use --rate 48000')
+    p.add_argument('--digital', action='store_true', help='PSK31 on 14.071, FT8 on 14.074 and RTTY on 14.089; use --rate 48000')
     p.add_argument('--beacons', action='store_true', help='the NCDXF beacons, by the clock; use --rate 48000')
     p.add_argument('--receivers', type=int, default=2, choices=(1, 2))
     args = p.parse_args()

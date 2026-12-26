@@ -8,7 +8,7 @@ A Mac and Windows panadapter, receiver and skimmer for the Elecraft K4. It takes
 - **See the band:** spectrum and waterfall for both receivers, in S units, with clicks that land exactly on a signal
 - **Hear it better:** four noise reduction methods, two noise blankers, automatic and manual notches, a CW peak filter
 - **Run the radio:** tuning, bands, mode, filter, A/B, split, RIT and XIT, kept in sync with the K4's own controls
-- **Find stations:** a skimmer that decodes the CW, RTTY, FT8 and FT4 in the span, DX clusters, Parks on the Air, alerts, a
+- **Find stations:** a skimmer that decodes the CW, RTTY, PSK31, FT8 and FT4 in the span, DX clusters, Parks on the Air, alerts, a
   feed for your logger, and a list of who hears you
 - **Record the whole span** and play it back later, tuning around as if it were live
 
@@ -299,21 +299,21 @@ the time, frequency and mode. It takes about 12 MB a minute. The volume and **Mu
 
 ## Skimmer
 
-Click **Skimmer** to find and decode the CW, RTTY, FT8 and FT4 in both receivers' spans. Callsigns appear above their
+Click **Skimmer** to find and decode the CW, RTTY, PSK31, FT8 and FT4 in both receivers' spans. Callsigns appear above their
 signals on the spectrum, and a list shows frequency, mode, speed, signal-to-noise ratio (in 500 Hz, for FT8 and FT4 in
 2500 Hz) and the latest text.
 
 - **Skimmer List** (⇧⌘L) in the Display menu hides the list, as does closing it, and brings it back. The skimmer goes on
   without it: names on the spectrum, spots for your logger and alerts all still work.
-- **CW**, **RTTY** and **FT8, FT4** choose what to decode, and **List only CQ** leaves the rest out of the list.
-- **Usual places only** looks for CW in the CW part of each band, and for FT8 and FT4 at their standard frequencies.
-  Without it the whole span is searched, which also finds FT8 on unusual frequencies but takes more of the processor:
+- **CW**, **RTTY**, **FT8, FT4** and **PSK31** choose what to decode, and **List only CQ** leaves the rest out of the list.
+- **Usual places only** looks for CW in the CW part of each band, and for FT8, FT4 and PSK31 at their standard frequencies.
+  Without it the whole span is searched, which also finds FT8 and PSK31 on unusual frequencies but takes more of the processor:
   for FT8 in 192 kHz, about half a core more on an M4.
 
 - **Cyan** calls are in the [Super Check Partial](https://www.supercheckpartial.com) database, so the copy is very
   likely right, or came by FT8 or FT4, which check themselves. **Amber** calls only look like callsigns. Many real stations are not in the database.
 - Double-click a name or a row to tune there. With **Sync K4** off, one click listens there in the right mode.
-- **The text of the station you are tuned to** runs in a line under the spectrum, in CW and RTTY, with its callsign and speed. With
+- **The text of the station you are tuned to** runs in a line under the spectrum, in CW, RTTY and PSK31, with its callsign and speed. With
   **MAIN + SUB** there is one for each. That station is decoded even when the limit is reached.
 - **DeepCW** is a neural decoder that copies down to about the noise level in a CW filter. In our simulation 40
   stations took about 2.5 cores of an M4. **ggmorse** took 0.3 but needs better signals.
@@ -323,6 +323,9 @@ signals on the spectrum, and a list shows frequency, mode, speed, signal-to-nois
   14.074. This computer's clock must be right within a second.
 - **RTTY** is found anywhere in the span, with the usual 45.45 baud and 170 Hz shift, either way up. The frequency shown
   is that of the mark, as on the K4.
+- **PSK31** is found around its usual frequencies, such as 14.070 to 14.074, in the BPSK31 form nearly everybody uses. In
+  our simulation calls were read down to 3 dB below the noise in a CW filter. The frequency shown is the middle of the
+  signal, as on the K4 in **PSK D**; in **DATA A** set the dial about 1.5 kHz lower to hear it.
 
 The DeepCW model (15 MB, checked by SHA-256) and the callsign database (renewed weekly) download on first use. DeepCW
 needs ONNX Runtime when building: `brew install onnxruntime`.
@@ -356,7 +359,7 @@ to `localhost:7300`. Only programs on the same computer can connect.
 - **Repeats:** spots from people are passed on once, even when several clusters carry them. Machine spots are thinned to
   one per station and frequency every 10 minutes, because the Reverse Beacon Network reports each one many times.
 - **Commands and spots you send from the logger** go to the first connected cluster in the list that takes them.
-- **Only cyan calls** applies to the skimmer: of CW and RTTY it sends just the calls in Super Check Partial, which keeps
+- **Only cyan calls** applies to the skimmer: of CW, RTTY and PSK31 it sends just the calls in Super Check Partial, which keeps
   out most wrong copies. To send no FT8, turn off *Digital* under **Filter**. Turn it off for park activators, who are often not listed.
 - **Recent spots:** on connecting, the app sends `sh/dx/100` to each DX cluster to fetch the spots from before. You can
   change the command, or empty it. These are for the spectrum and the alerts, and are not sent to the logger.

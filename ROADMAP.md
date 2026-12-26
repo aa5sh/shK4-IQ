@@ -58,7 +58,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Decoded text for the station being listened to (S)**, in a line under the spectrum
 - [x] **RTTY and FT8 decoding across the span (L)**, with FT4, and a skimmer that runs with its list hidden
 - [x] **Pileup helper (M):** whom a CW station in split answers, where they were, and where to call next
-- [ ] **PSK31 decoding (M)** in the skimmer, beside RTTY and FT8
+- [x] **PSK31 decoding (M)** in the skimmer, beside RTTY and FT8
 
 ## 5. Propagation
 
@@ -80,6 +80,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 
 - Band activity over an evening: that an opening stands out, and local noise does not hide it
 - The beacon monitor on real beacons, and stepping through the bands and back
+- PSK31 on real signals
 - The pileup helper on a real pileup
 - The squelch on weak voices and in a crowded band
 - WNB on real impulse noise

@@ -54,7 +54,7 @@ private:
     std::function<QString(const SkimmerSpot &)> m_need;
     QComboBox *m_decoder;
     QSpinBox *m_limit;
-    QCheckBox *m_cw, *m_rtty, *m_ft8, *m_segments, *m_cqOnly;
+    QCheckBox *m_cw, *m_rtty, *m_ft8, *m_psk, *m_segments, *m_cqOnly;
     QLabel *m_status;
     QTableWidget *m_table;
 };

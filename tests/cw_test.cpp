@@ -125,6 +125,28 @@ std::vector<std::pair<double, double>> rtty(double mark, double space, const std
     return l;
 }
 
+// BPSK31: `drift` in Hz per second. A one is no reversal, and characters are two zeros apart.
+void addPsk31(Band &band, double start, double hz, double amplitude, const std::string &text, double drift = 0)
+{
+    std::string bits(40, '0');
+    for (char c : text) bits += std::string(varicode::of(c)) + "00";
+    bits += std::string(24, '1');
+    const double symbol = 1 / 31.25;
+    int sign = 1;
+    double phase = 0;
+    size_t i = size_t(start * band.kRate);
+    for (size_t b = 0; b < bits.size(); ++b) {
+        const int next = bits[b] == '0' ? -sign : sign;
+        for (; i < size_t((start + double(b + 1) * symbol) * band.kRate) && i < band.x.size(); ++i) {
+            const double t = double(i) / band.kRate - start, into = t / symbol - double(b);
+            const double a = next == sign ? sign : sign * std::cos(kTwoPi / 2 * into);
+            band.x[i] += std::polar(float(amplitude), float(phase)) * float(a);
+            phase = std::remainder(phase + kTwoPi * (hz + drift * t) / band.kRate, kTwoPi);
+        }
+        sign = next;
+    }
+}
+
 QList<SkimmerSpot> skimDigital(const Band &band, const DigitalSettings &settings, double startsAt = 0)
 {
     DigitalSkimmer s;
@@ -466,6 +488,83 @@ private slots:
         }
         QVERIFY2(std::abs(spots[0].hz - (Band::kCenter - 20000)) <= 20, qPrintable(QString::number(spots[0].hz)));    // the mark
         QVERIFY2(std::abs(spots[1].hz - (Band::kCenter + 10000)) <= 20, qPrintable(QString::number(spots[1].hz)));
+    }
+    void decodesPsk31()
+    {
+        const std::string text = "CQ CQ CQ de AA5SH AA5SH AA5SH pse k\rThe quick brown fox, 599 599 in Texas? CQ de AA5SH AA5SH k";
+        Band band(32);                                      // 14.040 in the middle
+        addPsk31(band, 1, 30700, band.amplitude(15), text);
+        addPsk31(band, 2.3, 31500.4, band.amplitude(2), text);
+        addPsk31(band, 1.7, 31562, band.amplitude(12), text);           // 62 Hz beside it
+        addPsk31(band, 1.1, 32300, band.amplitude(10), text, .1);       // drifts
+        // Things that are not PSK31: Morse, a carrier, FT8, RTTY
+        addTone(band.x, band.kRate, 31000, band.amplitude(20), keying("CQ CQ DE W1AW W1AW K CQ CQ DE W1AW W1AW K", 25, 30, .5));
+        addTone(band.x, band.kRate, 33000, band.amplitude(20), {{0, 32}});
+        addFsk(band, 2, band.amplitude(10), ft8(33200, "3140652000000001061111312405044532463140652754626617437434710577532125313140652"));
+        addFsk(band, 1, band.amplitude(10), rtty(29500, 29330, "CQ TEST AA5SH AA5SH CQ  CQ TEST AA5SH AA5SH CQ  "));
+        const auto spots = skimDigital(band, {.psk = true});
+        for (const auto &s : spots) qInfo("%lld %s %d dB: %s", s.hz, qPrintable(s.call), s.snrDb, qPrintable(s.text));
+        QCOMPARE(spots.size(), 4);
+        const double hz[] = {30700, 31500.4, 31562, 32300}, snr[] = {15, 2, 12, 10};
+        for (int i = 0; i < 4; ++i) {
+            QVERIFY(spots[i].mode == SkimMode::Psk31 && spots[i].modeName() == "PSK31" && !spots[i].slotted());
+            QCOMPARE(spots[i].call, "AA5SH");
+            QVERIFY(spots[i].cq);
+            QVERIFY2(std::abs(double(spots[i].hz - Band::kCenter) - hz[i]) <= (i == 3 ? 4 : 1), qPrintable(QString::number(spots[i].hz)));
+            QVERIFY2(std::abs(spots[i].snrDb - snr[i]) <= (i == 1 ? 6 : 3), qPrintable(QString::number(spots[i].snrDb)));
+            if (i != 1) QVERIFY2(spots[i].text.contains("CQ CQ CQ de AA5SH AA5SH AA5SH pse k The quick brown fox, 599 599 in Texas? CQ de AA5SH AA5SH k"), qPrintable(spots[i].text));
+        }
+        QVERIFY(skimDigital(band, {.rtty = true}).size() == 1);
+        Band away(20, 48000);                               // not where PSK31 usually is
+        addPsk31(away, 1, 5000, away.amplitude(10), text);
+        QVERIFY(skimDigital(away, {.psk = true}).isEmpty());
+        QCOMPARE(skimDigital(away, {.psk = true, .everywhere = true}).size(), 1);
+    }
+    void tellsStrongPsk31FromItsShadows()
+    {
+        const std::string text = "CQ CQ CQ de AA5SH AA5SH AA5SH pse k The quick brown fox jumps over the lazy dog";
+        Band band(30, 48000);
+        addPsk31(band, 1, -9000, band.amplitude(45), text);
+        addPsk31(band, 1, 3000, band.amplitude(30), text);
+        addPsk31(band, 1.4, 3075, band.amplitude(8), text);
+        addPsk31(band, 1, 9000, band.amplitude(12), std::string(100, ' '));        // says nothing
+        const auto spots = skimDigital(band, {.psk = true, .everywhere = true});
+        for (const auto &s : spots) qInfo("%lld %s %d dB: %s", s.hz, qPrintable(s.call), s.snrDb, qPrintable(s.text));
+        QCOMPARE(spots.size(), 3);
+        for (const auto &s : spots) QCOMPARE(s.call, "AA5SH");
+        QVERIFY2(std::abs(spots[0].snrDb - 45) <= 3 && std::abs(spots[2].snrDb - 8) <= 4, qPrintable(QString::number(spots[2].snrDb)));
+    }
+    void pskSweep()
+    {
+        if (!qEnvironmentVariableIsSet("PSK_SWEEP")) QSKIP("set PSK_SWEEP=1 to measure");
+        const std::string text = "CQ CQ CQ de AA5SH AA5SH AA5SH pse k The quick brown fox jumps over the lazy dog";
+        for (double snr : {6., 3., 1., 0., -1., -2., -3., -4., -5.}) {
+            Band band(30, 48000);
+            for (int i = 0; i < 10; ++i) addPsk31(band, 1 + i * .13, -18000 + i * 3601.3, band.amplitude(snr), text);
+            int named = 0, letters = 0;
+            const auto spots = skimDigital(band, {.psk = true, .everywhere = true});
+            for (const auto &s : spots) {
+                named += s.call == "AA5SH";
+                const QString want = "The quick brown fox jumps over the lazy dog";
+                for (const QString &w : want.split(' ')) letters += s.text.contains(w);
+            }
+            qInfo("%+.0f dB: %d of 10 found, %d named, %d of 90 words", snr, int(spots.size()), named, letters);
+        }
+    }
+    void findsNoPsk31WhereThereIsNone()
+    {
+        // Only noise, and a band full of other things
+        for (int rate : {48000, 192000}) {
+            Band band(60, rate);
+            for (int i = 0; i < 12; ++i) addTone(band.x, band.kRate, -20000 + i * 900, band.amplitude(10 + i), keying("CQ CQ DE W1AW W1AW K TEST W1AW", 18 + 2 * i, 60, .5));
+            for (int i = 0; i < 4; ++i)
+                addFsk(band, 1 + 15 * i, band.amplitude(15), ft8(5000 + i * 60, "3140652000000001061111312405044532463140652754626617437434710577532125313140652"));
+            QElapsedTimer t;
+            t.start();
+            const auto spots = skimDigital(band, {.psk = true, .everywhere = true});
+            qInfo("%d kHz: %.1f %% of a core", rate / 1000, double(t.elapsed()) / 600);
+            QVERIFY2(spots.isEmpty(), qPrintable(spots.isEmpty() ? QString() : spots[0].text));
+        }
     }
     void decodesFromTheStartAfterAPause()
     {

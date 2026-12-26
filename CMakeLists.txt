@@ -123,8 +123,9 @@ add_library(k4core STATIC
   src/cw/RttyFinder.cpp src/cw/RttyFinder.h src/cw/DigitalSkimmer.cpp src/cw/DigitalSkimmer.h
   src/cw/CallTracker.cpp src/cw/CallTracker.h src/cw/CwSkimmer.cpp src/cw/CwSkimmer.h
   src/cw/PileupTracker.cpp src/cw/PileupTracker.h
+  src/cw/Psk31.cpp src/cw/Psk31.h src/cw/PskFinder.cpp src/cw/PskFinder.h
   src/cw/SuperCheckPartial.cpp src/cw/SuperCheckPartial.h)
-set_source_files_properties(src/cw/SkimChannel.cpp src/cw/AudioChannel.cpp src/cw/RttyFinder.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast,-O3;-ffast-math>")
+set_source_files_properties(src/cw/SkimChannel.cpp src/cw/AudioChannel.cpp src/cw/RttyFinder.cpp src/cw/Psk31.cpp src/cw/PskFinder.cpp PROPERTIES COMPILE_OPTIONS "$<IF:$<BOOL:${MSVC}>,/fp:fast,-O3;-ffast-math>")
 target_include_directories(k4core PUBLIC src)
 target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVATE Qt6::Sql rnnoise ggmorse shdigital)
 if(TARGET deepcw)

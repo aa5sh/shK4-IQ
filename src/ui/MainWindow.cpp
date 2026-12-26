@@ -31,6 +31,8 @@
 #endif
 
 namespace {
+// Of RTTY's mark or PSK31's middle over the dial, as sound
+int dataPitch(SkimMode m) { return m == SkimMode::Rtty ? 1585 : m == SkimMode::Psk31 ? 1500 : 0; }
 const QColor kColors[2] = {QColor(84, 226, 200), QColor(255, 186, 96)};
 
 QSlider *slider(int low, int high, int value, const QString &tip)
@@ -317,8 +319,8 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(&m_spots, &SpotCenter::reportsChanged, this, count);
     connect(m_heardBy, &HeardByPanel::aged, this, count);
     connect(m_skimmer, &SkimmerPanel::closed, this, [this] { m_skimList->setChecked(false); });
-    // RTTY tuned by its mark on the K4 is out of the passband of the app's own DATA mode, which is USB.
-    const auto ownHz = [](const SkimmerSpot &s) { return s.mode == SkimMode::Rtty ? s.hz - 1585 : s.tuneHz(); };
+    // RTTY tuned by its mark, or PSK31 by its middle, is out of the passband of the app's own DATA mode, which is USB.
+    const auto ownHz = [](const SkimmerSpot &s) { return s.tuneHz() - dataPitch(s.mode); };
     connect(m_skimmer, &SkimmerPanel::tuneRequested, this, [this](const SkimmerSpot &s) {
         if (m_playing) return;                              // the click before did it
         if (const int i = receiverFor(s.tuneHz()); i >= 0) tune(i, s.tuneHz());
@@ -1843,14 +1845,14 @@ void MainWindow::showDecoded()
         qint64 distance = std::clamp(width / 2, 50, 250) + 1;
         if (here && data) distance = 101;
         for (const SkimmerSpot &s : m_heard) {
-            if (!here || s.text.isEmpty() || s.mode != (cw ? SkimMode::Cw : SkimMode::Rtty)) continue;
-            // The K4 shows the mark of RTTY; as sound it is 1.5 kHz or so up.
-            const qint64 off = std::min(std::abs(s.hz - hz), cw ? qint64(1000000) : std::abs(s.hz - 1585 - hz));
+            if (!here || s.text.isEmpty() || (s.mode == SkimMode::Cw) != cw || s.slotted()) continue;
+            // The K4 shows the mark of RTTY and the middle of PSK31; as sound they are 1.5 kHz or so up.
+            const qint64 off = std::min(std::abs(s.hz - hz), cw ? qint64(1000000) : std::abs(s.hz - dataPitch(s.mode) - hz));
             if (off >= distance) continue;
             distance = off;
             best = s;
         }
-        // Most of what is on DATA is not RTTY, so there the line waits for some.
+        // Most of what is on DATA is neither RTTY nor PSK31, so there the line waits for some.
         m_decoded[i]->setVisible(here && (cw || best));
         if (!here) continue;
         m_decoded[i]->show(best, best ? SkimmerPanel::color(*best) : QColor());
