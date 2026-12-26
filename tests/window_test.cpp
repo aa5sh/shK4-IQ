@@ -697,10 +697,16 @@ private slots:
 
         // Too narrow for all of them: one button with the same menus.
         VfoPanel small("A  MAIN", Qt::green);
-        small.resize(300, 112);
+        small.setFont(a.font());
+        QFont chip = small.font();
+        chip.setPixelSize(11);                              // as wide as that one needs, in whatever font there is
+        small.resize(int(small.digitRect(0).right() + QFontMetricsF(chip).horizontalAdvance("Radio ▾")) + 40, 112);
         small.setState(s.vfo[0], true);
         small.setRadio(s, 0, true);
-        QVERIFY(tidy(small) && !small.settingRect(S::All).isEmpty() && small.settingRect(S::Preamp).isEmpty());
+        const bool good = tidy(small);
+        const QRectF one = small.settingRect(S::All);
+        QVERIFY2(good && !one.isEmpty() && small.settingRect(S::Preamp).isEmpty(),
+                 qPrintable(QString("%1 wide, digits to %2, button %3 to %4").arg(small.width()).arg(small.digitRect(0).right()).arg(one.left()).arg(one.right())));
         if (qEnvironmentVariableIsSet("GRAB_RADIO")) QVERIFY(small.grab().save(qEnvironmentVariable("GRAB_RADIO") + "2.png"));
 
         // Nothing changes while it transmits.
