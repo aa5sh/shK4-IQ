@@ -1,4 +1,5 @@
 #include "ui/SpotDialog.h"
+#include <QLabel>
 #include <QTabWidget>
 #include <QCheckBox>
 #include <QLineEdit>
@@ -443,6 +444,19 @@ private slots:
         QCOMPARE(saved.size(), 1);
         QCOMPARE(center.settings().login, "AA5SH");
         QCOMPARE(center.settings().nodes, v.nodes);
+        // Nothing is asked of or sent to PSK Reporter unless it is ticked.
+        QVERIFY(!center.settings().pskReporter && !center.settings().shareHeard && !center.pskReporter().sharing());
+        center.pskReporter().setServers(QUrl("http://127.0.0.1:1/"), "127.0.0.1", 9);
+        for (auto *c : d.findChildren<QCheckBox *>()) if (c->text().contains("Publish")) c->click();
+        button("Save and connect")->click();
+        QVERIFY(center.settings().shareHeard && !center.pskReporter().sharing());       // no locator yet
+        center.setLocator("EM12");
+        QVERIFY(center.pskReporter().sharing());
+        QTest::qWait(50);
+        int whole = 0;
+        for (auto *l : d.findChildren<QLabel *>()) whole += l->text().startsWith("On, sends") && l->width() >= l->sizeHint().width();
+        QCOMPARE(whole, 1);                 // its status is not cut off
+        if (qEnvironmentVariableIsSet("GRAB_SHARE")) QVERIFY(d.grab().save(qEnvironmentVariable("GRAB_SHARE")));
         // Windows takes some seconds to report a refused connection.
         QTRY_VERIFY_WITH_TIMEOUT(center.nodeStatus("Local").contains("trying again"), 20000);
         QCOMPARE(center.nodeStatus("Other"), QString());

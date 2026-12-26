@@ -390,8 +390,15 @@ to `localhost:7300`. Only programs on the same computer can connect.
   with the prefixes of your area shows what can be heard near you.
 - **Heard by** in the main window lists the Reverse Beacon stations and people that reported *your* callsign in the last
   hour, with signal strength, speed and country, and the best report from each continent. Call CQ and send your callsign
-  twice; reports take a few seconds. It needs a Reverse Beacon source ticked here (CW, or FT8 for that) and ignores the
-  filter. To compare antennas, press **Start over** after switching and call again.
+  twice; reports take a few seconds. It needs a Reverse Beacon source (CW, or FT8 for that) or PSK Reporter ticked here and
+  ignores the filter. To compare antennas, press **Start over** after switching and call again.
+- **Who hears me, from PSK Reporter** adds the stations that reported you to [PSK Reporter](https://pskreporter.info),
+  mostly in FT8, FT4 and PSK31, to **Heard by** and the map, where they are at the locator they gave. The app asks every
+  5 minutes, as the site wishes, so give it some minutes after calling. The site learns which callsign is asked about.
+- **Publish what my skimmer hears on PSK Reporter** is off unless you tick it. It sends the stations your skimmer hears,
+  with frequency, mode, time and strength, every 5 minutes. **Anyone can see them there with your callsign and the locator
+  you entered on the map**; without a locator nothing is sent. Each station is reported once an hour and band. In CW, RTTY
+  and PSK31 only those calling CQ whose call is in Super Check Partial are sent, and nothing from recordings.
 - **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there.
   While the app is in the background macOS shows a notification with the same offer. That needs a signed app and your
   permission. On Windows, click the notification to bring the app up.

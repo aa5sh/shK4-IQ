@@ -296,6 +296,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_beaconTimer.setInterval(500);
     connect(&m_beaconTimer, &QTimer::timeout, this, &MainWindow::followBeacons);
     connect(m_map, &MapPanel::closed, this, [this] { m_mapButton->setChecked(false); });
+    connect(m_map, &MapPanel::locatorChanged, &m_spots, &SpotCenter::setLocator);
     connect(m_map, &MapPanel::tuneRequested, this, [this](qint64 hz) { tune(m_activeVfo, hz); });
     connect(m_clearPanel, &ClearPanel::closed, this, [this] { m_clearButton->setChecked(false); });
     connect(m_clearPanel, &ClearPanel::tuneRequested, this, [this](qint64 hz) {

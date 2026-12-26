@@ -40,6 +40,12 @@ bool OwnReports::add(const ClusterSpot &s, qint64 now)
     if (m_call.isEmpty() || !SpotFilter::matches({m_call}, s.call)) return false;
     OwnReport r = read(s);
     if (!s.history) r.heardMs = now;
+    return add(r, now);
+}
+
+bool OwnReports::add(OwnReport r, qint64 now)
+{
+    if (m_call.isEmpty()) return false;
     if (r.heardMs < m_since || now - r.heardMs > kKeepMs) return false;
     m_reports.removeIf([now](auto i) { return now - i->heardMs > kKeepMs; });
     OwnReport &old = m_reports[r.spotter + ' ' + QString::number(r.band) + ' ' + r.mode];

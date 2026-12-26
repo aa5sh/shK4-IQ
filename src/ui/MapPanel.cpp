@@ -59,6 +59,8 @@ MapPanel::MapPanel(SpotCenter *center, QWidget *parent) : QDockWidget(tr("Spot m
         m_locator->setStyleSheet(t.isEmpty() || geo::fromLocator(t) ? QString() : "color:#ff6b6b");
         refresh();
     });
+    connect(m_locator, &QLineEdit::editingFinished, this, [this] { emit locatorChanged(m_locator->text());
+    });
     connect(m_map, &WorldMap::tuneRequested, this, &MapPanel::tuneRequested);
     connect(center, &SpotCenter::reportsChanged, this, &MapPanel::refresh);
     m_timer.setInterval(5000);
@@ -137,7 +139,8 @@ void MapPanel::refresh()
     if (m_heard->isChecked())
         for (const OwnReport &r : m_center->ownReports()) {
             if (band != AllBands && r.band != band) continue;
-            const auto at = placeOf(r.spotter);
+            const auto given = geo::fromLocator(r.locator);
+            const auto at = given ? given : placeOf(r.spotter);
             if (!at) { ++nowhere; continue; }
             const QString rest = r.snrDb ? tr("hears you with %1 dB").arg(*r.snrDb) : tr("hears you");
             marks << MapMark{*at, r.band, 0, true, false, r.spotter, describe(r.spotter, r.hz, *at, rest, r.heardMs)};
@@ -147,10 +150,10 @@ void MapPanel::refresh()
     m_map->show(marks, from, now);
 
     const SpotSettings &s = m_center->settings();
-    const bool sources = s.pota || std::any_of(s.nodes.begin(), s.nodes.end(), [](const ClusterNode &n) { return n.on; });
+    const bool sources = s.pota || s.pskReporter || std::any_of(s.nodes.begin(), s.nodes.end(), [](const ClusterNode &n) { return n.on; });
     QString text;
     if (band == VfoBand) text = tr("The VFO is outside the amateur bands.");
-    else if (!sources && marks.isEmpty()) text = tr("Turn on a DX cluster, the Reverse Beacon Network or pota.app under Spots… to fill the map.");
+    else if (!sources && marks.isEmpty()) text = tr("Turn on a DX cluster, the Reverse Beacon Network, PSK Reporter or pota.app under Spots… to fill the map.");
     else {
         QStringList l;
         if (m_spots->isChecked()) l << (spots == 1 ? tr("1 spot") : tr("%1 spots").arg(spots));
@@ -165,6 +168,7 @@ void MapPanel::refresh()
 void MapPanel::load(QSettings &s)
 {
     m_locator->setText(s.value("map/locator").toString());
+    emit locatorChanged(m_locator->text());
     m_band->setCurrentIndex(std::max(0, m_band->findData(s.value("map/band", int(AllBands)))));
     m_spots->setChecked(s.value("map/spots", true).toBool());
     m_heard->setChecked(s.value("map/heard", true).toBool());

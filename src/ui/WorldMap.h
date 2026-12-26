@@ -18,6 +18,7 @@ class WorldMap : public QWidget {
 public:
     explicit WorldMap(QWidget *parent = nullptr);
     void show(const QList<MapMark> &marks, std::optional<GeoPoint> home, qint64 utcMs);
+    const QList<MapMark> &marks() const { return m_marks; }
     using QWidget::show;
     static QColor bandColor(int band);
     QPointF place(const MapMark &m) const;      // of a mark shown, apart from others in the same spot

@@ -15,6 +15,10 @@ SpotCenter::SpotCenter(QObject *parent) : QObject(parent)
     connect(&m_pota, &PotaClient::spotReceived, this, &SpotCenter::receive);
     connect(&m_pota, &PotaClient::statusChanged, this, &SpotCenter::statusChanged);
     connect(&m_log, &LogBook::changed, this, &SpotCenter::statusChanged);
+    connect(&m_psk, &PskReporter::statusChanged, this, &SpotCenter::statusChanged);
+    connect(&m_psk, &PskReporter::reported, this, [this](const OwnReport &r) {
+        if (m_own.add(r, QDateTime::currentMSecsSinceEpoch())) emit reportsChanged();
+    });
 }
 
 SpotCenter::~SpotCenter()
@@ -56,6 +60,9 @@ void SpotCenter::apply(const SpotSettings &s)
         }
     }
     m_log.setFile(s.logFile, s.confirmedOnly);
+    m_psk.setCall(s.login);
+    m_psk.setAsking(s.pskReporter);
+    m_psk.setSharing(s.shareHeard, m_locator);
     if (s.pota) {
         m_pota.start();
     } else {
@@ -64,8 +71,15 @@ void SpotCenter::apply(const SpotSettings &s)
     emit statusChanged();
 }
 
+void SpotCenter::setLocator(const QString &locator)
+{
+    m_locator = locator;
+    m_psk.setSharing(m_settings.shareHeard, locator);
+}
+
 void SpotCenter::offer(const QList<SkimmerSpot> &spots)
 {
+    m_psk.offer(spots, QDateTime::currentMSecsSinceEpoch());
     // Only stations calling CQ: the rest are in a contact, and may be the other half of it.
     QList<SkimmerSpot> l = spots;
     l.removeIf([this](const SkimmerSpot &s) {

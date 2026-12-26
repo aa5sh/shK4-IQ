@@ -23,6 +23,7 @@ public:
     std::optional<GeoPoint> home() const;       // from the locator, or else about where the callsign says
 signals:
     void tuneRequested(qint64 hz);
+    void locatorChanged(const QString &locator);
     void closed();                              // by the user
 protected:
     void closeEvent(QCloseEvent *e) override;

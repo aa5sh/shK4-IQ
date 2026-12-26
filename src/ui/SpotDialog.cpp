@@ -76,6 +76,13 @@ SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m
     auto *remove = new QPushButton(tr("Remove"));
     m_pota = new QCheckBox(tr("Parks on the Air activators (pota.app)"));
     m_potaStatus = new QLabel;
+    m_psk = new QCheckBox(tr("Who hears me, from PSK Reporter: FT8, FT4, PSK31 and more"));
+    m_psk->setToolTip(tr("Asks pskreporter.info for reports of your callsign every 5 minutes, for the map and Heard by"));
+    m_pskStatus = new QLabel;
+    m_share = new QCheckBox(tr("Publish what my skimmer hears on PSK Reporter"));
+    m_share->setToolTip(tr("Sends the stations the skimmer hears to pskreporter.info, where anyone can see them\n"
+                           "with your callsign and the locator you entered on the Map. Nothing is sent from recordings."));
+    m_shareStatus = new QLabel;
     m_onSpectrum = new QCheckBox(tr("Show these spots on the spectrum too"));
     m_ask = new QLineEdit;
     m_ask->setPlaceholderText(tr("nothing"));
@@ -100,6 +107,13 @@ SpotDialog::SpotDialog(SpotCenter *center, QWidget *parent) : QDialog(parent), m
     i->addLayout(top);
     i->addWidget(m_nodes, 1);
     i->addLayout(pota);
+    for (const auto &[box, status] : {std::pair(m_psk, m_pskStatus), std::pair(m_share, m_shareStatus)}) {
+        auto *line = new QHBoxLayout;
+        line->addWidget(box);
+        line->addStretch();
+        line->addWidget(status);
+        i->addLayout(line);
+    }
     i->addWidget(m_onSpectrum);
     auto *times = new QHBoxLayout;
     times->addWidget(new QLabel(tr("On connecting, ask for")));
@@ -258,6 +272,8 @@ void SpotDialog::fill(const SpotSettings &v)
     m_listedOnly->setChecked(v.listedOnly);
     m_login->setText(v.login);
     m_pota->setChecked(v.pota);
+    m_psk->setChecked(v.pskReporter);
+    m_share->setChecked(v.shareHeard);
     m_onSpectrum->setChecked(v.onSpectrum);
     const auto tick = [](const QList<QCheckBox *> &boxes, int off) {
         for (int i = 0; i < boxes.size(); ++i) boxes[i]->setChecked(!(off >> i & 1));
@@ -294,6 +310,8 @@ void SpotDialog::accepted()
     v.listedOnly = m_listedOnly->isChecked();
     v.login = m_login->text().trimmed().toUpper();
     v.pota = m_pota->isChecked();
+    v.pskReporter = m_psk->isChecked();
+    v.shareHeard = m_share->isChecked();
     v.onSpectrum = m_onSpectrum->isChecked();
     const auto off = [](const QList<QCheckBox *> &boxes) {
         int bits = 0;
@@ -319,6 +337,7 @@ void SpotDialog::accepted()
     v.alertSound = m_sound->isChecked();
     v.notify = m_notify->isChecked();
     QString problem;
+    if ((v.pskReporter || v.shareHeard) && !CallTracker::looksLikeCall(v.login.section('-', 0, 0))) problem = tr("PSK Reporter needs your callsign");
     if (!v.logFile.isEmpty() && !QFileInfo::exists(v.logFile)) problem = tr("There is no log file %1").arg(QFileInfo(v.logFile).fileName());
     for (int r = 0; r < m_nodes->rowCount(); ++r) {
         const auto text = [&](int c) { return m_nodes->item(r, c)->text().trimmed(); };
@@ -339,6 +358,8 @@ void SpotDialog::showStatus()
 {
     m_serverStatus->setText(m_center->serverStatus());
     m_potaStatus->setText(m_center->potaStatus());
+    m_pskStatus->setText(m_center->pskReporter().askStatus());
+    m_shareStatus->setText(m_center->pskReporter().shareStatus());
     m_logStatus->setText(m_center->log().status());
     m_counts->setText(tr("Since the app opened: %1 reports let through, %2 left out").arg(m_center->passed()).arg(m_center->heldBack()));
     for (int r = 0; r < m_nodes->rowCount(); ++r)
@@ -353,6 +374,8 @@ SpotSettings SpotDialog::load(const QSettings &s)
     v.listedOnly = s.value("spotListedOnly", true).toBool();
     v.login = s.value("spotLogin").toString();
     v.pota = s.value("spotPota", false).toBool();
+    v.pskReporter = s.value("spotPskReporter", false).toBool();
+    v.shareHeard = s.value("spotShareHeard", false).toBool();
     v.onSpectrum = s.value("spotOnSpectrum", false).toBool();
     v.filter.bandsOff = s.value("spotBandsOff").toInt();
     v.filter.modesOff = s.value("spotModesOff").toInt();
@@ -386,6 +409,8 @@ void SpotDialog::save(QSettings &s, const SpotSettings &v)
     s.setValue("spotListedOnly", v.listedOnly);
     s.setValue("spotLogin", v.login);
     s.setValue("spotPota", v.pota);
+    s.setValue("spotPskReporter", v.pskReporter);
+    s.setValue("spotShareHeard", v.shareHeard);
     s.setValue("spotOnSpectrum", v.onSpectrum);
     s.setValue("spotBandsOff", v.filter.bandsOff);
     s.setValue("spotModesOff", v.filter.modesOff);

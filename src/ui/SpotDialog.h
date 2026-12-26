@@ -29,7 +29,7 @@ private:
     void addRow(const ClusterNode &n);
     void showStatus();
     SpotCenter *m_center;
-    QCheckBox *m_serve, *m_listedOnly, *m_pota, *m_onSpectrum;
+    QCheckBox *m_serve, *m_listedOnly, *m_pota, *m_psk, *m_share, *m_onSpectrum;
     QSpinBox *m_port, *m_keep;
     QLineEdit *m_ask, *m_logFile;
     QCheckBox *m_confirmed, *m_newCountries, *m_newBands, *m_newModes, *m_neededOnly;
@@ -37,7 +37,7 @@ private:
     QLabel *m_logStatus;
     QLineEdit *m_login;
     QTableWidget *m_nodes;
-    QLabel *m_serverStatus, *m_potaStatus, *m_problem;
+    QLabel *m_serverStatus, *m_potaStatus, *m_pskStatus, *m_shareStatus, *m_problem;
     QList<QCheckBox *> m_bands, m_modes, m_continents;      // ticked = let through
     QLineEdit *m_calls, *m_spotters, *m_onlySpotters, *m_wanted;
     QCheckBox *m_sound, *m_notify;

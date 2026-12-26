@@ -522,6 +522,188 @@ private slots:
         s.heardMs = now - 60000;
         QVERIFY(!r.add(s, now));                            // from before starting over
     }
+    void asksPskReporterWhoHears()
+    {
+        const QByteArray xml = R"(<?xml version="1.0"?>
+<receptionReports >
+  <lastSequenceNumber value="76348039727"/>
+  <receptionReport receiverCallsign="DL9ABC" receiverLocator="JO62qm" senderCallsign="AA5SH" senderLocator="EM12" frequency="14075123" flowStartSeconds="%1" mode="FT8" isSender="1" sNR="-12" />
+  <receptionReport receiverCallsign="VK3XYZ" receiverLocator="?" senderCallsign="AA5SH/4" frequency="14071200" flowStartSeconds="%1" mode="PSK31" />
+  <receptionReport receiverCallsign="K1ABC" receiverLocator="FN42" senderCallsign="N1DQ" frequency="14075123" flowStartSeconds="%1" mode="FT8" sNR="3" />
+  <receptionReport receiverCallsign="" senderCallsign="AA5SH" frequency="14075123" flowStartSeconds="%1" />
+</receptionReports>)";
+        const QByteArray answer = QByteArray(xml).replace("%1", QByteArray::number(QDateTime::currentSecsSinceEpoch() - 90));
+        QVERIFY(PskReporter::parse("<html>Too many queries", "AA5SH").isEmpty());
+        QTcpServer web;
+        QVERIFY(web.listen(QHostAddress::LocalHost));
+        QList<QByteArray> asked;
+        connect(&web, &QTcpServer::newConnection, this, [&] {
+            auto *s = web.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, this, [&, s] {
+                asked << s->readAll();
+                s->write("HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nConnection: close\r\nContent-Length: " + QByteArray::number(answer.size()) + "\r\n\r\n" + answer);
+                s->disconnectFromHost();
+            });
+        });
+        SpotCenter center;
+        center.pskReporter().setServers(QUrl(QString("http://127.0.0.1:%1/query").arg(web.serverPort())), "127.0.0.1", 9);
+        SpotSettings v;
+        v.login = "AA5SH-2";
+        center.apply(v);
+        QTest::qWait(200);
+        QVERIFY(asked.isEmpty());                           // not unless it is turned on
+        v.pskReporter = true;
+        center.apply(v);
+        QTRY_COMPARE(center.ownReports().size(), 2);
+        QVERIFY2(asked[0].contains("senderCallsign=AA5SH&") && !asked[0].contains("lastseqno"), asked[0]);
+        const OwnReport r = center.ownReports()[0];
+        QVERIFY(r.spotter == "DL9ABC" && r.snrDb == -12 && r.mode == "FT8" && r.locator == "JO62qm" && r.hz == 14075123 && r.band == 5);
+        QVERIFY(center.ownReports()[1].locator.isEmpty() && !center.ownReports()[1].snrDb);
+        QVERIFY(center.pskReporter().askStatus().startsWith("Connected"));
+        // Neither saving again nor turning it off and on asks sooner than allowed.
+        center.apply(v);
+        v.pskReporter = false;
+        center.apply(v);
+        v.pskReporter = true;
+        center.apply(v);
+        QTest::qWait(300);
+        QCOMPARE(asked.size(), 1);
+    }
+    void sharesOnlyWhenToldTo()
+    {
+        // Reads a datagram by the formats it carries. First the example on pskreporter.info itself.
+        struct Record { QMap<int, QByteArray> f; };
+        struct Packet { quint32 time = 0, sequence = 0, session = 0; QList<Record> receivers, senders; bool ok = false, formats = false; };
+        QMap<int, QList<std::pair<int, int>>> known;         // as the server remembers them
+        const auto read = [&known](const QByteArray &d) {
+            Packet p;
+            const auto n = [&d](qsizetype at, int size) { quint64 v = 0; for (int i = 0; i < size; ++i) v = v << 8 | quint8(d[at + i]); return v; };
+            if (d.size() < 16 || n(0, 2) != 10 || n(2, 2) != quint64(d.size()) || d.size() % 4) return p;
+            p.time = quint32(n(4, 4)), p.sequence = quint32(n(8, 4)), p.session = quint32(n(12, 4));
+            for (qsizetype at = 16; at < d.size();) {
+                const int id = int(n(at, 2)), size = int(n(at + 2, 2));
+                const qsizetype end = at + size;
+                if (size < 4 || end > d.size()) return p;
+                qsizetype i = at + 4;
+                if (id == 2 || id == 3) {
+                    p.formats = true;
+                    const int name = int(n(i, 2)), fields = int(n(i + 2, 2));
+                    i += id == 3 ? 6 : 4;
+                    known[name].clear();
+                    for (int k = 0; k < fields; ++k) {
+                        const int field = int(n(i, 2)), length = int(n(i + 2, 2));
+                        i += 4;
+                        if (field & 0x8000) { if (n(i, 4) != 30351) return p; i += 4; }
+                        known[name] << std::pair(field & 0x7fff, length);
+                    }
+                } else {
+                    if (!known.contains(id)) return p;
+                    while (end - i >= 4) {
+                        Record r;
+                        for (const auto &[field, length] : known[id]) {
+                            const int l = length == 0xffff ? int(n(i++, 1)) : length;
+                            r.f[field] = d.mid(i, l);
+                            i += l;
+                        }
+                        if (i > end) return p;
+                        (r.f.contains(2) ? p.receivers : p.senders) << r;
+                    }
+                }
+                at = end;
+            }
+            p.ok = true;
+            return p;
+        };
+        const auto number = [](const QByteArray &b) { quint64 v = 0; for (char c : b) v = v << 8 | quint8(c); return v; };
+        const QByteArray receiver = QByteArray::fromHex("99920020 044E3144510646 4E343268 6E0D486F 6D656272 65772076 352E3600 00");
+        const QByteArray example = QByteArray::fromHex("000A00AC 47953272 00000001 00000000 00030024 99920003 0001 8002FFFF0000768F 8004FFFF0000768F 8008FFFF0000768F 0000"
+            "0002002C 99930005 8001FFFF0000768F 800500040000768F 800AFFFF0000768F 800B00010000768F 00960004") + receiver
+            + QByteArray::fromHex("9993002C 044E314451 00D6B327 0350534B 01 47953254 064B42314D4258 00D6B4CB 0350534B 01 47953268 0000");
+        const Packet e = read(example);
+        QVERIFY(e.ok && e.senders.size() == 2 && e.senders[1].f[1] == "KB1MBX" && number(e.senders[0].f[5]) == 14070567);
+        known.clear();
+        const QByteArray mine = PskReporter::packet("N1DQ", "FN42hn", "Homebrew v5.6", {{"KB1MBX", "FT8", 14070987, 1200960104000, -7}}, 1200960114, 4, 77, true);
+        QVERIFY(mine.contains(receiver) && mine.mid(16, 36) == example.mid(16, 36));
+        const Packet m = read(mine);
+        QVERIFY(m.ok && m.formats && m.time == 1200960114 && m.sequence == 4 && m.session == 77 && m.senders.size() == 1);
+        QVERIFY(qint8(m.senders[0].f[6][0]) == -7 && number(m.senders[0].f[150]) == 1200960104 && m.senders[0].f[10] == "FT8" && m.senders[0].f[11] == QByteArray(1, 1));
+
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress::LocalHost));
+        SpotCenter center;
+        PskReporter &psk = center.pskReporter();
+        psk.setServers(QUrl(), "127.0.0.1", server.localPort());
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const auto heard = [&](const char *call, SkimMode mode, qint64 hz, bool cq, bool sure) {
+            SkimmerSpot s;
+            s.call = call; s.mode = mode; s.hz = hz; s.cq = cq; s.known = sure; s.active = true; s.snrDb = 9; s.heardMs = now - 2000;
+            if (s.slotted()) s.slotMs = now / 15000 * 15000 - 15000;
+            return s;
+        };
+        const QList<SkimmerSpot> spots{heard("DL1ABC", SkimMode::Ft8, 14075500, false, false), heard("W1AW", SkimMode::Cw, 14030100, true, true),
+                                       heard("K1ZZ", SkimMode::Cw, 14031000, false, true),         // in a contact: which of the two?
+                                       heard("K1XX", SkimMode::Rtty, 14085000, true, false),       // perhaps misread
+                                       heard("AA5SH", SkimMode::Ft8, 14075000, true, true)};       // oneself
+        SpotSettings v;
+        v.login = "AA5SH-1";
+        center.setLocator("em12kx");
+        center.apply(v);
+        center.offer(spots);
+        psk.sendNow(now);
+        v.shareHeard = true;
+        center.setLocator("nowhere");
+        center.apply(v);
+        center.offer(spots);
+        psk.sendNow(now);
+        QVERIFY(psk.shareStatus().contains("locator"));
+        QTest::qWait(200);
+        QVERIFY(!server.hasPendingDatagrams());             // off, or without a locator
+
+        center.setLocator("em12kx");
+        center.offer(spots);
+        QTest::qWait(100);
+        QVERIFY(!server.hasPendingDatagrams());             // gathered first
+        known.clear();
+        const auto next = [&] {
+            if (!QTest::qWaitFor([&] { return server.hasPendingDatagrams(); }, 3000)) return Packet();
+            QByteArray d(server.pendingDatagramSize(), 0);
+            server.readDatagram(d.data(), d.size());
+            return read(d);
+        };
+        psk.sendNow(now);
+        const Packet p = next();
+        QVERIFY(p.ok && p.formats && p.receivers.size() == 1 && p.senders.size() == 2 && p.sequence == 0);
+        QVERIFY(p.receivers[0].f[2] == "AA5SH" && p.receivers[0].f[4] == "EM12KX");
+        for (const Record &r : p.senders) {
+            const bool ft8 = r.f[10] == "FT8";
+            QCOMPARE(r.f[1], ft8 ? "DL1ABC" : "W1AW");
+            QCOMPARE(number(r.f[150]), quint64((ft8 ? now / 15000 * 15000 - 15000 : now - 2000) / 1000));      // when it began
+        }
+        // The same stations again: not within the hour. On another band: yes.
+        center.offer(spots);
+        psk.sendNow(now);
+        QTest::qWait(100);
+        QVERIFY(!server.hasPendingDatagrams());
+        QList<SkimmerSpot> many{heard("W1AW", SkimMode::Cw, 7030100, true, true)};
+        for (int i = 0; i < 99; ++i) many << heard(qPrintable(QString("DL%1XYZ").arg(i, 2, 10, QChar('0'))), SkimMode::Ft8, 7075000 + i, false, false);
+        center.offer(many);
+        psk.sendNow(now);
+        int got = 0;
+        bool formats = false;
+        for (int i = 0; i < 3; ++i) {
+            const Packet q = next();
+            QVERIFY(q.ok && q.sequence == quint32(2 + got) && q.session == p.session);
+            got += int(q.senders.size());
+            formats = q.formats;
+        }
+        QVERIFY(got == 100 && !formats);                    // the formats are in the first three
+        v.shareHeard = false;
+        center.offer({heard("ZL2ABC", SkimMode::Ft8, 14075500, true, false)});
+        center.apply(v);
+        psk.sendNow(now);
+        QTest::qWait(100);
+        QVERIFY(!server.hasPendingDatagrams());
+    }
     void readsParkActivators()
     {
         const QByteArray json = R"([

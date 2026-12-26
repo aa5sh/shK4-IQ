@@ -7,6 +7,7 @@
 struct OwnReport {
     QString spotter;            // without the marks machines add
     QString mode, comment;
+    QString locator;            // empty if not said
     qint64 hz = 0, heardMs = 0;
     std::optional<int> snrDb;
     int wpm = 0;                // 0 = not said
@@ -19,6 +20,7 @@ public:
     static constexpr qint64 kKeepMs = 60 * 60000;
     void setCall(const QString &login);             // such as AA5SH or AA5SH-2; another one starts over
     const QString &call() const { return m_call; }
+    bool add(OwnReport r, qint64 now);              // one that is known to be about this station
     bool add(const ClusterSpot &s, qint64 now);     // false if it is about someone else, or no news
     void clear(qint64 now);                         // and take no reports from before now
     QList<OwnReport> list(qint64 now) const;        // strongest first; those without a level last

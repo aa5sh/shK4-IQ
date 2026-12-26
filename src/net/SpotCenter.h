@@ -3,6 +3,7 @@
 #include "net/ClusterClient.h"
 #include "net/OwnReports.h"
 #include "net/PotaClient.h"
+#include "net/PskReporter.h"
 #include "net/SpotFilter.h"
 #include "net/SpotServer.h"
 #include <QHash>
@@ -18,6 +19,8 @@ struct SpotSettings {
     QString ask = "sh/dx/100";  // for the spots from before, on connecting to a cluster
     int keepMinutes = 30;
     bool pota = false;
+    bool pskReporter = false;   // ask it who hears the station
+    bool shareHeard = false;    // publish what the skimmer hears there, with the callsign and locator
     bool onSpectrum = false;
     SpotFilter filter;          // for the logger, the spectrum and the alerts
     QStringList wanted;         // calls, prefixes and parks to be told about, wildcards as in the filter
@@ -51,6 +54,8 @@ public:
     QString serverStatus() const;
     QString nodeStatus(const QString &name) const;
     QString potaStatus() const { return m_pota.status(); }
+    PskReporter &pskReporter() { return m_psk; }
+    void setLocator(const QString &locator);
     // Heard in the last keepMinutes, newest first, one for each call and frequency.
     QList<ClusterSpot> recent() const;
     static QList<ClusterNode> suggestedNodes();
@@ -81,6 +86,8 @@ private:
     SpotServer m_server;
     std::vector<std::unique_ptr<ClusterClient>> m_clients;
     PotaClient m_pota;
+    PskReporter m_psk;
+    QString m_locator;
     LogBook m_log;
     OwnReports m_own;
     QHash<QByteArray, qint64> m_seen;           // when each was passed on, to drop repeats

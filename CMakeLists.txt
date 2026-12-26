@@ -101,7 +101,7 @@ add_library(k4core STATIC
   src/net/CatClient.cpp src/net/CatClient.h
   src/net/IqRecording.cpp src/net/IqRecording.h
   src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
-  src/net/OwnReports.cpp src/net/OwnReports.h src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h src/net/BandPlan.h
+  src/net/PskReporter.cpp src/net/PskReporter.h src/net/OwnReports.cpp src/net/OwnReports.h src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h src/net/BandPlan.h
   src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
   src/log/Geo.cpp src/log/Geo.h src/log/Countries.cpp src/log/Countries.h src/log/LogBook.cpp src/log/LogBook.h
   src/dsp/Fft.h
@@ -190,6 +190,7 @@ add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/ui/VfoPanel.cpp src/ui/VfoPanel.h src/ui/FlowLayout.h
   ${NOTIFIER} ${DEEPFILTER_RESOURCE})
 target_link_libraries(shK4-IQ PRIVATE k4core Qt6::Gui Qt6::Widgets)
+target_compile_definitions(shK4-IQ PRIVATE APP_VERSION="${PROJECT_VERSION}")
 if(NOT APPLE)
   qt_add_resources(shK4-IQ "icon" PREFIX "/" BASE assets FILES assets/shK4-IQ.png)
 endif()

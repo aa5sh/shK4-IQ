@@ -81,12 +81,15 @@ void HeardByPanel::showEvent(QShowEvent *e)
 QString HeardByPanel::hint() const
 {
     const SpotSettings &s = m_center->settings();
-    if (s.login.isEmpty()) return tr("Enter your callsign under Spots… and tick a Reverse Beacon source there.");
+    if (s.login.isEmpty()) return tr("Enter your callsign under Spots… and tick PSK Reporter or a Reverse Beacon source there.");
     for (const ClusterNode &n : s.nodes)
         if (n.on && n.address.contains("reversebeacon"))
             return tr("Nobody has reported %1 in the last hour. Call CQ and send your callsign twice; reports take a few seconds. %2: %3.")
                 .arg(m_center->ownCall().toHtmlEscaped(), n.name.toHtmlEscaped(), m_center->nodeStatus(n.name).toHtmlEscaped());
-    return tr("Tick a Reverse Beacon source under Spots… to see who hears you.");
+    if (s.pskReporter)
+        return tr("Nobody has reported %1 in the last hour. PSK Reporter has FT8, FT4, PSK31 and more, and is asked every 5 minutes. %2.")
+            .arg(m_center->ownCall().toHtmlEscaped(), m_center->pskReporter().askStatus().toHtmlEscaped());
+    return tr("Tick PSK Reporter or a Reverse Beacon source under Spots… to see who hears you.");
 }
 
 void HeardByPanel::refresh()

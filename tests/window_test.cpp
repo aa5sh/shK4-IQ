@@ -678,8 +678,20 @@ private slots:
         band->setCurrentIndex(1);
         band->setCurrentIndex(0);                           // drawn anew at once
         QVERIFY2(info->text().contains("spots") && info->text().contains("2 stations hear you, the farthest VK4CT"), qPrintable(info->text()));
+        // PSK Reporter says where its stations are: this German call is in Spain.
+        OwnReport psk;
+        psk.spotter = "DL5XYZ"; psk.locator = "IM76"; psk.mode = "FT8"; psk.hz = 14075000; psk.band = 5; psk.heardMs = now; psk.snrDb = -11;
+        emit center.pskReporter().reported(psk);
+        QVERIFY2(info->text().contains("3 stations hear you"), qPrintable(info->text()));
+        const auto shown = map->marks();
+        const auto at = std::find_if(shown.begin(), shown.end(), [](const MapMark &m) { return m.call == "DL5XYZ"; });
+        QVERIFY(at != shown.end() && std::abs(at->at.lat - 36.5) < .1 && std::abs(at->at.lon + 5) < .1);
         QVERIFY(panel.home() && std::abs(panel.home()->lon + 95) < .1);     // from the callsign
+        QSignalSpy moved(&panel, &MapPanel::locatorChanged);
         QTest::keyClicks(locator, "EM12");
+        QVERIFY(moved.isEmpty());
+        QTest::keyClick(locator, Qt::Key_Return);
+        QCOMPARE(moved.value(0).value(0).toString(), "EM12");
         QVERIFY(std::abs(panel.home()->lat - 32.5) < .01 && std::abs(panel.home()->lon + 97) < .01);
         if (qEnvironmentVariableIsSet("GRAB_MAP")) QVERIFY(panel.grab().save(qEnvironmentVariable("GRAB_MAP")));
 
@@ -727,7 +739,7 @@ private slots:
         band->setCurrentIndex(1);
         QVERIFY(info->text().contains("outside the amateur bands"));
         panel.setVfo(14030000);
-        QVERIFY(info->text().contains("2 stations hear you"));
+        QVERIFY(info->text().contains("3 stations hear you"));
         {
             QSettings s(dir.filePath("t.ini"), QSettings::IniFormat);
             panel.save(s);

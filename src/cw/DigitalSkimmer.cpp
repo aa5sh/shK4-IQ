@@ -262,6 +262,7 @@ void DigitalSkimmer::received(qint64 dial, bool ft4, bool usual, qint64 slotMs, 
         p.snrDb = d.snrDb;
         p.mode = mode;
         p.heardMs = wall;
+        p.slotMs = slotMs;
         // Outside the usual places, a dial setting that puts it in the middle of the filter.
         p.dialHz = usual ? dial : (p.hz - 1500 + 50) / 100 * 100;
         s->slotMs = slotMs;

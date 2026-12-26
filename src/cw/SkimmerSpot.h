@@ -13,6 +13,7 @@ struct SkimmerSpot {
     int wpm = 0, snrDb = 0;     // wpm 0 = unknown; SNR in 500 Hz, for FT8 and FT4 in 2500 Hz
     bool known = false;         // in Super Check Partial
     qint64 heardMs = 0;         // wall clock, ms since the epoch
+    qint64 slotMs = 0;          // in FT8 and FT4: when the message began
     SkimMode mode = SkimMode::Cw;
     qint64 dialHz = 0;          // where the VFO goes for it, if not to hz
     quint64 id = 0;             // in CW: the same for as long as the signal is followed
