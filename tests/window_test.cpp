@@ -1100,6 +1100,41 @@ private slots:
         QVERIFY(!button(w, "Pileup")->isChecked());
         w.close();
     }
+    void keepsTheSpanInsideTheBand()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0", "--rate", "384000", "--bits", "32"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        QTcpSocket cat;
+        cat.connectToHost("127.0.0.1", quint16(ports[2].toInt()));
+        QVERIFY(cat.waitForConnected(5000));
+        const auto center = [&cat] {
+            cat.write("FI;");
+            QByteArray r;
+            while (!r.contains(';') && cat.waitForReadyRead(1000)) r += cat.readAll();
+            return r.mid(2, 11).toLongLong();
+        };
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(w.findChild<PanadapterWidget *>("MAIN")->isLive(), 10000);
+        QTest::qWait(1500);
+        QCOMPARE(center(), 14080000);         // the radio's own business until asked for
+        QCheckBox *keep = nullptr;
+        for (auto *c : w.findChildren<QCheckBox *>()) if (c->text() == "Keep the span inside the band") keep = c;
+        QVERIFY(keep);
+        keep->setChecked(true);
+        QTRY_COMPARE(center(), 14175000);
+        QCOMPARE(w.findChildren<VfoPanel *>()[0]->shownHz(), 14074000);     // the VFO stays
+        w.close();
+        QVERIFY(QSettings(dir.filePath("t.ini"), QSettings::IniFormat).value("spanInBand").toBool());
+        sim.kill();
+        sim.waitForFinished();
+    }
     void bandButtonsAndWheelTuneTheRadio()
     {
         QProcess sim;

@@ -633,6 +633,17 @@ private slots:
         }
         QCOMPARE(bandOf(9000000), -1);
     }
+    void spansStayInsideTheBand()
+    {
+        QCOMPARE(centerInBand(14083950, 14091133, 384000), 14175000);       // all of 20 m
+        QCOMPARE(centerInBand(3510000, 3510000, 384000), 3684000);          // 80 m is wider: up to its edges
+        QCOMPARE(centerInBand(3990000, 3990000, 384000), 3816000);
+        QCOMPARE(centerInBand(3750000, 3750000, 384000), 3750000);
+        QCOMPARE(centerInBand(14010000, 14010000, 192000), 14092000);
+        QCOMPARE(centerInBand(9000000, 9010000, 384000), 9010000);          // no band
+        for (const Band &b : kBands) for (const int rate : {48000, 96000, 192000, 384000})
+            for (qint64 hz = b.low; hz <= b.high; hz += 5000) QVERIFY(std::abs(centerInBand(hz, hz, rate) - hz) < rate / 2);
+    }
 };
 QTEST_MAIN(UiTest)
 #include "ui_test.moc"

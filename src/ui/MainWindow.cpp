@@ -497,6 +497,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         }
         m_spanCenter[row->channel] = row->centerHz;
         m_spanRate[row->channel] = row->rate;
+        keepInBand(row->channel);
         if (m_playing) {
             // Recorded without CAT: start in the middle. Not at once: a live row may still be under way.
             if (m_asRecorded && m_playedMs > 300 && !m_recorded.vfo[row->channel].hz) leaveRecordedTuning();
@@ -670,6 +671,10 @@ void MainWindow::buildDisplay()
     connect(m_plan, &QCheckBox::toggled, this, &MainWindow::applyDisplay);
     m_times = new QCheckBox(tr("Times on the waterfall (UTC)"));
     connect(m_times, &QCheckBox::toggled, this, &MainWindow::applyDisplay);
+    m_inBand = new QCheckBox(tr("Keep the span inside the band"));
+    m_inBand->setToolTip(tr("Moves the middle of the K4's own panadapter, over CAT. A band that fits in the span is shown whole.\n"
+                            "Otherwise the span stops at the edge of the band. K4-IQ must be set to Pan center."));
+    connect(m_inBand, &QCheckBox::toggled, this, [this] { for (Slide &s : m_slide) s = {}; });
     m_peaks = new QComboBox;
     m_peaks->setToolTip(tr("A second line at the highest level each frequency has reached"));
     m_peaks->addItem(tr("Off"), 0);
@@ -686,6 +691,7 @@ void MainWindow::buildDisplay()
     form->addRow(QString(), m_snap);
     form->addRow(QString(), m_plan);
     form->addRow(QString(), m_times);
+    form->addRow(QString(), m_inBand);
     form->addRow(tr("Peak hold"), peaks);
     form->addRow(tr("Waterfall colors"), m_theme);
     form->addRow(tr("FFT size"), m_fftSize);
@@ -2119,6 +2125,7 @@ void MainWindow::loadSettings()
     m_plan->setChecked(s.value("bandPlan", true).toBool());
     m_center->setChecked(s.value("centerVfo", false).toBool());
     m_times->setChecked(s.value("timeMarks", true).toBool());
+    m_inBand->setChecked(s.value("spanInBand", false).toBool());
     m_peaks->setCurrentIndex(std::max(0, m_peaks->findData(s.value("peakHold", 0).toInt())));
     m_snap->setChecked(s.value("snap", true).toBool());
     m_showControls[0] = s.value("showControls", true).toBool();
@@ -2228,6 +2235,7 @@ void MainWindow::saveSettings()
     s.setValue("bandPlan", m_plan->isChecked());
     s.setValue("centerVfo", m_center->isChecked());
     s.setValue("timeMarks", m_times->isChecked());
+    s.setValue("spanInBand", m_inBand->isChecked());
     s.setValue("peakHold", m_peaks->currentData());
     s.setValue("snap", m_snap->isChecked());
     s.setValue("showControls", m_showControls[0]);
@@ -2442,6 +2450,35 @@ void MainWindow::refreshPanels()
     if (m_pan[0]->isLive() && !m_pan[1]->isLive()) m_pan[1]->hide();
     if (m_pan[1]->isLive() && !m_pan[0]->isLive()) m_pan[0]->hide();
     if (m_pan[0]->isHidden() && m_pan[1]->isHidden()) m_pan[0]->show();
+}
+
+void MainWindow::keepInBand(int i)
+{
+    Slide &s = m_slide[i];
+    if (!m_inBand->isChecked() || m_playing || !m_cat.isOnline() || radio().transmitting) {
+        s = {};
+        return;
+    }
+    const qint64 vfo = radio().vfo[i].hz, center = m_spanCenter[i];
+    if (vfo != s.vfoHz || center != s.centerHz || m_spanRate[i] != s.rate) {
+        if (bandOf(vfo) != bandOf(s.vfoHz) || m_spanRate[i] != s.rate) s.tries = 0;
+        s.vfoHz = vfo;
+        s.centerHz = center;
+        s.rate = m_spanRate[i];
+        s.still.start();
+        return;
+    }
+    // Not while the knob turns, nor again before the last request can have taken effect.
+    if (s.still.elapsed() < (s.tries ? 2000 : 500)) return;
+    const qint64 wanted = centerInBand(vfo, center, s.rate);
+    if (std::abs(wanted - center) <= 2000) {
+        s.tries = 0;
+        return;
+    }
+    // K4-IQ may be following the VFO instead of the panadapter: do not insist.
+    if (s.tries >= 3 || !m_cat.setCenter(i, wanted)) return;
+    ++s.tries;
+    s.still.start();
 }
 
 void MainWindow::applyDisplay()

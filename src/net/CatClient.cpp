@@ -275,6 +275,11 @@ bool CatClient::tune(int i, qint64 hz)
     return true;
 }
 
+bool CatClient::setCenter(int i, qint64 hz)
+{
+    return hz >= 100000 && hz <= 54000000 && send((i ? "FI$" : "FI") + QByteArray::number(hz).rightJustified(11, '0') + ';');
+}
+
 bool CatClient::send(const QByteArray &commands)
 {
     if (!m_online || m_state.transmitting) return false;

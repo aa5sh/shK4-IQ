@@ -1,5 +1,6 @@
 #pragma once
 #include <QtGlobal>
+#include <algorithm>
 
 // The K4's amateur bands, and where to go the first time a band is chosen.
 struct Band {
@@ -20,4 +21,16 @@ inline int bandOf(qint64 hz)
     for (int i = 0; i < kBandCount; ++i)
         if (hz >= kBands[i].low && hz <= kBands[i].high) return i;
     return -1;
+}
+
+// Where the middle of a received span should be so that as little of it as possible is outside the VFO's band: in
+// the middle of a band that fits, otherwise no further out than puts the edge of the span on the edge of the band.
+inline qint64 centerInBand(qint64 vfoHz, qint64 centerHz, int rate)
+{
+    const int band = bandOf(vfoHz);
+    if (band < 0) return centerHz;
+    const Band &b = kBands[band];
+    const qint64 half = qint64(rate) * 23 / 48;        // the K4's filter takes the outermost 2 % on each side
+    if (2 * half >= b.high - b.low) return (b.low + b.high) / 2;
+    return std::clamp(centerHz, b.low + half, b.high - half);
 }

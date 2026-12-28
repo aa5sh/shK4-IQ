@@ -110,6 +110,7 @@ private:
     void onIqFailed(IqClient::Failure why, const QString &message);
     void onRadioState(const RadioState &s);
     void applyDisplay();
+    void keepInBand(int channel);
     void applyAnalysis();
     void applyConditioning();
     void refreshPanels();
@@ -246,6 +247,11 @@ private:
     QTimer m_labelTimer;
     qint64 m_spanCenter[2] = {0, 0};
     int m_spanRate[2] = {0, 0};
+    struct Slide {                      // of the radio's span into the band
+        qint64 vfoHz = 0, centerHz = 0;
+        int rate = 0, tries = 0;
+        QElapsedTimer still;            // since any of them changed, or it was asked for
+    } m_slide[2];
     QLineEdit *m_host, *m_password;
     QSpinBox *m_iqPort, *m_catPort;
     QCheckBox *m_remember = nullptr, *m_useCat, *m_autoFloor, *m_autoConnect;
@@ -262,7 +268,7 @@ private:
     VfoPanel *m_vfo[2];
     int m_activeVfo = 0;
     qint64 m_bandHz[2][kBandCount] = {};    // where each VFO last was on each band
-    QCheckBox *m_snap, *m_plan, *m_times;
+    QCheckBox *m_snap, *m_plan, *m_times, *m_inBand;
     QComboBox *m_peaks;
     QComboBox *m_fftSize, *m_speed, *m_theme;
     // Full screen starts with the spectrum alone; each remembers its own choice.

@@ -84,6 +84,8 @@ public:
     QString rawFilterReplies() const { return QString::fromLatin1(m_raw[0] + "; " + m_raw[1]); }
     // Sets VFO A (0) or B (1). Refused when offline or transmitting.
     bool tune(int vfoIndex, qint64 hz);
+    // The middle of the K4's panadapter, and so of what K4-IQ streams. Refused like tune().
+    bool setCenter(int vfoIndex, qint64 hz);
     // The sub receiver together with its panadapter, which K4-IQ needs to stream
     // it. Off leaves only A's panadapter. Refused like tune().
     bool showSub(bool on);
