@@ -25,6 +25,11 @@ struct EqSettings {
 class Equalizer {
 public:
     static constexpr int kRate = 48000;
+    void reset()
+    {
+        for (auto &s : m_sections) s.z1 = s.z2 = 0;
+        m_mix = m_peak = 0;
+    }
     void set(const EqSettings &s);
     float process(float x);
     struct Coefficients { double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0; };

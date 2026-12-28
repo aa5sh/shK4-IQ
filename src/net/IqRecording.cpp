@@ -312,7 +312,7 @@ bool IqRecordingReader::open(const IqPieces &pieces, QString *problem)
     return begin(problem);
 }
 
-bool IqRecordingReader::begin(QString *problem)
+bool IqRecordingReader::readHeader(QString *problem)
 {
     if (!m_file->open(QIODevice::ReadOnly)) {
         *problem = m_file->errorString();
@@ -331,6 +331,12 @@ bool IqRecordingReader::begin(QString *problem)
         m_made = QDateTime::fromString(QJsonDocument::fromJson(data).object()["made"].toString(), Qt::ISODate);
         m_first = m_file->pos();
     }
+    return true;
+}
+
+bool IqRecordingReader::begin(QString *problem)
+{
+    if (!readHeader(problem)) return false;
     if (!readIndex()) scan();
     if (m_index.empty() || m_duration <= 0) {
         *problem = QObject::tr("The recording is empty");
@@ -348,20 +354,10 @@ bool IqRecordingReader::begin(QString *problem)
 
 double IqRecordingReader::indexedDuration(const QString &path)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.read(8) != kMagic || !file.seek(file.size() - 16)) return 0;
-    const QByteArray tail = file.read(16);
-    if (tail.size() != 16 || !tail.endsWith(kEnd)) return 0;
-    const auto offset = qFromLittleEndian<qint64>(tail.constData());
-    if (offset < 8 || offset > file.size() - 36 || !file.seek(offset) || file.read(4) != "K4IX") return 0;
-    QDataStream stream(&file);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    quint32 bytes, count;
-    double duration;
-    stream >> bytes >> duration >> count;
-    if (stream.status() != QDataStream::Ok || bytes != 12 + qint64(count) * 16 ||
-        bytes != file.size() - offset - 24 || !(duration > 0 && duration < 1e9)) return 0;
-    return duration;
+    IqRecordingReader reader;
+    reader.m_file = std::make_unique<QFile>(path);
+    QString problem;
+    return reader.readHeader(&problem) && reader.readIndex() ? reader.duration() : 0.;
 }
 
 bool IqRecordingReader::readIndex()
@@ -373,15 +369,22 @@ bool IqRecordingReader::readIndex()
     const qint64 at = qFromLittleEndian<qint64>(tail.constData());
     QByteArray tag, data;
     if (at < m_first || at > size - 16 || !m_file->seek(at) || !record(tag, data) || tag != "K4IX") return false;
+    if (m_file->pos() != size - 16) return false;
     QDataStream s(data);
     s.setByteOrder(QDataStream::LittleEndian);
     quint32 n = 0;
     s >> m_duration >> n;
     if (!n || qint64(n) * 16 != data.size() - 12 || !(m_duration > 0 && m_duration < 1e9)) return false;
     m_index.resize(n);
+    double previousTime = -1;
+    qint64 previousOffset = m_first - 1;
     for (auto &[seconds, offset] : m_index) {
         s >> seconds >> offset;
-        if (offset < m_first || offset >= at) return false;
+        if (s.status() != QDataStream::Ok || !(seconds > previousTime && seconds <= m_duration) ||
+            (previousTime < 0 && seconds != 0) || offset <= previousOffset || offset > at - 8 ||
+            !m_file->seek(offset) || m_file->read(4) != "K4ST") return false;
+        previousTime = seconds;
+        previousOffset = offset;
     }
     m_end = at;
     return true;
@@ -473,7 +476,9 @@ std::optional<RadioState> IqRecordingReader::seekToFrame(double seconds)
     // and leave the first audible frame on each channel marked discontinuous.
     std::optional<RadioState> state;
     QByteArray tag, data;
-    while (now() < seconds && m_file->pos() < m_end) {
+    // State records at the boundary belong to the next frame. Apply them
+    // even on a paused rewind, without consuming the first audible sample.
+    while (m_file->pos() < m_end && (now() < seconds || m_file->peek(4) == "K4ST")) {
         if (!record(tag, data, m_file->peek(4) != "K4ST")) break;
         if (tag == "K4ST") state = fromJson(data);
         if (tag == "K4IQ") m_clock.add(*IqProtocol::parseHeader(data.constData()));

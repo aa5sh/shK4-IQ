@@ -86,7 +86,15 @@ public:
         return n;
     }
     int size() const { return int(m_data.size()) - int(m_pos); }
-    void clear() { m_data.clear(); m_pos = 0; m_average = -1; m_ratio = 1; }
+    void clear()
+    {
+        m_data.clear();
+        for (auto &s : m_h) s = {};
+        m_pos = 0;
+        m_phase = 0;
+        m_average = -1;
+        m_ratio = 1;
+    }
     double ratio() const { return m_ratio; }
 private:
     std::vector<Sample> m_data; // already resampled
@@ -117,6 +125,7 @@ class AudioEngine : public QObject {
 public:
     explicit AudioEngine(QObject *parent = nullptr);
     int bufferedMs() const { return m_sink ? (queued() + m_buffer.size()) * 1000 / Demodulator::kRate : -1; }
+    QString reductionStatus() const;
     quint64 underruns() const { return m_underruns; }
 public slots:
     void configure(const AudioSettings &s);

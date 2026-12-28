@@ -11,6 +11,17 @@ double blackman(int i, int n)
 double sinc(double x) { return x == 0 ? 1 : std::sin(kPi * x) / (kPi * x); }
 }
 
+void Demodulator::resetStream()
+{
+    std::fill(m_input.begin(), m_input.end(), C{});
+    std::fill(m_history.begin(), m_history.end(), C{});
+    m_nco = m_pitch = {1, 0};
+    m_previous = {};
+    m_dc = m_deemphasis = 0;
+    m_tones.resetDetection();
+    m_squelch.reset();
+}
+
 void Demodulator::setTuning(const Tuning &t)
 {
     if (t.lowHz != m_tuning.lowHz || t.highHz != m_tuning.highHz) m_filterStale = true;
@@ -111,7 +122,7 @@ bool Demodulator::process(const IqFrame &f, std::vector<float> &audio, std::vect
 
 bool Demodulator::tune(const IqFrame &f, std::vector<C> &base)
 {
-    if (f.discontinuity) m_tones.resetDetection();
+    if (f.discontinuity) resetStream();
     const int step = f.rate / kRate;
     const size_t count = f.samples.size() / size_t(step);
     const double offset = double(m_tuning.tuneHz - f.centerHz);

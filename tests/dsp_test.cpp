@@ -1,4 +1,5 @@
 #include "audio/AudioEngine.h"
+#include <QScopeGuard>
 #include "dsp/BandActivity.h"
 #include "dsp/ClearFrequency.h"
 #include "dsp/SnapToSignal.h"
@@ -851,6 +852,74 @@ private slots:
             QVERIFY(correlation > .9);
         }
     }
+    void discontinuityClearsAudio()
+    {
+        for (auto method : {NrMethod::Off, NrMethod::Mnr, NrMethod::Spectral}) {
+            AudioChain chain;
+            chain.setTuning({14080000, 2, 150, 2850, 600});
+            chain.setNoiseReduction(method, .5f);
+            chain.setNoiseBlanker(true, .5f);
+            for (bool gap : {true, false}) {
+                IqFrame f;
+                f.rate = 48000;
+                f.centerHz = 14080000;
+                for (int i = 0; i < 48000; ++i)
+                    f.samples.push_back(C(tone(.05, 750, double(i) / 48000)));
+                std::vector<float> out, plain;
+                chain.process(f, out, &plain);
+                const auto audible = [](float x) { return !(std::abs(x) < 1e-6f); };
+                QVERIFY(std::any_of(plain.begin(), plain.end(), audible));
+                out.clear();
+                plain.clear();
+                f.samples.assign(9600, C{});
+                f.discontinuity = gap;
+                if (!gap) chain.resetOnNextFrame();
+                chain.process(f, out, &plain);
+                QCOMPARE(chain.activeMethod(), method);
+                QVERIFY(!out.empty() && !plain.empty());
+                QVERIFY(std::none_of(out.begin(), out.end(), audible));
+                QVERIFY(std::none_of(plain.begin(), plain.end(), audible));
+            }
+        }
+        DriftBuffer<float> buffer;
+        std::vector<float> sink(512);
+        buffer.push(std::vector<float>(1024, 1), 512, 0);
+        buffer.read(sink.data(), 512);
+        buffer.clear();
+        buffer.push(std::vector<float>(1024), 512, 0);
+        QCOMPARE(buffer.read(sink.data(), 512), 512);
+        for (float x : sink) QCOMPARE(x, 0.f);
+    }
+
+    void failedReduction()
+    {
+        const auto old = qgetenv("K4IQ_NO_DEEPFILTER");
+        qputenv("K4IQ_NO_DEEPFILTER", "1");
+        const auto restore = qScopeGuard([&] {
+            if (old.isNull()) qunsetenv("K4IQ_NO_DEEPFILTER");
+            else qputenv("K4IQ_NO_DEEPFILTER", old);
+        });
+        AudioEngine engine;
+        engine.setTapped(true);
+        AudioSettings a;
+        a.rx[0] = {true, {14080000, 2, 150, 2850, 600}, NrMethod::DeepFilter, .5f};
+        engine.configure(a);
+        QVERIFY(engine.reductionStatus().contains("loading"));
+        auto f = std::make_shared<IqFrame>();
+        f->channel = 0;
+        f->centerHz = 14080000;
+        f->rate = 48000;
+        f->samples.resize(1024);
+        QTRY_VERIFY((engine.process(f), engine.reductionStatus().contains("failed, NR off")));
+        engine.configure(a);
+        QVERIFY(engine.reductionStatus().contains("failed"));
+        a.rx[0].nr = NrMethod::Mnr;
+        a.rx[1] = {true, {14080000, 3, 150, 2850, 600}, NrMethod::DeepFilter, .5f};
+        engine.configure(a);
+        QVERIFY(engine.reductionStatus().section('\n', 0, 0).contains("(active)"));
+        QVERIFY(engine.reductionStatus().section('\n', 1, 1).contains("(bypassed)"));
+    }
+
     void nnrSwitch()
     {
         AudioChain chain;

@@ -227,6 +227,46 @@ private slots:
         QVERIFY(!r.open(path, &problem) && !problem.isEmpty());
         QVERIFY(!r.open(m_dir.filePath("none.k4iq"), &problem));
     }
+    void pausedRewindRestoresState()
+    {
+        const auto path = m_dir.filePath("rewind.k4iq");
+        record(path, 3);
+        IqPlayer player;
+        qint64 hz = 0;
+        int frames = 0;
+        connect(&player, &IqPlayer::stateChanged, this, [&](const RadioState &s) { hz = s.vfo[0].hz; });
+        connect(&player, &IqPlayer::frameReceived, this, [&](const IqFramePtr &) { ++frames; });
+        player.open(path);
+        player.pause();
+        player.seek(2.4);
+        QCOMPARE(hz, 14030020);
+        player.seek(0);
+        QCOMPARE(hz, 14030000);
+        QCOMPARE(frames, 0);
+    }
+
+    void damagedIndexEntry()
+    {
+        const auto path = m_dir.filePath("bad-index.k4iq");
+        const auto copy = m_dir.filePath("new-index.k4iq");
+        const auto sent = record(path, 3);
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QVERIFY(f.seek(f.size() - 16));
+        const auto index = qFromLittleEndian<qint64>(f.read(8).constData());
+        QVERIFY(f.seek(index + 28)); // first state offset, intact duration and trailer
+        QCOMPARE(f.write(QByteArray(8, 0)), 8);
+        f.close();
+        QCOMPARE(IqRecordingReader::indexedDuration(path), 0.);
+        QVERIFY(RecordingRecovery::inspect(path).interrupted);
+        QCOMPARE(RecordingRecovery::saveCopy(path, copy), QString());
+        QVERIFY(!RecordingRecovery::inspect(copy).interrupted);
+        IqRecordingReader r;
+        QString problem;
+        QVERIFY(r.open(copy, &problem));
+        QCOMPARE(frames(r).size(), sent.size());
+    }
+
     void interruptedCopies()
     {
         const auto source = m_dir.filePath("cut.k4iq");

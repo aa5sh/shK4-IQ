@@ -1,6 +1,7 @@
 #include "dsp/AudioChain.h"
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 void AudioChain::setNoiseReduction(NrMethod method, float strength, bool cw, float postFilterBeta)
 {
@@ -8,7 +9,10 @@ void AudioChain::setNoiseReduction(NrMethod method, float strength, bool cw, flo
     // chain of reduction and speech protection to keep plain audio aligned.
     if (method == NrMethod::DeepFilter && strength <= 0) method = NrMethod::Off;
     m_postFilterBeta = postFilterBeta;
-    m_wanted = {method, cw && NoiseReducer::nnr(method)};
+    const Request next{method, cw && NoiseReducer::nnr(method)};
+    if (m_failed && next == m_wanted) return; // retry on reselection, not every radio update
+    m_failed = false;
+    m_wanted = next;
     m_strength = strength;
     if (m_wanted == m_current) {
         updateReduction();
@@ -30,7 +34,8 @@ void AudioChain::setNoiseReduction(NrMethod method, float strength, bool cw, flo
 
 void AudioChain::install(Request method, std::unique_ptr<NoiseReducer> nr)
 {
-    m_current = method;
+    m_failed = method.method != NrMethod::Off && !nr;
+    m_current = nr ? method : Request{};
     m_nr = std::move(nr);
     m_gain.assign(m_nr ? size_t(m_nr->latency()) : 0, 0.f);
     m_late.assign(m_gain.size(), 0.f);
@@ -82,8 +87,28 @@ float AudioChain::agc(float x)
     return .3f / std::max(m_envelope, 1e-6f);
 }
 
+void AudioChain::resetStream()
+{
+    m_demod.resetStream();
+    m_blanker.reset();
+    m_equalizer.reset();
+    m_before.reset();
+    m_after.reset();
+    m_levels.reset();
+    m_envelope = 1e-3f;
+    m_hang = 0;
+    m_level = 0;
+    m_gate = m_demod.squelch().on() ? 0 : 1;
+    m_held.assign(m_demod.squelch().on() ? kLookAhead : 0, {0.f, 0.f});
+    // Recreate any stateful reducer. Slow models still load off the audio
+    // thread and an outstanding, unused model has no previous audio in it.
+    install({}, nullptr);
+    setNoiseReduction(m_wanted.method, m_strength, m_wanted.cw, m_postFilterBeta);
+}
+
 const IqFrame &AudioChain::blank(const IqFrame &input)
 {
+    if (std::exchange(m_resetPending, false) || input.discontinuity) resetStream();
     if (!m_blank) return input;
     m_work = input;                         // frames are shared with the spectrum
     m_blanker.process(m_work.samples.data(), m_work.samples.size(), m_work.rate);

@@ -13,6 +13,7 @@ public:
     using C = std::complex<float>;
     // The threshold is in dB over the noise.
     void set(bool on, float thresholdDb) { m_on = on; m_threshold = thresholdDb; }
+    void reset() { m_in.clear(); m_frames = m_hold = 0; m_level = m_noise = m_channel = 0; }
     bool on() const { return m_on; }
     void setChannel(qint64 tuneHz, int mode, int lowHz, int highHz);
     void listen(const C *x, int n);             // the tuned 48 kHz I/Q before the channel filter

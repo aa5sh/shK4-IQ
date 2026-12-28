@@ -282,6 +282,18 @@ private slots:
         QCOMPARE(cat.timing().pingMs, -1.);
         peer->write("K41;");
         QTRY_VERIFY(cat.timing().pingMs >= 0);
+        cat.requestTiming();
+        QTRY_VERIFY(peer->bytesAvailable() > 0);
+        QCOMPARE(peer->readAll(), QByteArray("K4;"));
+        QTest::qWait(3100);
+        cat.requestTiming();
+        cat.requestTiming();
+        QCOMPARE(cat.timing().pingMs, -1.);
+        QTRY_VERIFY(peer->bytesAvailable() > 0);
+        QCOMPARE(peer->readAll(), QByteArray("K4;"));
+        peer->write("K41;");
+        QTRY_VERIFY(cat.timing().pingMs >= 0);
+        QCOMPARE(cat.timing().jitterMs, -1.);
     }
 
     void catResubscribes()
@@ -341,17 +353,52 @@ private slots:
         cat.start("127.0.0.1", radio.serverPort());
         QTRY_VERIFY(radio.hasPendingConnections());
         auto *peer = radio.nextPendingConnection();
-        peer->write("FA00014100000;FB00018109900;MD2;MD$3;FT0;TQ0;AI5;");
+        peer->write("FA00014100000;FB00018109900;MD2;MD$3;FT0;XT0;TS0;TQ0;AI5;");
         QTRY_VERIFY(cat.isOnline());
         QVERIFY(!cat.playVoice(1));
-        peer->write("FT1;XT1;RO$+0100;");
+        peer->write("FT1;XT1;");
+        QTRY_VERIFY(cat.state().split && cat.state().xit);
+        QVERIFY(cat.awaitingConfirmation() && !cat.typeCw('K'));
+        peer->write("RO$+0100;");
         QTRY_COMPARE(cat.state().txHz(), 18110000);
         QVERIFY(!cat.sendCw("TEST"));
         QVERIFY(!cat.typeCw('A'));
         QVERIFY(cat.setOffset(1, 0));       // still on the beacon until confirmed
         QVERIFY(!cat.sendCw("TEST"));
+        QTRY_VERIFY(peer->peek(peer->bytesAvailable()).contains("RO$+0000;"));
         peer->write("RO$+0000;");
         QTRY_VERIFY(!cat.messagesBlocked());
+        QVERIFY(cat.tune(1, 18110000));
+        QVERIFY(!cat.typeCw('K') && !cat.sendCw("TEST"));
+        peer->write("FB00018110000;");
+        QTRY_VERIFY(!cat.awaitingConfirmation());
+        QVERIFY(cat.messagesBlocked()); // now confirmed on the beacon
+        QVERIFY(cat.tune(1, 18109000));
+        peer->write("FB00018109000;");
+        QTRY_VERIFY(!cat.messagesBlocked());
+        QVERIFY(cat.setMode(1, 7));
+        QVERIFY(!cat.typeCw('K'));
+        peer->write("MD$7;");
+        QTRY_VERIFY(!cat.messagesBlocked());
+        QVERIFY(cat.setSplit(false));
+        QVERIFY(!cat.typeCw('K') && !cat.playVoice(1));
+        peer->write("FA00014025000;RO+0000;FT0;");
+        QTRY_VERIFY(!cat.messagesBlocked());
+        QVERIFY(cat.setXit(false));
+        QVERIFY(!cat.playVoice(1));
+        peer->write("XT0;");
+        QTRY_VERIFY(!cat.messagesBlocked());
+        QVERIFY(cat.setSplit(true));
+        peer->write("FT1;");
+        QTRY_VERIFY(!cat.messagesBlocked());
+        QVERIFY(cat.setTxTest(true));
+        QVERIFY(cat.testPending() && !cat.typeCw('K') && !cat.sendCw("TEST"));
+        peer->write("TS0;");
+        QTest::qWait(1100);
+        QVERIFY(cat.testPending() && !cat.typeCw('K'));
+        QVERIFY(!peer->readAll().contains("KY "));
+        peer->write("TS1;");
+        QTRY_VERIFY(!cat.messagesBlocked() && cat.state().txTest);
         cat.setBeaconStepping(true);
         QVERIFY(!cat.sendCw("TEST"));
         QVERIFY(cat.stopSending());
@@ -435,6 +482,25 @@ private slots:
     }
     void catSendsAndStopsMessages()
     {
+        {
+            QTcpServer radio;
+            QVERIFY(radio.listen(QHostAddress::LocalHost));
+            CatClient c;
+            c.start("127.0.0.1", radio.serverPort());
+            QTRY_VERIFY(radio.hasPendingConnections());
+            auto *peer = radio.nextPendingConnection();
+            peer->write("FA00014025000;MD3;FT0;XT0;TS0;TQ0;AI5;");
+            QTRY_VERIFY(c.isOnline());
+            QSignalSpy changes(&c, &CatClient::sendingChanged);
+            QVERIFY(c.typeCw('C'));
+            QTest::qWait(1700);
+            QVERIFY(c.typeCw('Q'));
+            QTRY_VERIFY_WITH_TIMEOUT(!c.sending(), 1900);
+            QVERIFY(!c.typingCw() && !changes.last()[1].toString().isEmpty());
+            QTRY_VERIFY(peer->peek(peer->bytesAvailable()).contains("KY @;PB0;RX;"));
+            peer->disconnectFromHost();
+            QTRY_VERIFY(!c.isOnline());
+        }
         // Nothing gets through that means something else to the K4: a command, test mode, the end.
         QCOMPARE(CatClient::cwText("cq;TX; <de>\n aa5sh/p @|{?} +"), QString("CQTX DE AA5SH/P ? +"));
         Sim sim({"--receivers", "1"});
@@ -476,6 +542,7 @@ private slots:
         QVERIFY(cat->setMode(0, 3));
         QTRY_COMPARE(s.vfo[0].mode, 3);
         QVERIFY(!cat->playVoice(1) && !cat->sendCw(QString(61, 'E')) && !cat->sendCw(";"));
+        QTRY_VERIFY(!cat->awaitingConfirmation());
         QVERIFY(cat->sendCw("cq de aa5sh"));
         QVERIFY(!cat->typeCw('A')); // never append to presets
         QTRY_VERIFY(s.transmitting);

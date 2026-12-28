@@ -18,6 +18,7 @@ struct Tuning {
 class Demodulator {
 public:
     static constexpr int kRate = 48000;
+    void resetStream();
     void setTuning(const Tuning &t);
     ToneFilters &tones() { return m_tones; }
     Squelch &squelch() { return m_squelch; }

@@ -19,6 +19,7 @@ Q_DECLARE_METATYPE(AudioLevels)
 
 class AudioSpectrum {
 public:
+    void reset() { m_at = 0; }
     // True when there is a new spectrum, 23 times a second.
     bool push(float x)
     {

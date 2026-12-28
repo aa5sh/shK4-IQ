@@ -15,13 +15,13 @@ class QStackedWidget;
 class MessagePanel : public QDockWidget {
     Q_OBJECT
 public:
-    static constexpr int kTexts = 6, kVoices = 8;
+    static constexpr int kTexts = 8, kVoices = 8;
     struct State {
         RadioState radio;
         bool ready = false;             // connected, and not playing a recording
         bool sending = false;           // a message from here
-        bool blocked = false;          // beacon protection
-        bool typing = false;
+        bool blocked = false;           // beacon protection
+        bool typing = false, pending = false, testPending = false;
         QString ownCall, heardCall;     // on VFO A, by the skimmer
     };
     explicit MessagePanel(QWidget *parent = nullptr);
@@ -58,5 +58,5 @@ private:
     QPushButton *m_stop, *m_edit, *m_heard;
     QLineEdit *m_call;
     QStackedWidget *m_pages;
-    QLabel *m_note, *m_hint;
+    QLabel *m_note, *m_hint, *m_confirmation;
 };

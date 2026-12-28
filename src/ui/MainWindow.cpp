@@ -272,8 +272,10 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_messages, &MessagePanel::testRequested, this, [this](bool on) { tellRadio(m_cat.setTxTest(on)); showMessages(); });
     connect(m_messages, &MessagePanel::stopRequested, this, &MainWindow::stopMessage);
     connect(m_stopSending, &QAction::triggered, this, &MainWindow::stopMessage);
+    connect(&m_cat, &CatClient::confirmationChanged, this, &MainWindow::showMessages);
     connect(&m_cat, &CatClient::sendingChanged, this, [this](bool on, const QString &problem) {
         m_stopSending->setEnabled(on);
+        if (!on && !problem.isEmpty()) m_messages->leaveLiveMode();
         m_messages->say(on ? tr("Sending. Esc or Stop ends it.") : problem);
         showMessages();
     });
@@ -389,6 +391,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(&m_worker, &QThread::finished, m_player, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_history, &QObject::deleteLater);
     connect(m_player, &IqPlayer::streamReset, m_conditioner, &IqConditioner::discard);
+    connect(m_player, &IqPlayer::streamReset, m_audio, &AudioEngine::stop);
     connect(m_player, &IqPlayer::ended, m_conditioner, &IqConditioner::drain);
     connect(m_player, &IqPlayer::ended, this, [this] { if (m_replaying) closePlayback(true); });
     connect(m_history, &IqHistory::kept, this, [this](double seconds) { m_kept = seconds; });
@@ -1983,7 +1986,8 @@ void MainWindow::findClear()
 void MainWindow::showMessages()
 {
     if (!m_messageButton->isChecked()) return;
-    MessagePanel::State s{m_cat.state(), !m_playing && m_cat.isOnline(), m_cat.sending(), m_cat.messagesBlocked(), m_cat.typingCw(), m_spots.ownCall(), {}};
+    MessagePanel::State s{m_cat.state(), !m_playing && m_cat.isOnline(), m_cat.sending(), m_cat.beaconProtected(), m_cat.typingCw(),
+                          m_cat.awaitingConfirmation(), m_cat.testPending(), m_spots.ownCall(), {}};
     qint64 nearest = 100;
     for (const SkimmerSpot &spot : m_heard) {
         const qint64 off = std::abs(spot.tuneHz() - s.radio.vfo[0].rxHz());

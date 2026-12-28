@@ -90,7 +90,7 @@ void AudioEngine::stop()
 {
     m_pump.stop();
     m_io = nullptr;
-    if (m_sink) m_sink->stop();
+    if (m_sink) m_sink->reset();
     m_sink.reset();
     m_buffer.clear();
     m_ears.reset();
@@ -101,6 +101,7 @@ void AudioEngine::stop()
     m_gain = 0;
     m_status.clear();
     for (int i = 0; i < 2; ++i) {
+        m_chain[i].resetOnNextFrame();
         m_outside[i] = false;
         reportTones(i, {}, 0);
     }
@@ -194,6 +195,28 @@ void AudioEngine::process(const IqFramePtr &frame)
     pump();
 }
 
+QString AudioEngine::reductionStatus() const
+{
+    QStringList lines;
+    for (int i = 0; i < 2; ++i) {
+        const auto &rx = m_settings.rx[i];
+        if (!rx.on) continue;
+        const auto &chain = m_chain[i];
+        QString method = QString::fromLatin1(NoiseReducer::label(rx.nr));
+        if (NoiseReducer::nnr(rx.nr))
+            method += rx.tuning.mode == 3 || rx.tuning.mode == 7 ? tr(" CW") : tr(" speech");
+        if (m_bypassed[i] || (rx.nr == NrMethod::DeepFilter && rx.strength <= 0))
+            method += tr(" (bypassed)");
+        else if (chain.reductionFailed()) method += tr(" (failed, NR off)");
+        else if (chain.reductionLoading())
+            method += tr(" (loading, current: %1)").arg(NoiseReducer::label(chain.activeMethod()));
+        else if (chain.activeMethod() != NrMethod::Off) method += tr(" (active)");
+        else method = tr("Off");
+        lines << (i ? tr("SUB: %1") : tr("MAIN: %1")).arg(method);
+    }
+    return lines.isEmpty() ? tr("Audio off") : lines.join('\n');
+}
+
 void AudioEngine::showStatus()
 {
     static const char *names[] = {"MAIN", "SUB"};
@@ -207,6 +230,9 @@ void AudioEngine::showStatus()
     else if (m_settings.diversity && !m_outside[0]) text = diversityStatus();
     else if (m_outside[one]) text = tr("Audio: tuned outside the received span");
     else if (m_bypassed[0] || m_bypassed[1]) text = tr("Audio on (NR bypassed for this mode)");
+    for (int i = 0; i < 2; ++i)
+        if (m_settings.rx[i].on && m_chain[i].reductionFailed())
+            text += tr("    %1 NR failed to load. Select again to retry.").arg(names[i]);
     if (m_settings.blanker && !m_outside[one])
         text += tr("    NB muting %1%").arg(100 * double(std::max(m_settings.rx[0].on ? m_chain[0].blanked() : 0,
                                                                   m_settings.rx[1].on ? m_chain[1].blanked() : 0)), 0, 'f', 1);

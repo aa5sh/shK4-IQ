@@ -1,4 +1,6 @@
 #include "ui/MainWindow.h"
+#include "ui/MessagePanel.h"
+#include "ui/DecodedLine.h"
 #include "net/ReleaseInfo.h"
 #include <QSplitter>
 #include "ui/RecordingBrowser.h"
@@ -51,6 +53,76 @@ class WindowTest : public QObject {
         return nullptr;
     }
 private slots:
+    void cwMessageSlots()
+    {
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("messages.ini"), QSettings::IniFormat);
+        {
+            MessagePanel panel;
+            for (int n : {7, 8}) {
+                auto *field = panel.findChild<QLineEdit *>(QString("textEdit%1").arg(n));
+                QVERIFY(field && field->text().isEmpty());
+                field->setText(QString("TEST %1").arg(n));
+            }
+            panel.save(settings);
+        }
+        MessagePanel panel;
+        panel.load(settings);
+        MessagePanel::State s;
+        s.ready = true;
+        s.radio.vfo[0].mode = 3;
+        panel.setState(s);
+        auto *allow = panel.findChild<QCheckBox *>("allowTransmit");
+        auto *status = panel.findChild<QLabel *>("txConfirmation");
+        QVERIFY(allow && status);
+        allow->click();
+        QSignalSpy sent(&panel, &MessagePanel::textRequested);
+        for (int n : {7, 8}) {
+            auto *button = panel.findChild<QPushButton *>(QString("text%1").arg(n));
+            QVERIFY(button && button->isEnabled());
+            s.pending = s.testPending = true;
+            panel.setState(s);
+            QVERIFY(!button->isEnabled() && !status->isHidden());
+            QVERIFY(!status->text().contains("CONFIRMED"));
+            s.pending = s.testPending = false;
+            s.radio.txTest = true;
+            panel.setState(s);
+            QVERIFY(status->text().contains("CONFIRMED"));
+            button->click();
+            QCOMPARE(sent.size(), 1);
+            QCOMPARE(sent.takeFirst().first().toString(), QString("TEST %1").arg(n));
+        }
+    }
+
+    void clearDecodedCw()
+    {
+        DecodedLine main("MAIN", Qt::green), sub("SUB", Qt::cyan);
+        SkimmerSpot spot;
+        spot.id = 42;
+        spot.call = "N7QXB";
+        spot.text = "CQ";
+        spot.typed = 2;
+        main.show(spot, Qt::white);
+        sub.show(spot, Qt::white);
+        auto *clear = main.findChild<QPushButton *>("clearDecodedMAIN");
+        QVERIFY(clear && clear->isEnabled());
+        clear->click();
+        main.show(spot, Qt::white);
+        QVERIFY(!clear->isEnabled() && main.spot()->text.isEmpty());
+        QCOMPARE(main.spot()->call, spot.call);
+        QCOMPARE(sub.spot()->text, spot.text);
+        spot.text += " DE";
+        spot.typed += 3;
+        main.show(spot, Qt::white);
+        QCOMPARE(main.spot()->text, QString(" DE"));
+        ++spot.id;
+        main.show(spot, Qt::white);
+        QCOMPARE(main.spot()->text, spot.text);
+        spot.mode = SkimMode::Ft8;
+        main.show(spot, Qt::white);
+        QVERIFY(clear->isHidden());
+    }
+
     void dfnrSettings()
     {
         if (!NoiseReducer::available(NrMethod::DeepFilter)) QSKIP("DeepFilterNet unavailable");

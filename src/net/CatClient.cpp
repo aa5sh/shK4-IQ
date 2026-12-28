@@ -156,9 +156,17 @@ CatClient::CatClient(QObject *parent) : QObject(parent)
         overlay();
         if (!(m_state == before)) emit stateChanged(m_state);
     });
+    // AI5 may stay silent for unchanged settings. Ask once, only for missing
+    // confirmations. A timeout must never authorize a transmission.
+    m_readback.setSingleShot(true);
+    connect(&m_readback, &QTimer::timeout, this, [this] {
+        if (m_online) for (const auto &key : m_pending.keys()) m_socket.write(key + ';');
+    });
     m_message.setSingleShot(true);
     connect(&m_message, &QTimer::timeout, this, [this] {
-        endSending(m_keyed || m_stopped ? QString() : tr("The K4 did not transmit."));
+        const bool missed = !m_keyed && !m_stopped;
+        if (missed && m_typed) stopSending();
+        endSending(missed ? tr("No transmit confirmation from the K4. Check the radio.") : QString());
     });
     m_flush.setSingleShot(true);
     m_flush.setInterval(50);
@@ -171,6 +179,8 @@ CatClient::CatClient(QObject *parent) : QObject(parent)
         m_socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
         m_socket.setSocketOption(QAbstractSocket::KeepAliveOption, 1);
         m_ai5 = m_haveTx = false;
+        m_haveOffset[0] = m_haveOffset[1] = false;
+        m_pending = {{"FT", {}}, {"XT", {}}, {"TS", {}}};
         m_startup.start(4000);
         // Subscribe before the snapshot so no changes are missed. SMH1 enables
         // automatic high-resolution meter reports. Confirm the per-client AI mode.
@@ -254,8 +264,9 @@ void CatClient::requestTiming()
 {
     if (!m_online) return;
     if (m_probe.isValid()) {
-        if (m_probe.elapsed() > 3000) m_timing = {};
-        return;             // never stack requests on a stalled link
+        if (m_probe.elapsed() <= 3000) return;
+        m_timing = {};
+        m_probe.invalidate();
     }
     m_probe.start();
     m_socket.write("K4;");
@@ -263,6 +274,7 @@ void CatClient::requestTiming()
 
 void CatClient::onReadyRead()
 {
+    bool confirmed = false;
     m_buffer += m_socket.readAll();
     const RadioState before = m_state;
     qsizetype end;
@@ -277,6 +289,19 @@ void CatClient::onReadyRead()
         }
         if (r == "AI5") { m_ai5 = true; continue; }
         if (!m_reported.apply(r)) continue;
+        if (r.startsWith("RO")) {
+            const int i = r.startsWith("RO$");
+            if (!m_haveOffset[i]) confirmed = true;
+            m_haveOffset[i] = true;
+        }
+        if (!m_pending.isEmpty()) {
+            const int n = r.size() > 2 && r[2] == '$' ? 3 : 2;
+            auto it = m_pending.find(r.left(n));
+            if (it != m_pending.end() && (!it.value() || *it.value() == r.mid(n).toLongLong())) {
+                m_pending.erase(it);
+                confirmed = true;
+            }
+        }
         if (r.startsWith("IS")) m_raw[r.startsWith("IS$")] = r;
         if (r.startsWith("TQ")) {
             m_haveTx = true;
@@ -292,13 +317,27 @@ void CatClient::onReadyRead()
         setOnline(true, tr("CAT connected · AI5"));
     }
     if (!(m_state == before)) emit stateChanged(m_state);
+    if (confirmed) emit confirmationChanged();
+}
+
+void CatClient::expect(const QByteArray &key, std::optional<qint64> value)
+{
+    m_pending.insert(key, value);
+    m_readback.start(1000);
+    emit confirmationChanged();
+}
+
+bool CatClient::change(const QByteArray &key, const QByteArray &value)
+{
+    if (!send(key + value + ';')) return false;
+    expect(key, value.toLongLong());
+    return true;
 }
 
 bool CatClient::tune(int i, qint64 hz)
 {
     if (!m_online || m_state.transmitting || hz < 100000 || hz > 54000000) return false;
-    m_socket.write((i ? "FB" : "FA") + QByteArray::number(hz).rightJustified(11, '0') + ';');
-    return true;
+    return change(i ? "FB" : "FA", QByteArray::number(hz).rightJustified(11, '0'));
 }
 
 bool CatClient::setCenter(int i, qint64 hz)
@@ -344,7 +383,7 @@ bool CatClient::typeCw(QChar c)
     if (!typingCw() || m_typed >= kMaxCwText) return false;
     if (m_socket.write(command) != command.size()) return false;
     ++m_typed;
-    if (!m_state.transmitting) m_message.start(m_keyed ? 1500 : 3000);
+    if (m_keyed && !m_state.transmitting) m_message.start(1500);
     return true;
 }
 
@@ -367,7 +406,17 @@ bool CatClient::stopSending()
     return true;
 }
 
-bool CatClient::messagesBlocked() const
+bool CatClient::awaitingConfirmation() const
+{
+    if (!m_pending.isEmpty()) return true;
+    const int tx = m_reported.txVfo();
+    // A missing startup RO report is not a confirmed zero offset.
+    if (m_reported.xit && !m_haveOffset[tx]) return true;
+    return m_wish[tx].sendOffset || m_reported.vfo[tx].mode != m_state.vfo[tx].mode ||
+           m_reported.txHz() != m_state.txHz();
+}
+
+bool CatClient::beaconProtected() const
 {
     // Check both the displayed offset and the one confirmed by the radio.
     if (m_stepping || !m_reported.txHz()) return true;
@@ -410,12 +459,23 @@ void CatClient::endSending(const QString &problem)
     emit sendingChanged(false, problem);
 }
 
-bool CatClient::setTxTest(bool on) { return send(on ? "TS1;" : "TS0;"); }
-bool CatClient::setSplit(bool on) { return send(on ? "FT1;" : "FT0;"); }
-bool CatClient::setXit(bool on) { return send(on ? "XT1;" : "XT0;"); }
+bool CatClient::setTxTest(bool on) { return change("TS", on ? "1" : "0"); }
+bool CatClient::setSplit(bool on) { return change("FT", on ? "1" : "0"); }
+bool CatClient::setXit(bool on) { return change("XT", on ? "1" : "0"); }
 bool CatClient::setRit(int i, bool on) { return send(QByteArray(i ? "RT$" : "RT") + (on ? "1;" : "0;")); }
-bool CatClient::swapVfos() { return send("AB5;"); }
-bool CatClient::copyAToB() { return send("AB3;"); }
+bool CatClient::swapVfos()
+{
+    if (!send("AB5;FA;FB;MD;MD$;RO;RO$;")) return false;
+    for (auto key : {"FA", "FB", "MD", "MD$", "RO", "RO$"}) expect(key, {});
+    return true;
+}
+
+bool CatClient::copyAToB()
+{
+    if (!send("AB3;FB;MD$;RO$;")) return false;
+    for (auto key : {"FB", "MD$", "RO$"}) expect(key, {});
+    return true;
+}
 
 bool CatClient::setPreamp(int i, int n)
 {
@@ -527,11 +587,15 @@ void CatClient::flush()
             const int hz = w.offset.value_or(0);
             m_socket.write("RO" + vfo + (hz < 0 ? '-' : '+') + QByteArray::number(std::abs(hz)).rightJustified(4, '0') + ';');
             w.sendOffset = false;
+            expect("RO" + vfo, hz);
         }
         if (!w.sendMode && !w.sendWidth && !w.sendPitch) continue;
         const auto four = [](int hz) { return QByteArray::number(hz / 10).rightJustified(4, '0') + ';'; };
         QByteArray q;
-        if (w.sendMode) q += "MD" + vfo + QByteArray::number(w.mode) + ';';
+        if (w.sendMode) {
+            q += "MD" + vfo + QByteArray::number(w.mode) + ';';
+            expect("MD" + vfo, w.mode);
+        }
         if (w.sendWidth) q += "BW" + vfo + four(w.width);       // first: it may move the center
         if (w.sendPitch) q += "IS" + vfo + (w.pitch == kDefaultPitch ? QByteArray("9999;") : four(w.pitch));
         w.sendMode = w.sendWidth = w.sendPitch = false;
@@ -574,6 +638,8 @@ void CatClient::setOnline(bool online, const QString &message)
     m_online = online;
     if (!online) {
         m_startup.stop();
+        m_readback.stop();
+        m_pending.clear();
         m_probe.invalidate();
         m_timing = {};
         m_reported = m_state = {};

@@ -21,6 +21,8 @@ constexpr Preset kPresets[MessagePanel::kTexts] = {
     {QT_TRANSLATE_NOOP("MessagePanel", "Reply"), "R 5NN TU"},
     {QT_TRANSLATE_NOOP("MessagePanel", "Thanks"), "TU {MYCALL}"},
     {QT_TRANSLATE_NOOP("MessagePanel", "Again?"), "AGN?"},
+    {QT_TRANSLATE_NOOP("MessagePanel", "CW 7"), ""},
+    {QT_TRANSLATE_NOOP("MessagePanel", "CW 8"), ""},
 };
 }
 
@@ -119,7 +121,7 @@ MessagePanel::MessagePanel(QWidget *parent) : QDockWidget(tr("Messages"), parent
     m_pages = new QStackedWidget;
     for (QWidget *w : {cw, voice, static_cast<QWidget *>(m_hint)}) m_pages->addWidget(w);
 
-    struct Body : QWidget { QSize sizeHint() const override { return {450, 420}; } };
+    struct Body : QWidget { QSize sizeHint() const override { return {450, 490}; } };
     auto *body = new Body;
     auto *column = new QVBoxLayout(body);
     column->setContentsMargins(8, 6, 8, 6);
@@ -130,6 +132,10 @@ MessagePanel::MessagePanel(QWidget *parent) : QDockWidget(tr("Messages"), parent
     top->addWidget(m_edit);
     column->addLayout(top);
     column->addWidget(m_stop);
+    m_confirmation = new QLabel;
+    m_confirmation->setObjectName("txConfirmation");
+    m_confirmation->setWordWrap(true);
+    column->addWidget(m_confirmation);
     column->addWidget(m_note);
     column->addWidget(m_pages, 1);
     setWidget(body);
@@ -218,7 +224,8 @@ void MessagePanel::keyboardResult(bool accepted, const QString &text)
 
 void MessagePanel::setState(const State &s)
 {
-    if (!s.ready || s.blocked) m_allow->setChecked(false);
+    if (!s.ready || s.blocked || (m_state.radio.txTest && !s.radio.txTest))
+        m_allow->setChecked(false);
     if (s.typing && !m_state.typing) m_keyboard->clear();
     m_state = s;
     // The next station is another one.
@@ -238,16 +245,21 @@ void MessagePanel::refresh()
     const bool cw = mode == 3 || mode == 7, voice = mode == 1 || mode == 2 || mode == 4 || mode == 5, edit = m_edit->isChecked();
     m_pages->setCurrentIndex(cw ? Cw : voice ? Phone : Neither);
     m_hint->setText(!m_state.ready ? tr("Connect to the K4 with CAT first.") : tr("Messages are for CW and voice modes."));
-    m_allow->setEnabled(m_state.ready && !m_state.blocked);
-    m_allow->setToolTip(m_state.blocked ? tr("Sending is disabled while stepping or on a beacon frequency.") : QString());
-    m_test->setEnabled(m_state.ready && !r.transmitting);
+    const bool allowed = m_state.ready && !m_state.blocked && !m_state.pending;
+    m_allow->setEnabled(allowed);
+    m_allow->setToolTip(m_state.pending ? tr("Waiting for the radio to confirm settings.") :
+                        m_state.blocked ? tr("Sending is disabled while stepping or on a beacon frequency.") : QString());
+    m_confirmation->setVisible(m_state.ready && (m_state.pending || r.txTest));
+    m_confirmation->setText(m_state.testPending ? tr("Waiting for K4 TX test confirmation. Sending disabled.") :
+                            m_state.pending ? tr("Waiting for K4 settings. Sending disabled.") : tr("TX TEST CONFIRMED"));
+    m_test->setEnabled(m_state.ready && !r.transmitting && !m_state.sending);
     m_test->setChecked(r.txTest);
     m_stop->setEnabled(m_state.ready);
     m_edit->setEnabled(cw || voice);
     m_heard->setVisible(!m_state.heardCall.isEmpty() && m_state.heardCall != m_call->text());
     m_heard->setText(m_state.heardCall);
-    const bool may = m_state.ready && !m_state.blocked && m_allow->isChecked() && !edit && !r.transmitting && !m_state.sending;
-    const bool armed = cw && m_state.ready && !m_state.blocked && m_allow->isChecked() && !edit;
+    const bool may = allowed && m_allow->isChecked() && !edit && !r.transmitting && !m_state.sending;
+    const bool armed = cw && allowed && m_allow->isChecked() && !edit;
     if (!armed) m_live->setChecked(false);
     m_live->setVisible(!edit);
     m_keyboard->setVisible(!edit);

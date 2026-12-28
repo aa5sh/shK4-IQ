@@ -182,7 +182,7 @@ public:
         decoder = field(tr("CW decoder"));
         decoder->setText(tr("Off"));
         speech = field(tr("Speech model"));
-        reduction = field(tr("Noise reduction"), tr("Selected method for the current listening mode."));
+        reduction = field(tr("Noise reduction"), tr("Actual noise reduction status for each enabled receiver."));
         grid->setColumnStretch(0, 1);
         grid->setColumnStretch(1, 1);
         auto *footer = new QHBoxLayout;
@@ -310,7 +310,6 @@ void MainWindow::buildDiagnostics(QMenu *menu)
         d->jobs->setText(QStringLiteral("%1 / %2").arg(d->cwJobs).arg(d->ftJobs));
         d->spots->setText(QString::number(m_heard.size()));
         d->speech->setText(m_voice->loadedModel());
-        d->reduction->setText(audioOn() ? m_nr->currentText() : tr("Audio off"));
         const bool iq = m_recording != Capture::Idle, audio = m_recordingAudio != Capture::Idle;
         d->files->setText(iq && audio ? tr("I/Q + audio") : iq ? tr("I/Q") : audio ? tr("Audio") : tr("Off"));
         const double rate = (iq ? d->iqRate.current() : 0) + (audio ? d->audioRate.current() : 0);
@@ -330,7 +329,9 @@ void MainWindow::buildDiagnostics(QMenu *menu)
             const auto bytes = m_history->retainedBytes();
             const auto ms = m_audio->bufferedMs();
             const auto dry = m_audio->underruns();
-            QMetaObject::invokeMethod(d, [this, d, first, ns, frames, bytes, ms, dry] {
+            const auto reduction = m_audio->reductionStatus();
+            QMetaObject::invokeMethod(d, [this, d, first, ns, frames, bytes, ms, dry, reduction] {
+                d->reduction->setText(reduction);
                 d->pending = false;
                 const double time = first || frames == d->lastFrames ? -1 :
                     double(ns - d->lastNs) / double(frames - d->lastFrames) / 1000;

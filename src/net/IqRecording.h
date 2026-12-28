@@ -125,6 +125,7 @@ public:
     QDateTime made() const { return m_made; }
 private:
     bool begin(QString *problem);
+    bool readHeader(QString *problem);
     bool readIndex();
     void scan();
     // The next record's tag and body; false at the end or where the file is damaged.

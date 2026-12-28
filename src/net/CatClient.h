@@ -1,6 +1,7 @@
 #pragma once
 #include <QElapsedTimer>
 #include <QObject>
+#include <QMap>
 #include <QTcpSocket>
 #include <QTimer>
 #include <array>
@@ -120,7 +121,10 @@ public:
     // What the K4 can send of a text. Some characters are commands to it, among them the end of test mode.
     static QString cwText(const QString &text);
     void setBeaconStepping(bool on) { m_stepping = on; }
-    bool messagesBlocked() const;
+    bool beaconProtected() const;
+    bool messagesBlocked() const { return beaconProtected() || awaitingConfirmation(); }
+    bool awaitingConfirmation() const;
+    bool testPending() const { return m_pending.contains("TS"); }
     bool setTxTest(bool on);
     // The K4's own settings. Refused like tune(), and seen in state() once the radio has done them.
     bool setPreamp(int vfoIndex, int n);
@@ -135,6 +139,7 @@ public:
 signals:
     void onlineChanged(bool online, const QString &message);
     void stateChanged(const RadioState &state);
+    void confirmationChanged();
     void sendingChanged(bool sending, const QString &problem);      // why nothing was sent, or empty
 
 private:
@@ -143,6 +148,10 @@ private:
     void discardChanges();
     void flush();
     bool send(const QByteArray &commands);
+    bool change(const QByteArray &key, const QByteArray &value);
+    void expect(const QByteArray &key, std::optional<qint64> value);
+    QMap<QByteArray, std::optional<qint64>> m_pending;
+    QTimer m_readback;
     bool transmit(const QByteArray &command, bool keyboard = false);
     void followSending();
     void endSending(const QString &problem = {});
@@ -168,5 +177,6 @@ private:
     QTimer m_flush;                     // gathers what a drag or a wheel asks for
     Timing m_timing;
     bool m_ai5 = false, m_haveTx = false;
+    bool m_haveOffset[2] = {};
     bool m_online = false, m_running = false;
 };

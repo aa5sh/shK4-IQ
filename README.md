@@ -351,12 +351,13 @@ beside it. **Tune to it** goes to the best; double-click another one in the list
 - Nothing is sent until you tick **Allow transmitting**. That is off again at the next start, when the connection ends and
   when you close the panel. Stepping through beacons also clears it. The app blocks CW and voice messages while
   stepping or when the reported transmit frequency matches a beacon, including split and XIT. The radio's own controls
-  can still transmit.
+  can still transmit. After changing transmit settings, wait for the K4 to confirm them before sending.
+  **TX TEST CONFIRMED** appears when the radio reports test mode is on.
 - **Stop** ends any transmission at once, and **Esc** does so while a message is being sent. Closing the panel or the app or
   disconnecting stops a message too.
-- Which buttons you see depends on the mode of the VFO that transmits: B in split, otherwise A. In CW there are six texts,
+- Which buttons you see depends on the mode of the VFO that transmits: B in split, otherwise A. In CW there are eight texts,
   with what will be sent beside each. In SSB, AM and FM there are the K4's messages 1 to 8. Record those on the radio.
-- **CW keyboard** defaults to line entry. Type in the field below the six messages, edit the line, then press
+- **CW keyboard** defaults to line entry. Type in the field below the eight messages, edit the line, then press
   **Enter** to send. Check **Send as I type** to send each key immediately while the field has focus. A draft
   stays separate and returns when you switch back. Live typing ignores paste and held keys. Backspace cannot
   retract a character already sent. After 60 characters, wait for the K4 to finish before continuing.
@@ -472,7 +473,7 @@ signals on the spectrum, and a list shows frequency, mode, speed, signal-to-nois
   likely right, or came by FT8 or FT4, which check themselves. **Amber** calls only look like callsigns. Many real stations are not in the database.
 - Double-click a name or a row to tune there. With **Sync K4** off, one click listens there in the right mode.
 - **The text of the station you are tuned to** runs in a line under the spectrum, in CW, RTTY and PSK31, with its callsign and speed. With
-  **MAIN + SUB** there is one for each. That station is decoded even when the limit is reached.
+  **MAIN + SUB** there is one for each. **Clear** erases the CW text on that line and decoding continues. That station is decoded even when the limit is reached.
 - **DeepCW** is a neural decoder that copies down to about the noise level in a CW filter. In our simulation 40
   stations took about 2.5 cores of an M4. **ggmorse** took 0.3 but needs better signals.
 - The limit sets how many CW signals are decoded at once, strongest first. Text appears 5 to 8 seconds after it was sent.
