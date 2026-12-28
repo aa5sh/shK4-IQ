@@ -38,6 +38,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class RecordingBrowser;
 class QSlider;
 class QSpinBox;
 class QSplitter;
@@ -65,6 +66,7 @@ private:
     void buildDiagnostics(QMenu *menu);
     QWidget *buildPlaybackBar();
     void choosePlayback();
+    void playFrom(const QString &path, int ms);
     void replay();                      // the last half minute; again: 10 s further back
     void saveReplay();
     void startPlayback(const QString &name);
@@ -191,6 +193,9 @@ private:
     QSlider *m_position;
     QLabel *m_playedName, *m_time;
     double m_duration = 0;
+    QString m_playPath;
+    RecordingBrowser *m_browser;
+    QPushButton *m_bookmark;
     qint64 m_listenHz[2] = {0, 0};      // used when not following the K4
     IqClient::State m_iqState = IqClient::State::Stopped;
     QString m_iqMessage;

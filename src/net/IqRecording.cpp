@@ -346,6 +346,24 @@ bool IqRecordingReader::begin(QString *problem)
     return true;
 }
 
+double IqRecordingReader::indexedDuration(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.read(8) != kMagic || !file.seek(file.size() - 16)) return 0;
+    const QByteArray tail = file.read(16);
+    if (tail.size() != 16 || !tail.endsWith(kEnd)) return 0;
+    const auto offset = qFromLittleEndian<qint64>(tail.constData());
+    if (offset < 8 || offset > file.size() - 36 || !file.seek(offset) || file.read(4) != "K4IX") return 0;
+    QDataStream stream(&file);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    quint32 bytes, count;
+    double duration;
+    stream >> bytes >> duration >> count;
+    if (stream.status() != QDataStream::Ok || bytes != 12 + qint64(count) * 16 ||
+        bytes != file.size() - offset - 24 || !(duration > 0 && duration < 1e9)) return 0;
+    return duration;
+}
+
 bool IqRecordingReader::readIndex()
 {
     const qint64 size = m_file->size();
@@ -442,6 +460,21 @@ void IqRecordingReader::seek(double seconds)
     for (auto &s : m_lastSeq) s.reset();
 }
 
+std::optional<RadioState> IqRecordingReader::seekToFrame(double seconds)
+{
+    seek(seconds);
+    // Walk forward from the preceding index entry. Keep the last tuning change
+    // and leave the first audible frame on each channel marked discontinuous.
+    std::optional<RadioState> state;
+    QByteArray tag, data;
+    while (now() < seconds && m_file->pos() < m_end) {
+        if (!record(tag, data, m_file->peek(4) != "K4ST")) break;
+        if (tag == "K4ST") state = fromJson(data);
+        if (tag == "K4IQ") m_clock.add(*IqProtocol::parseHeader(data.constData()));
+    }
+    return state;
+}
+
 IqPlayer::IqPlayer(QObject *parent) : QObject(parent), m_timer(this)
 {
     m_timer.setInterval(10);
@@ -500,7 +533,7 @@ void IqPlayer::pause()
 void IqPlayer::seek(double seconds)
 {
     if (!m_open) return;
-    m_reader.seek(seconds);
+    if (const auto state = m_reader.seekToFrame(seconds)) emit stateChanged(*state);
     m_ended = false;
     m_base = m_reader.now();
     m_reported = -1;

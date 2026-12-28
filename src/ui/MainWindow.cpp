@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "ui/RecordingBrowser.h"
 #include "ui/FlowLayout.h"
 #include <QApplication>
 #include <QButtonGroup>
@@ -7,7 +8,6 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QFormLayout>
@@ -385,6 +385,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_history, &IqHistory::kept, this, [this](double seconds) { m_kept = seconds; });
     connect(&m_cat, &CatClient::stateChanged, m_history, &IqHistory::setState);
     connect(m_recorder, &IqRecorder::saved, this, [this](const QString &path, const QString &problem) {
+        m_browser->refresh();
         if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
         else QMessageBox::warning(this, tr("Replay"), tr("Not saved: %1").arg(problem));
     });
@@ -398,6 +399,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(m_player, &IqPlayer::opened, this, [this](double duration, const QDateTime &made) {
         m_duration = duration;
+        m_bookmark->setEnabled(!m_playPath.isEmpty());
         m_position->setMaximum(std::max(1, int(duration * 10)));
         if (made.isValid()) m_playedName->setText(m_playedName->text() + "    " + QLocale().toString(made.toLocalTime(), QLocale::ShortFormat));
     });
@@ -407,6 +409,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(m_player, &IqPlayer::positionChanged, this, [this](double at) {
         m_playedMs = int(at * 1000);
+        m_bookmark->setEnabled(!m_playPath.isEmpty() && at < m_duration);
         const auto text = [](double s) { return QStringLiteral("%1:%2").arg(int(s) / 60).arg(int(s) % 60, 2, 10, QChar('0')); };
         m_time->setText(tr("%1 / %2").arg(text(at), text(m_duration)));
         if (m_position->isSliderDown()) return;
@@ -436,6 +439,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_record->setEnabled(true);
         m_record->setChecked(false);
         m_record->setText(tr("Record"));
+        m_browser->refresh();
         if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
         else QMessageBox::warning(this, tr("Recording"), tr("Recording stopped: %1").arg(problem));
     });
@@ -454,6 +458,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_recordAudio->setChecked(false);
         m_recordAudio->setText(tr("Record audio"));
         QMetaObject::invokeMethod(m_audio, [e = m_audio] { e->setTapped(false); });
+        m_browser->refresh();
         if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
         else QMessageBox::warning(this, tr("Record audio"), tr("Recording stopped: %1").arg(problem));
     });
@@ -748,7 +753,7 @@ QWidget *MainWindow::buildHeader()
     m_record = toggle(tr("Record"), tr("Save the I/Q from the radio, everything in both spans, to play again later"));
     m_record->setObjectName("record");
     auto *play = new QPushButton(tr("Play…"));
-    play->setToolTip(tr("Open a recording and use the app on it as if it were live"));
+    play->setToolTip(tr("Browse I/Q recordings, bookmarks and WAV files"));
     m_replay = new QPushButton(tr("Replay"));
     m_replay->setToolTip(tr("Hear the last half minute again, in both spans. Press again to go 10 seconds further back.\n"
                             "It works without having recorded, and the radio stays connected."));
@@ -1135,6 +1140,24 @@ QWidget *MainWindow::buildPlaybackBar()
     m_time = new QLabel;
     m_playedName = new QLabel;
     m_playedName->setObjectName("dim");
+    m_playedName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_browser = new RecordingBrowser(this);
+    connect(m_browser, &RecordingBrowser::playRequested, this, [this](const QString &path, int ms) {
+        if (m_recording != Capture::Idle) {
+            QMessageBox::information(m_browser, tr("Recording"), tr("Finish the I/Q recording before starting playback."));
+            return;
+        }
+        m_browser->hide();
+        playFrom(path, ms);
+    });
+    m_bookmark = new QPushButton(tr("Bookmark"));
+    m_bookmark->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+    m_bookmark->setToolTip(tr("Name this moment in the recording (%1)").arg(m_bookmark->shortcut().toString(QKeySequence::NativeText)));
+    connect(m_bookmark, &QPushButton::clicked, this, [this] {
+        const auto &v = m_played.vfo[playbackVfo()];
+        const QString station = v.hz ? tr("%1 MHz %2").arg(double(v.rxHz()) / 1e6, 0, 'f', 6).arg(RadioState::modeName(v.mode)) : QString();
+        m_browser->addBookmark(m_playPath, m_playedMs, station);
+    });
     m_asRecordedButton = toggle(tr("As recorded"), tr("Tune where the radio was at the time. Off as soon as you tune or change mode."));
     connect(m_asRecordedButton, &QPushButton::clicked, this, [this](bool on) {
         if (!on) return leaveRecordedTuning();
@@ -1149,7 +1172,8 @@ QWidget *MainWindow::buildPlaybackBar()
     l->addWidget(m_position, 1);
     l->addWidget(m_time);
     l->addSpacing(10);
-    l->addWidget(m_playedName);
+    l->addWidget(m_playedName, 1);
+    l->addWidget(m_bookmark);
     l->addWidget(m_asRecordedButton);
     l->addWidget(m_saveReplay);
     l->addWidget(close);
@@ -1234,12 +1258,15 @@ void MainWindow::setAudioRecording(bool on)
 
 void MainWindow::choosePlayback()
 {
-    const QString path = QFileDialog::getOpenFileName(this, tr("Play a recording"), recordingFolder(),
-                                                      tr("I/Q recordings (*.k4iq)"));
-    if (!path.isEmpty()) playFile(path);
+    m_browser->browse(recordingFolder(), m_playPath);
 }
 
 void MainWindow::playFile(const QString &path)
+{
+    playFrom(path, 0);
+}
+
+void MainWindow::playFrom(const QString &path, int ms)
 {
     setAudioRecording(false);
     if (m_replaying) closePlayback(false);
@@ -1247,7 +1274,11 @@ void MainWindow::playFile(const QString &path)
     if (m_reconnect && !m_playing) endConnection();
     m_connectAtStart = false;
     startPlayback(QFileInfo(path).completeBaseName());
-    QMetaObject::invokeMethod(m_player, [p = m_player, path] { p->open(path); });
+    m_playPath = QFileInfo(path).absoluteFilePath();
+    QMetaObject::invokeMethod(m_player, [p = m_player, path, ms] {
+        p->open(path);
+        if (ms > 0) p->seek(ms / 1000.);
+    });
 }
 
 void MainWindow::replay()
@@ -1313,6 +1344,9 @@ void MainWindow::startPlayback(const QString &name)
         m_pan[1]->hide();
     }
     m_playedName->setText(name);
+    m_playedName->setToolTip(name);
+    m_bookmark->setVisible(!m_replaying);
+    m_bookmark->setEnabled(false);
     m_saveReplay->setVisible(m_replaying);
     m_playbackBar->show();
     showConnection();
@@ -1335,6 +1369,7 @@ void MainWindow::closePlayback(bool reconnect)
     const bool replayed = m_replaying;
     m_playing = m_paused = m_replaying = false;
     applyBeacons();
+    m_playPath.clear();
     m_playbackBar->hide();
     {
         const QSignalBlocker a(m_mode), b(m_width);

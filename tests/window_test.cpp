@@ -1,4 +1,6 @@
 #include "ui/MainWindow.h"
+#include "ui/RecordingBrowser.h"
+#include <QTreeWidget>
 #include "ui/PasswordOptions.h"
 #include "dsp/BandActivity.h"
 #include "net/Bands.h"
@@ -444,6 +446,98 @@ private slots:
         peer.write("FA00014250000;MD2;BW0240;IS0140;");
         QTRY_VERIFY(main->shownHz() == 14250000 && button(w, "20")->isChecked()
                     && mode->currentText() == "USB" && width->currentData().toInt() == 2400 && shift->value() == 1400);
+        sim.kill();
+        sim.waitForFinished();
+    }
+
+    void recordingBrowser()
+    {
+        QTemporaryDir dir;
+        const auto ini = dir.filePath("test.ini");
+        QSettings(ini, QSettings::IniFormat).setValue("recordingFolder", dir.path());
+        MainWindow w(ini);
+        w.show();
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        auto *record = button(w, "Record");
+        QTRY_VERIFY_WITH_TIMEOUT(w.findChild<PanadapterWidget *>()->isLive(), 10000);
+        record->click();
+        QTRY_VERIFY(record->isChecked() && record->text() != "Record");
+        QTest::qWait(2600);
+        record->click();
+        QTRY_COMPARE(record->text(), "Record");
+        const auto files = QDir(dir.path()).entryList({"*.k4iq"});
+        QCOMPARE(files.size(), 1);
+        const auto path = dir.filePath(files.first());
+        const auto size = QFileInfo(path).size();
+        QVERIFY(QFile(dir.filePath("Audio.wav")).open(QIODevice::WriteOnly));
+        button(w, "Play…")->click();
+        auto *browser = w.findChild<RecordingBrowser *>();
+        QVERIFY(browser && browser->isVisible());
+        const auto tables = browser->findChildren<QTreeWidget *>();
+        QCOMPARE(tables.size(), 2);
+        auto *search = browser->findChild<QLineEdit *>();
+        QTRY_COMPARE(tables.first()->topLevelItemCount(), 2);
+        search->setText(".k4iq");
+        QVERIFY(tables.first()->currentItem());
+        QCOMPARE(tables.first()->currentItem()->text(0), files.first());
+        button(*browser, "Play recording")->click();
+        auto *bookmark = button(w, "Bookmark");
+        QTRY_VERIFY(bookmark->isVisible() && bookmark->isEnabled());
+        QTest::qWait(700);
+        button(w, "Pause")->click();
+        QTRY_VERIFY(button(w, "Play"));
+        auto name = [](const QString &text) {
+            QTimer::singleShot(0, [text] {
+                auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                dialog->setTextValue(text);
+                dialog->accept();
+            });
+        };
+        name("CQ test");
+        bookmark->click();
+        button(w, "Play…")->click();
+        QTRY_COMPARE(tables.last()->topLevelItemCount(), 1);
+        QCOMPARE(tables.last()->currentItem()->text(1), "CQ test");
+        name("DX opening");
+        button(*browser, "Rename…")->click();
+        QTRY_COMPARE(tables.last()->topLevelItemCount(), 1);
+        search->setText("dx opening");
+        QVERIFY(tables.first()->currentItem() && tables.last()->currentItem());
+        QCOMPARE(tables.first()->currentItem()->text(0), files.first());
+        QCOMPARE(tables.last()->currentItem()->text(1), "DX opening");
+        if (qEnvironmentVariableIsSet("GRAB_RECORDINGS"))
+            QVERIFY(browser->grab().save(qEnvironmentVariable("GRAB_RECORDINGS")));
+        QSignalSpy jump(browser, &RecordingBrowser::playRequested);
+        button(*browser, "Play from here")->click();
+        QCOMPARE(jump.size(), 1);
+        QVERIFY(jump.first()[1].toInt() >= 400);
+        QTRY_VERIFY(button(w, "Pause"));
+        button(w, "Play…")->click();
+        QTRY_COMPARE(tables.last()->topLevelItemCount(), 1);
+        QTimer::singleShot(0, [] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(box);
+            box->button(QMessageBox::Yes)->click();
+        });
+        button(*browser, "Remove")->click();
+        QTRY_COMPARE(tables.first()->topLevelItemCount(), 2);
+        QCOMPARE(tables.last()->topLevelItemCount(), 0);
+        QCOMPARE(QFileInfo(path).size(), size);
+        search->setText("unmatched");
+        QVERIFY(!button(*browser, "Play recording")->isEnabled());
+        search->clear();
+        auto *kind = browser->findChild<QComboBox *>();
+        kind->setCurrentText("WAV");
+        QVERIFY(button(*browser, "Open in system player")->isEnabled());
+        kind->setCurrentText("Bookmarked");
+        QVERIFY(!tables.first()->currentItem());
         sim.kill();
         sim.waitForFinished();
     }

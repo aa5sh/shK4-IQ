@@ -309,7 +309,7 @@ beside it. **Tune to it** goes to the best; double-click another one in the list
 ## Record and play back
 
 **Record** saves everything the K4 sends, both receivers' whole spans, with the radio's frequency, mode, filter and
-S-meter. **Play…** opens a recording and the app works on it as if it were live: spectrum, audio, noise reduction,
+S-meter. Choose an I/Q recording in **Play…** to use the app as if it were live, with spectrum, audio, noise reduction,
 blankers and skimmer. Tune, click and change mode or filter as usual, anywhere in the recorded span. **As recorded** goes
 back to where the radio was at the time, and **Back to live** reconnects.
 
@@ -320,6 +320,21 @@ back to where the radio was at the time, and **Back to live** reconnects.
 - Stations heard in a recording are never sent to your logger.
 - The K4 sends no I/Q while transmitting. Such pauses are shortened to a second.
 - `shK4-IQ --play file.k4iq` starts with a recording. The file format is described in `src/net/IqRecording.h`.
+
+### Recording browser and bookmarks
+
+**Play…** lists I/Q and WAV recordings, newest files first. Search by filename, frequency or bookmark name.
+Use **Bookmarked** to see only recordings with marks. **Change folder…** browses another folder without changing
+where new recordings go. Double-click an I/Q file to play it here or a WAV file to open your system audio player.
+
+1. During saved I/Q playback, click **Bookmark** or press **⌘B** on Mac or **Ctrl+B** on Windows and Linux.
+   The time is captured when you press the button, so you can take your time entering a name.
+2. Open **Play…** again and double-click a bookmark or select it and click **Play from here**. Playback starts
+   at that time with the radio's recorded tuning. The frequency and mode shown beside the bookmark are for reference.
+3. Use **Rename…** or **Remove** to edit bookmarks. Keep the adjacent `.k4iq.bookmarks.json` file with its
+   recording when copying or moving it. The recording itself stays unchanged.
+
+To bookmark an instant replay, save it first and open the saved recording.
 
 ### Instant replay
 

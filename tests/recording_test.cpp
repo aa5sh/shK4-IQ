@@ -165,6 +165,27 @@ private slots:
             }
         }
     }
+    void bookmarkSeek()
+    {
+        const QString path = m_dir.filePath("marks.k4iq");
+        record(path, 4);
+        IqRecordingReader reader;
+        QString problem;
+        QVERIFY(reader.open(path, &problem));
+        QCOMPARE(IqRecordingReader::indexedDuration(path), reader.duration());
+        for (double at : {2.75, 0.39, 1.59}) {
+            const auto state = reader.seekToFrame(at);
+            QVERIFY(state);
+            QCOMPARE(state->vfo[0].hz, 14030000 + 10 * int(at));
+            QVERIFY(reader.now() >= at && reader.now() - at < double(kSamples) / kRate);
+            const auto item = reader.next();
+            QVERIFY(item.frame && item.frame->discontinuity);
+        }
+        reader.close();
+        QVERIFY(QFile::resize(path, 200));
+        QCOMPARE(IqRecordingReader::indexedDuration(path), 0.);
+    }
+
     void seeksWithTheRadioState()
     {
         const QString path = m_dir.filePath("b.k4iq");

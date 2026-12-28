@@ -115,7 +115,9 @@ public:
     bool open(const IqPieces &pieces, QString *problem);
     void close() { m_file.reset(); }
     Item next();
+    static double indexedDuration(const QString &path); // zero for unfinished files, never scans samples
     void seek(double seconds);              // to the second before
+    std::optional<RadioState> seekToFrame(double seconds);
     double now() const { return m_clock.now(); }
     double duration() const { return m_duration; }
     QDateTime made() const { return m_made; }
