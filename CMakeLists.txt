@@ -227,7 +227,7 @@ if(BUILD_TESTING)
   foreach(case scramMatchesRfc7677 scramRejectsWeakParameters decodesAllWidths
       toneLandsOnFrequencyAndLevel parsesCat streamsBothReceivers wrongPasswordStopsAndDoesNotRetry
       changedCertificateIsRefused secondClientWaitsThenTakesOver catPollsAndTunes
-      catSetsModeAndFilter catSplitsAndOffsets catSendsAndStopsMessages filterEdgesBecomeWidthAndPitch)
+      catDropsPendingChangesOnTransmit catProtectsBeacons catSetsModeAndFilter catSplitsAndOffsets catSendsAndStopsMessages filterEdgesBecomeWidthAndPitch)
     add_test(NAME ${case} COMMAND core_test ${case})
     set_tests_properties(${case} PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "QWARN")
   endforeach()

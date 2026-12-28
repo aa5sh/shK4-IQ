@@ -1,4 +1,5 @@
 #pragma once
+#include "RecordingQueue.h"
 #include "audio/AudioEngine.h"
 #include "audio/AudioRecorder.h"
 #include "dsp/IqConditioner.h"
@@ -144,6 +145,7 @@ private:
     CatClient m_cat{this};
     IqPlayer *m_player;         // lives on m_worker
     QThread m_disk;
+    RecordingQueue m_iqQueue{32 * 1024 * 1024}, m_audioQueue{4 * 1024 * 1024};
     IqHistory *m_history;       // lives on m_worker
     double m_kept = 0;          // seconds in it
     bool m_replaying = false;   // what is played comes from there; the radio stays connected
@@ -176,7 +178,9 @@ private:
     QVariant m_liveMode, m_liveWidth;   // of the menus, to go back to
     QPushButton *m_asRecordedButton;
     bool m_playing = false;     // a recording is open, even if paused
-    bool m_paused = false, m_reconnect = false, m_recording = false, m_recordingAudio = false;
+    bool m_paused = false, m_reconnect = false;
+    enum class Capture { Idle, Recording, Stopping };
+    Capture m_recording = Capture::Idle, m_recordingAudio = Capture::Idle;
     // Spots go to the logger only while the skimmer has heard nothing but the radio.
     bool m_spotsLive = true;
     int m_skimmerRun = 0;

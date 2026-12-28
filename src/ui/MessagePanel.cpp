@@ -143,7 +143,7 @@ QString MessagePanel::expand(const QString &text, const QString &ownCall, const 
 
 void MessagePanel::setState(const State &s)
 {
-    if (!s.ready && m_state.ready) m_allow->setChecked(false);
+    if (!s.ready || s.blocked) m_allow->setChecked(false);
     m_state = s;
     // The next station is another one.
     if (const qint64 hz = s.radio.vfo[0].hz; !m_call->text().isEmpty() && hz && std::abs(hz - m_callHz) > 500) {
@@ -162,14 +162,15 @@ void MessagePanel::refresh()
     const bool cw = mode == 3 || mode == 7, voice = mode == 1 || mode == 2 || mode == 4 || mode == 5, edit = m_edit->isChecked();
     m_pages->setCurrentIndex(cw ? Cw : voice ? Phone : Neither);
     m_hint->setText(!m_state.ready ? tr("Connect to the K4 with CAT first.") : tr("Messages are for CW and voice modes."));
-    m_allow->setEnabled(m_state.ready);
+    m_allow->setEnabled(m_state.ready && !m_state.blocked);
+    m_allow->setToolTip(m_state.blocked ? tr("Sending is disabled while stepping or on a beacon frequency.") : QString());
     m_test->setEnabled(m_state.ready && !r.transmitting);
     m_test->setChecked(r.txTest);
     m_stop->setEnabled(m_state.ready);
     m_edit->setEnabled(cw || voice);
     m_heard->setVisible(!m_state.heardCall.isEmpty() && m_state.heardCall != m_call->text());
     m_heard->setText(m_state.heardCall);
-    const bool may = m_state.ready && m_allow->isChecked() && !edit && !r.transmitting && !m_state.sending;
+    const bool may = m_state.ready && !m_state.blocked && m_allow->isChecked() && !edit && !r.transmitting && !m_state.sending;
     for (Text &t : m_texts) {
         QString problem;
         const QString s = expand(t.text->text(), m_state.ownCall, m_call->text(), problem);

@@ -111,6 +111,8 @@ public:
     bool sending() const { return m_sending; }
     // What the K4 can send of a text. Some characters are commands to it, among them the end of test mode.
     static QString cwText(const QString &text);
+    void setBeaconStepping(bool on) { m_stepping = on; }
+    bool messagesBlocked() const;
     bool setTxTest(bool on);
     // The K4's own settings. Refused like tune(), and seen in state() once the radio has done them.
     bool setPreamp(int vfoIndex, int n);
@@ -131,6 +133,7 @@ private:
     void open();
     void poll();
     void onReadyRead();
+    void discardChanges();
     void flush();
     bool send(const QByteArray &commands);
     bool transmit(const QByteArray &command);
@@ -153,7 +156,7 @@ private:
         bool sendOffset = false, sendMode = false, sendWidth = false, sendPitch = false;
         QElapsedTimer age;
     } m_wish[2];
-    bool m_sending = false, m_keyed = false, m_stopped = false;
+    bool m_stepping = false, m_sending = false, m_keyed = false, m_stopped = false;
     QElapsedTimer m_quiet;              // since it was asked for, or last transmitted
     QTimer m_flush;                     // gathers what a drag or a wheel asks for
     int m_tick = 0;

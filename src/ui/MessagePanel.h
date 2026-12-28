@@ -20,6 +20,7 @@ public:
         RadioState radio;
         bool ready = false;             // connected, and not playing a recording
         bool sending = false;           // a message from here
+        bool blocked = false;          // beacon protection
         QString ownCall, heardCall;     // on VFO A, by the skimmer
     };
     explicit MessagePanel(QWidget *parent = nullptr);

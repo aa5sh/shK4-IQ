@@ -1,4 +1,5 @@
 #include "net/CatClient.h"
+#include "cw/BeaconMonitor.h"
 #include <algorithm>
 #include <cmath>
 
@@ -259,6 +260,7 @@ void CatClient::onReadyRead()
         m_sinceReply.start();
         if (r.startsWith("TQ")) {
             m_awaiting = false;
+            if (m_reported.transmitting) discardChanges();
             followSending();
         }
         if (!m_online) setOnline(true, tr("CAT connected"));
@@ -323,9 +325,20 @@ bool CatClient::stopSending()
     return true;
 }
 
+bool CatClient::messagesBlocked() const
+{
+    // Check both the displayed offset and the one confirmed by the radio.
+    if (m_stepping || !m_reported.txHz()) return true;
+    for (const auto hz : beacons::kHz)
+        if (m_state.txHz() == hz || m_reported.txHz() == hz) return true;
+    return false;
+}
+
 bool CatClient::transmit(const QByteArray &command)
 {
+    if (messagesBlocked()) return false;
     if (m_sending && !m_keyed) return false;            // the last one is yet to start
+    if (m_flush.isActive()) flush();     // no delayed writes behind a message
     if (!send(command)) return false;
     m_keyed = m_stopped = false;
     m_quiet.start();
@@ -445,8 +458,19 @@ bool CatClient::setFilter(int i, int width, int pitch)
     return true;
 }
 
+void CatClient::discardChanges()
+{
+    m_flush.stop();
+    for (Wish &w : m_wish) w = {};
+}
+
 void CatClient::flush()
 {
+    m_flush.stop();
+    if (!m_online || m_reported.transmitting || m_state.transmitting) {
+        discardChanges();
+        return;
+    }
     for (int i = 0; i < 2; ++i) {
         Wish &w = m_wish[i];
         const QByteArray vfo = i ? "$" : "";
@@ -502,8 +526,7 @@ void CatClient::setOnline(bool online, const QString &message)
     m_online = online;
     if (!online) {
         m_reported = m_state = {};
-        for (Wish &w : m_wish) w = {};
-        m_flush.stop();
+        discardChanges();
         endSending();
     }
     emit onlineChanged(online, message);

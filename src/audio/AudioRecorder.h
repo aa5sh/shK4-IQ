@@ -15,6 +15,7 @@ public:
 public slots:
     void start(const QString &path, bool alsoPlain);
     void stop();
+    void diskTooSlow() { if (m_heard.isOpen()) finish(tr("The disk could not keep up with the recording")); }
     void process(const AudioBlockPtr &block);
 signals:
     void progress(double seconds, qint64 bytes);            // of all files together

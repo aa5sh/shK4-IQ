@@ -99,6 +99,7 @@ tune to it.
 - **SUB** turns on the K4's sub receiver together with its panadapter, which K4-IQ needs to stream it. If SUB shows only
   flat noise, one of the two is off.
 - **Connect when the app opens** is under **Setup…**. It saves the password in the system keychain.
+  Uncheck **Remember the password** to remove the saved password for the address shown and turn off automatic connection.
 
 ## Listen
 
@@ -266,7 +267,9 @@ beside it. **Tune to it** goes to the best; double-click another one in the list
 **Messages** (⇧⌘M) sends CW texts, and plays the voice messages recorded in the K4. **It transmits.**
 
 - Nothing is sent until you tick **Allow transmitting**. That is off again at the next start, when the connection ends and
-  when you close the panel.
+  when you close the panel. Stepping through beacons also clears it. The app blocks CW and voice messages while
+  stepping or when the reported transmit frequency matches a beacon, including split and XIT. The radio's own controls
+  can still transmit.
 - **Stop** ends any transmission at once, and **Esc** does so while a message is being sent. Closing the panel or the app or
   disconnecting stops a message too.
 - Which buttons you see depends on the mode of the VFO that transmits: B in split, otherwise A. In CW there are six texts,
@@ -286,6 +289,8 @@ back to where the radio was at the time, and **Back to live** reconnects.
 
 - Files go to `Music/shK4-IQ`. At 192 kS/s and 24 bits, one receiver takes about 69 MB a minute and both take 138 MB.
   Recording stops by itself when less than 2 GB is left on the disk.
+- I/Q and audio recordings close if the connection fails permanently. If the disk falls behind and a recording buffer
+  fills, the app saves the queued data and warns you. Wait for **Stopping…** to clear before starting another recording.
 - Stations heard in a recording are never sent to your logger.
 - The K4 sends no I/Q while transmitting. Such pauses are shortened to a second.
 - `shK4-IQ --play file.k4iq` starts with a recording. The file format is described in `src/net/IqRecording.h`.

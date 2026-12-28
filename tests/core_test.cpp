@@ -4,6 +4,7 @@
 #include "net/ScramClient.h"
 #include <QProcess>
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QTest>
 #include <algorithm>
 
@@ -212,6 +213,59 @@ private slots:
         QVERIFY(s.apply("OM -P-----4----") && s.atu == false);
         QVERIFY(s.apply("AN2") && s.txAntenna == 2 && s.apply("AR$5") && s.frontEnd[1].antenna == 5);
     }
+    void catDropsPendingChangesOnTransmit()
+    {
+        QTcpServer radio;
+        QVERIFY(radio.listen(QHostAddress::LocalHost));
+        CatClient cat;
+        cat.start("127.0.0.1", radio.serverPort());
+        QTRY_VERIFY(radio.hasPendingConnections());
+        auto *peer = radio.nextPendingConnection();
+        peer->write("FA00014074000;BW$0270;IS$0150;RO+0010;TQ0;");
+        QTRY_VERIFY(cat.isOnline());
+        QVERIFY(cat.setOffset(0, 123));
+        QVERIFY(cat.setFilter(1, 2000, 1400));
+        QCOMPARE(cat.state().vfo[0].ritHz, 123);
+        peer->write("TQ1;");
+        peer->flush();
+        QTRY_VERIFY(cat.state().transmitting);
+        QCOMPARE(cat.state().vfo[0].ritHz, 10);
+        QCOMPARE(cat.state().vfo[1].bandwidthHz, 2700);
+        QCOMPARE(cat.state().vfo[1].pitchHz, 1500);
+        peer->write("TQ0;");
+        QTRY_VERIFY(!cat.state().transmitting);
+        QTest::qWait(100);
+        const auto sent = peer->readAll();
+        QVERIFY(!sent.contains("RO+0123") && !sent.contains("BW$0200") && !sent.contains("IS$0140"));
+    }
+
+    void catProtectsBeacons()
+    {
+        QTcpServer radio;
+        QVERIFY(radio.listen(QHostAddress::LocalHost));
+        CatClient cat;
+        cat.start("127.0.0.1", radio.serverPort());
+        QTRY_VERIFY(radio.hasPendingConnections());
+        auto *peer = radio.nextPendingConnection();
+        peer->write("FA00014100000;FB00018109900;MD2;MD$3;FT0;TQ0;");
+        QTRY_VERIFY(cat.isOnline());
+        QVERIFY(!cat.playVoice(1));
+        peer->write("FT1;XT1;RO$+0100;");
+        QTRY_COMPARE(cat.state().txHz(), 18110000);
+        QVERIFY(!cat.sendCw("TEST"));
+        QVERIFY(cat.setOffset(1, 0));       // still on the beacon until confirmed
+        QVERIFY(!cat.sendCw("TEST"));
+        peer->write("RO$+0000;");
+        QTRY_VERIFY(!cat.messagesBlocked());
+        cat.setBeaconStepping(true);
+        QVERIFY(!cat.sendCw("TEST"));
+        QVERIFY(cat.stopSending());
+        cat.setBeaconStepping(false);
+        QVERIFY(cat.sendCw("TEST"));
+        peer->write("TQ1;TQ0;");
+        cat.stopSending();
+    }
+
     void catSetsModeAndFilter()
     {
         Sim sim({"--receivers", "1"});

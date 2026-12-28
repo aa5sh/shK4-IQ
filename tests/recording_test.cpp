@@ -1,4 +1,5 @@
 #include "audio/AudioRecorder.h"
+#include "RecordingQueue.h"
 #include "net/IqRecording.h"
 #include <QRandomGenerator>
 #include <QSignalSpy>
@@ -60,6 +61,50 @@ class RecordingTest : public QObject {
         return l;
     }
 private slots:
+    void slowDiskFinalizesOnlyAcceptedData()
+    {
+        // Withhold event processing to simulate a stalled disk without timing assumptions.
+        RecordingQueue queue(16000);
+        IqRecorder r;
+        QSignalSpy stopped(&r, &IqRecorder::stopped);
+        const auto path = m_dir.filePath("slow.k4iq");
+        const auto f = frame(0, 0);
+        r.start(path, {});
+        queue.post(&r, &IqRecorder::process, f, 12000);  // idle, ignored
+        queue.setActive(true);
+        for (int i = 0; i < 100; ++i) queue.post(&r, &IqRecorder::process, f, 12000);
+        QVERIFY(stopped.isEmpty());
+        QCoreApplication::sendPostedEvents(&r);
+        QCOMPARE(stopped.size(), 1);
+        QVERIFY(stopped.first()[1].toString().contains("disk"));
+        IqRecordingReader reader;
+        QString problem;
+        QVERIFY(reader.open(path, &problem));
+        QCOMPARE(frames(reader).size(), 1);
+
+        // A new recording can use the full budget again.
+        r.start(m_dir.filePath("next.k4iq"), {});
+        queue.setActive(true);
+        queue.post(&r, &IqRecorder::process, f, 12000);
+        QCoreApplication::sendPostedEvents(&r);
+        r.stop();
+        QCOMPARE(stopped.size(), 2);
+        QVERIFY(stopped.last()[1].toString().isEmpty());
+
+        AudioRecorder audio;
+        QSignalSpy ended(&audio, &AudioRecorder::stopped);
+        const auto wav = m_dir.filePath("slow.wav");
+        audio.start(wav, false);
+        auto samples = std::make_shared<AudioBlock>();
+        samples->heard.resize(1000);
+        const AudioBlockPtr block = samples;
+        for (int i = 0; i < 3; ++i) queue.post(&audio, &AudioRecorder::process, block, 8000);
+        QCoreApplication::sendPostedEvents(&audio);
+        QCOMPARE(ended.size(), 1);
+        QVERIFY(ended.first()[1].toString().contains("disk"));
+        QCOMPARE(QFileInfo(wav).size(), 4044);
+    }
+
     void writesSoundFiles()
     {
         AudioRecorder r;

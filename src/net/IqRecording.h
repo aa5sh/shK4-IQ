@@ -46,6 +46,7 @@ public:
 public slots:
     void start(const QString &path, const RadioState &state);
     void stop();
+    void diskTooSlow() { if (m_file.isOpen()) finish(tr("The disk could not keep up with the recording")); }
     void setState(const RadioState &state);
     void process(const IqFramePtr &frame);
     void save(const QString &path, const IqPieces &pieces);         // also while recording

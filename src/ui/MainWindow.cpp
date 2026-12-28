@@ -28,6 +28,7 @@
 #include <map>
 #include <tuple>
 #ifdef HAVE_KEYCHAIN
+#include "ui/PasswordOptions.h"
 #include <qt6keychain/keychain.h>
 #endif
 
@@ -417,27 +418,39 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_playPause->setText(on ? tr("Pause") : tr("Play"));
         refreshPanels();
     });
-    connect(m_iq, &IqClient::frameReceived, m_recorder, &IqRecorder::process);
-    connect(&m_cat, &CatClient::stateChanged, m_recorder, &IqRecorder::setState);
+    connect(m_iq, &IqClient::frameReceived, m_recorder, [this](const IqFramePtr &f) {
+        m_iqQueue.post(m_recorder, &IqRecorder::process, f,
+                       f->raw.capacity() + qint64(f->samples.capacity() * sizeof(std::complex<float>)));
+    }, Qt::DirectConnection);
+    connect(&m_cat, &CatClient::stateChanged, this, [this](const RadioState &s) {
+        m_iqQueue.post(m_recorder, &IqRecorder::setState, s, sizeof(s));
+    });
     connect(m_recorder, &IqRecorder::progress, this, [this](double seconds, qint64 bytes) {
-        if (m_recording)
+        if (m_recording == Capture::Recording)
             m_record->setText(tr("● %1:%2  %3").arg(int(seconds) / 60).arg(int(seconds) % 60, 2, 10, QChar('0'))
                                   .arg(QLocale().formattedDataSize(bytes, 0, QLocale::DataSizeSIFormat)));
     });
     connect(m_recorder, &IqRecorder::stopped, this, [this](const QString &path, const QString &problem) {
-        m_recording = false;
+        m_iqQueue.setActive(false);
+        m_recording = Capture::Idle;
+        m_record->setEnabled(true);
         m_record->setChecked(false);
         m_record->setText(tr("Record"));
         if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
         else QMessageBox::warning(this, tr("Recording"), tr("Recording stopped: %1").arg(problem));
     });
-    connect(m_audio, &AudioEngine::audioReady, m_audioRecorder, &AudioRecorder::process);
+    connect(m_audio, &AudioEngine::audioReady, m_audioRecorder, [this](const AudioBlockPtr &block) {
+        m_audioQueue.post(m_audioRecorder, &AudioRecorder::process, block,
+                          qint64((block->heard.capacity() + block->plain.capacity()) * sizeof(Stereo)));
+    }, Qt::DirectConnection);
     connect(m_audioRecorder, &AudioRecorder::progress, this, [this](double seconds, qint64) {
-        if (m_recordingAudio)
+        if (m_recordingAudio == Capture::Recording)
             m_recordAudio->setText(tr("● %1:%2").arg(int(seconds) / 60).arg(int(seconds) % 60, 2, 10, QChar('0')));
     });
     connect(m_audioRecorder, &AudioRecorder::stopped, this, [this](const QString &path, const QString &problem) {
-        m_recordingAudio = false;
+        m_audioQueue.setActive(false);
+        m_recordingAudio = Capture::Idle;
+        m_recordAudio->setEnabled(true);
         m_recordAudio->setChecked(false);
         m_recordAudio->setText(tr("Record audio"));
         QMetaObject::invokeMethod(m_audio, [e = m_audio] { e->setTapped(false); });
@@ -557,15 +570,18 @@ MainWindow::~MainWindow()
     m_labelTimer.stop();
     m_recorder->disconnect(this);
     m_audioRecorder->disconnect(this);
+    m_iqQueue.setActive(false);
+    m_audioQueue.setActive(false);
     QMetaObject::invokeMethod(m_iq, &IqClient::stop, Qt::BlockingQueuedConnection);
     QMetaObject::invokeMethod(m_player, &IqPlayer::close, Qt::BlockingQueuedConnection);
     QMetaObject::invokeMethod(m_recorder, &IqRecorder::stop, Qt::BlockingQueuedConnection);
     QMetaObject::invokeMethod(m_audioRecorder, &AudioRecorder::stop, Qt::BlockingQueuedConnection);
-    m_disk.quit();
-    m_disk.wait();
+
     QMetaObject::invokeMethod(m_audio, &AudioEngine::stop, Qt::BlockingQueuedConnection);
     m_worker.quit();
     m_worker.wait();
+    m_disk.quit();
+    m_disk.wait();
 }
 
 void MainWindow::buildSetup()
@@ -594,17 +610,26 @@ void MainWindow::buildSetup()
     form->addRow(tr("Password"), m_password);
 #ifdef HAVE_KEYCHAIN
     m_remember = new QCheckBox(tr("Remember the password"));
-    m_remember->setToolTip(tr("Store the password in the system keychain after a successful login"));
+    m_remember->setToolTip(tr("Store the password after login. Uncheck to delete the saved password for this address."));
     form->addRow(QString(), m_remember);
 #endif
     m_autoConnect = new QCheckBox(tr("Connect when the app opens"));
     form->addRow(QString(), m_autoConnect);
 #ifdef HAVE_KEYCHAIN
     // It needs the password, which is otherwise stored only at login.
-    connect(m_autoConnect, &QCheckBox::toggled, this, [this](bool on) { if (on) m_remember->setChecked(true); });
+    bindPasswordOptions(m_remember, m_autoConnect, m_host, [this](const QString &key) {
+        m_connectAtStart = false;
+        auto *job = new QKeychain::DeletePasswordJob("com.aa5sh.shk4iq", this);
+        job->setKey(key);
+        connect(job, &QKeychain::Job::finished, this, [this, job] {
+            if (job->error() && job->error() != QKeychain::EntryNotFound)
+                QMessageBox::warning(m_setup, tr("Saved password"), tr("Could not remove the password for %1: %2").arg(job->key(), job->errorString()));
+            else statusBar()->showMessage(tr("Removed saved password for %1").arg(job->key()), 6000);
+        });
+        job->start();
+    });
     connect(m_remember, &QCheckBox::toggled, this, [this](bool on) {
-        if (!on) m_autoConnect->setChecked(false);
-        else if (m_iqState == IqClient::State::Streaming) storePassword();
+        if (on && m_iqState == IqClient::State::Streaming) storePassword();
     });
 #endif
     form->addRow(tr("IQ port"), m_iqPort);
@@ -1147,9 +1172,12 @@ QString MainWindow::recordingFolder() const
 
 void MainWindow::setRecording(bool on)
 {
-    if (on == m_recording) return;
+    if (m_recording != (on ? Capture::Idle : Capture::Recording)) return;
     if (!on) {
-        m_recording = false;
+        m_recording = Capture::Stopping;
+        m_record->setEnabled(false);
+        m_record->setText(tr("Stopping…"));
+        m_iqQueue.setActive(false);
         QMetaObject::invokeMethod(m_recorder, &IqRecorder::stop);
         return;
     }
@@ -1164,15 +1192,20 @@ void MainWindow::setRecording(bool on)
     const qint64 hz = m_spanCenter[0] ? m_spanCenter[0] : m_spanCenter[1];
     const QString name = QStringLiteral("%1 %2 MHz.k4iq").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"))
                              .arg(double(hz) / 1e6, 0, 'f', 3);
-    m_recording = true;
+    m_recording = Capture::Recording;
     m_record->setChecked(true);
     QMetaObject::invokeMethod(m_recorder, [r = m_recorder, path = folder.filePath(name), s = m_cat.state()] { r->start(path, s); });
+    m_iqQueue.setActive(true);
 }
 
 void MainWindow::setAudioRecording(bool on)
 {
-    if (on == m_recordingAudio) return;
+    if (m_recordingAudio != (on ? Capture::Idle : Capture::Recording)) return;
     if (!on) {
+        m_recordingAudio = Capture::Stopping;
+        m_recordAudio->setEnabled(false);
+        m_recordAudio->setText(tr("Stopping…"));
+        m_audioQueue.setActive(false);
         QMetaObject::invokeMethod(m_audioRecorder, &AudioRecorder::stop);
         return;
     }
@@ -1191,9 +1224,10 @@ void MainWindow::setAudioRecording(bool on)
     const int mode = followsRadio() ? v.mode : m_mode->currentData().toInt();
     const QString name = QStringLiteral("%1 %2 MHz %3.wav").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"))
                              .arg(double(hz) / 1e6, 0, 'f', 3).arg(RadioState::modeName(mode));
-    m_recordingAudio = true;
+    m_recordingAudio = Capture::Recording;
     m_recordAudio->setChecked(true);
     QMetaObject::invokeMethod(m_audioRecorder, [r = m_audioRecorder, path = folder.filePath(name), both = m_alsoPlain->isChecked()] { r->start(path, both); });
+    m_audioQueue.setActive(true);
     QMetaObject::invokeMethod(m_audio, [e = m_audio] { e->setTapped(true); });
 }
 
@@ -1703,11 +1737,15 @@ void MainWindow::startStepping()
     m_beaconPanel->setStepping(false);
     if (m_playing) {
         statusBar()->showMessage(tr("Go back to live first"), 4000);
+    } else if (m_cat.sending()) {
+        statusBar()->showMessage(tr("Wait for the message to finish before stepping"), 4000);
     } else if (!m_pan[m_activeVfo]->isLive()) {
         statusBar()->showMessage(tr("Waiting for the spectrum of the chosen VFO"), 4000);
     } else if (tellRadio(m_cat.isOnline() && !m_cat.state().transmitting && v.hz)) {
         m_stepVfo = m_activeVfo;
         m_stepHome = {v.hz, v.mode, v.bandwidthHz, v.pitchHz, {}};
+        m_cat.setBeaconStepping(true);
+        showMessages();
         m_beaconPanel->setStepping(true);
         stepTo(0);
     }
@@ -1724,6 +1762,8 @@ void MainWindow::stopStepping(bool goBack, const QString &why)
 {
     if (m_stepBand < 0) return;
     m_stepBand = -1;
+    m_cat.setBeaconStepping(false);
+    showMessages();
     m_beaconPanel->setStepping(false);
     if (!why.isEmpty()) statusBar()->showMessage(why, 8000);
     if (!goBack || !tune(m_stepVfo, m_stepHome.hz) || !m_stepHome.mode) return;
@@ -1814,7 +1854,7 @@ void MainWindow::findClear()
 void MainWindow::showMessages()
 {
     if (!m_messageButton->isChecked()) return;
-    MessagePanel::State s{m_cat.state(), !m_playing && m_cat.isOnline(), m_cat.sending(), m_spots.ownCall(), {}};
+    MessagePanel::State s{m_cat.state(), !m_playing && m_cat.isOnline(), m_cat.sending(), m_cat.messagesBlocked(), m_spots.ownCall(), {}};
     qint64 nearest = 100;
     for (const SkimmerSpot &spot : m_heard) {
         const qint64 off = std::abs(spot.tuneHz() - s.radio.vfo[0].rxHz());
@@ -2384,6 +2424,8 @@ void MainWindow::onIqState(IqClient::State state, const QString &message)
 
 void MainWindow::onIqFailed(IqClient::Failure why, const QString &message)
 {
+    setRecording(false);
+    setAudioRecording(false);
     m_cat.stop();
     if (why != IqClient::Failure::CertificateChanged) {
         QMessageBox::warning(this, tr("K4-IQ connection"), message);
@@ -2519,8 +2561,9 @@ void MainWindow::loadPassword()
 {
     if (!m_remember->isChecked() || m_host->text().isEmpty()) return;
     auto *job = new QKeychain::ReadPasswordJob("com.aa5sh.shk4iq", this);
-    job->setKey(m_host->text());
+    job->setKey(m_host->text().trimmed());
     connect(job, &QKeychain::Job::finished, this, [this, job] {
+        if (!m_remember->isChecked() || m_host->text().trimmed() != job->key()) return;
         passwordLoaded(job->error() ? QString() : job->textData());
     });
     job->start();

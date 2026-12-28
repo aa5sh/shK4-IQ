@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "ui/PasswordOptions.h"
 #include "dsp/BandActivity.h"
 #include "net/Bands.h"
 #include "net/CatClient.h"
@@ -20,6 +21,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QProcess>
 #include <QSettings>
@@ -41,6 +43,26 @@ class WindowTest : public QObject {
         return nullptr;
     }
 private slots:
+    void forgetsOnlyTheSelectedPassword()
+    {
+        QCheckBox remember, automatic;
+        QLineEdit host("  radio.local  ");
+        QStringList deleted;
+        bindPasswordOptions(&remember, &automatic, &host, [&](const QString &key) { deleted << key; });
+        automatic.setChecked(true);
+        QVERIFY(remember.isChecked());
+        remember.setChecked(false);
+        QVERIFY(!automatic.isChecked() && deleted.isEmpty());
+        automatic.click();
+        remember.click();
+        QVERIFY(!automatic.isChecked());
+        QCOMPARE(deleted, QStringList{"radio.local"});
+        host.clear();
+        remember.click();
+        remember.click();
+        QCOMPARE(deleted.size(), 1);
+    }
+
     void fitsSmallScreens()
     {
         QTemporaryDir dir;
@@ -385,6 +407,51 @@ private slots:
         MainWindow w(dir.filePath("t.ini"));                // kept between runs
         QVERIFY(w.findChild<EqualizerPanel *>()->settings() == voice && button(w, "SQL")->isChecked());
     }
+    void failureFinalizesBothRecordings()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        const auto ini = dir.filePath("test.ini");
+        {
+            QSettings s(ini, QSettings::IniFormat);
+            s.setValue("recordingFolder", dir.path());
+            s.setValue("listen", 0);
+            s.setValue("volumeLevel", 0);
+        }
+        MainWindow w(ini);
+        w.show();
+        const auto connectRadio = [&](const QString &password) {
+            w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), password);
+        };
+        connectRadio("test");
+        QTRY_VERIFY_WITH_TIMEOUT(w.findChild<PanadapterWidget *>("MAIN")->isLive(), 10000);
+        auto *iq = button(w, "Record"), *audio = button(w, "Record audio");
+        iq->click();
+        audio->click();
+        QTRY_VERIFY(iq->text().startsWith("●") && audio->text().startsWith("●"));
+        bool warned = false;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &w, [&] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                warned = box->text().contains("password");
+                box->accept();
+            }
+        });
+        dismiss.start(10);
+        connectRadio("");          // terminal I/Q failure, no manual Disconnect
+        QTRY_VERIFY(warned);
+        QTRY_VERIFY(iq->text() == "Record" && audio->text() == "Record audio");
+        QVERIFY(!iq->isChecked() && !audio->isChecked());
+        QVERIFY(iq->isEnabled() && audio->isEnabled());
+        sim.kill();
+        sim.waitForFinished();
+    }
+
     void sendsMessagesOnlyWhenAllowed()
     {
         QProcess sim;
@@ -868,13 +935,21 @@ private slots:
         const int mode = cat->state().vfo[0].mode, width = cat->state().vfo[0].bandwidthHz;
         QVERIFY(hz() == 14074000 && !step->isChecked());    // on its own it tunes nowhere
 
+        button(w, "Messages")->click();
+        auto *allow = w.findChild<QCheckBox *>("allowTransmit");
+        allow->click();
+        QVERIFY(allow->isChecked());
         step->click();
+        QVERIFY(!allow->isChecked() && !allow->isEnabled());
+        QVERIFY(w.findChild<QPushButton *>("stopSending")->isEnabled());
+        QVERIFY(!cat->playVoice(1));
         for (const qint64 at : {14100000, 18110000, 21150000, 24930000, 28200000, 14100000})
             QTRY_VERIFY2_WITH_TIMEOUT(hz() == at, qPrintable(QString::number(hz())), 6000);
         QTRY_VERIFY2(now->text().contains("20 m"), qPrintable(now->text()));
         QCOMPARE(cat->state().vfo[1].hz, 14030000);
         step->click();                                      // and back, as it was
         QTRY_VERIFY(hz() == 14074000 && cat->state().vfo[0].mode == mode && cat->state().vfo[0].bandwidthHz == width);
+        QTRY_VERIFY(allow->isEnabled() && !allow->isChecked());
         QTest::qWait(3500);
         QCOMPARE(hz(), 14074000);
 
@@ -1375,7 +1450,10 @@ private slots:
         sound->click();
         QTRY_VERIFY_WITH_TIMEOUT(sound->text() == QString::fromUtf8("● 0:01"), 5000);
         sound->click();
+        QVERIFY(!sound->isEnabled());
+        sound->click();
         QTRY_COMPARE(sound->text(), "Record audio");
+        QVERIFY(sound->isEnabled());
         QVERIFY(!sound->isChecked());
         QCOMPARE(sounds().size(), 2);
         QVERIFY(sounds()[0].fileName().contains("7.205 MHz USB"));
@@ -1387,7 +1465,10 @@ private slots:
         QVERIFY(record->isChecked());
         QTest::qWait(1800);
         record->click();
+        QVERIFY(!record->isEnabled());
+        record->click();                                // ignore restart until the file closes
         QTRY_COMPARE(record->text(), "Record");
+        QVERIFY(record->isEnabled() && !record->isChecked());
         const auto files = QDir(dir.path()).entryList({"*.k4iq"});
         QCOMPARE(files.size(), 1);
         button(third, "30")->click();                   // the radio moves on
