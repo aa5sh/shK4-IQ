@@ -20,6 +20,11 @@ work below. Each component keeps its own license.
 GPLv3 section 13 allows combining the AGPL part with this program. For that part the AGPL applies: if a modified
 version is offered to users over a network, they must be able to get its source.
 
+MNR follows the Wiener estimator and tuning described in AetherSDR's
+[MacNRFilter](https://github.com/aethersdr/AetherSDR/blob/51947d5c03cd0f2130438588875a5f9434704f9c/src/core/MacNRFilter.h)
+([GPLv3](https://github.com/aethersdr/AetherSDR/blob/51947d5c03cd0f2130438588875a5f9434704f9c/LICENSE)).
+The shK4-IQ implementation uses its own cross-platform FFT, mono receiver buffers and a decibel strength scale.
+
 The RNNoise and libspecbleach copies came from the [AetherSDR](https://github.com/aethersdr/AetherSDR) repository (GPLv3). The RNNoise copy
 includes AetherSDR's dry-mix addition, described in
 [AETHERSDR-PATCHES.md](third_party/rnnoise/AETHERSDR-PATCHES.md). For this project the RNNoise weights were converted

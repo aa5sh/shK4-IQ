@@ -773,6 +773,48 @@ private slots:
             QVERIFY2(10 * std::log10(nout / nin) < -10, NoiseReducer::label(m));
         }
     }
+    void mnrStrengthAndMute()
+    {
+        auto nr = NoiseReducer::create(NrMethod::Mnr);
+        QVERIFY(nr);
+        QCOMPARE(nr->latency(), 1024);
+        std::mt19937 rng(29);
+        std::normal_distribution<float> noise(0, .02f);
+        std::vector<float> input(96 * 512);
+        for (float &v : input) v = noise(rng);
+        auto dry = input;
+        nr->setStrength(0);
+        for (int i = 0; i < int(dry.size()); i += 311)
+            nr->process(dry.data() + i, std::min(311, int(dry.size()) - i));
+        for (int i = 0; i < int(dry.size()); ++i) {
+            const float expected = i < nr->latency() ? 0.f : input[i - nr->latency()];
+            QVERIFY(std::abs(dry[i] - expected) < 1e-6f);
+        }
+
+        // Zero strength should keep learning. A long mute should not teach
+        // the estimator that the background noise has disappeared.
+        nr->setStrength(1);
+        std::vector<float> mute(128 * 512);
+        nr->process(mute.data(), int(mute.size()));
+        auto wet = input;
+        // A short signal arriving just after the mute should stand out.
+        for (int i = 0; i < 4800; ++i)
+            wet[i] += .08f * float(std::sin(kTwoPi * 750 * i / 48000));
+        nr->process(wet.data(), int(wet.size()));
+        double projection = 0, before = 0, after = 0;
+        for (int i = 0; i < 9600; ++i) {
+            const float y = wet[i + nr->latency()];
+            QVERIFY(std::isfinite(y));
+            if (i >= 2400 && i < 4800) projection += y * std::sin(kTwoPi * 750 * i / 48000);
+            if (i >= 6000) {
+                before += input[i] * input[i];
+                after += y * y;
+            }
+        }
+        QVERIFY(2 * projection / 2400 > .05);
+        QVERIFY(after < .025 * before);
+    }
+
     void nnrCw()
     {
         for (NrMethod m : {NrMethod::NnrStandard, NrMethod::NnrPremium}) {

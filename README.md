@@ -6,7 +6,7 @@ A Mac and Windows panadapter, receiver and skimmer for the Elecraft K4. It takes
 ![An 80 meter evening: a voice on 3.860 MHz with noise reduction on](docs/images/voice.png)
 
 - **See the band:** spectrum and waterfall for both receivers, in S units, with clicks that land exactly on a signal
-- **Hear it better:** six noise reduction methods, two noise blankers, automatic and manual notches, a CW peak filter
+- **Hear it better:** seven noise reduction methods, two noise blankers, automatic and manual notches, a CW peak filter
 - **Run the radio:** tuning, bands, mode, filter, A/B, split, RIT and XIT, kept in sync with the K4's own controls
 - **Find stations:** a skimmer that decodes the CW, RTTY, PSK31, FT8 and FT4 in the span, DX clusters, Parks on the Air, alerts, a
   feed for your logger, and a list of who hears you
@@ -199,7 +199,12 @@ little later.
 | DeepFilter | Voice | Larger neural network with the quietest pauses. Best on strong stations: it loses the most of a weak voice. About 7% of a CPU core. Bypassed in CW. Not offered on a Mac in a virtual machine, where it cannot run. If it crashes the app elsewhere, start the app with `K4IQ_NO_DEEPFILTER=1` in the environment. See Build |
 | NNR Standard | Voice and CW | WDSP neural noise reduction with separate speech and Morse models. Start here for lower CPU use. |
 | NNR Premium | Voice and CW | Uses a larger speech model and more frequent updates for Morse. |
+| MNR (Wiener) | Voice | Tracks background noise over about a quarter second. Adds 21 ms of delay. |
 | SpecBleach | Voice and CW | Gentler. Built only if FFTW is installed (`brew install fftw`) |
+
+For **MNR (Wiener)**, try 50% strength and adjust by ear. The slider sets the maximum attenuation from 0 to 26 dB.
+MNR uses the same filter on every platform and needs no model download. It can treat sustained tones as noise,
+so try NNR's dedicated Morse models for CW.
 
 For **NNR**, choose the method once in voice and again in CW if you want it in both. Each receiver loads its own
 model in the background. SSB, AM and FM use speech, CW and CW reverse use Morse, and data modes bypass NNR.

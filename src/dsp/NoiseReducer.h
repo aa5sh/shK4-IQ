@@ -2,7 +2,7 @@
 #include <QMetaType>
 #include <memory>
 
-enum class NrMethod { Off, Spectral, RnNoise, SpecBleach, DeepFilter, NnrStandard, NnrPremium };
+enum class NrMethod { Off, Spectral, RnNoise, SpecBleach, DeepFilter, NnrStandard, NnrPremium, Mnr };
 Q_DECLARE_METATYPE(NrMethod)
 
 // One noise reduction method on mono 48 kHz audio. To add another, implement
@@ -27,4 +27,4 @@ public:
 };
 inline constexpr NrMethod allNrMethods[] = {NrMethod::Off, NrMethod::Spectral, NrMethod::RnNoise,
                                             NrMethod::SpecBleach, NrMethod::DeepFilter,
-                                            NrMethod::NnrStandard, NrMethod::NnrPremium};
+                                            NrMethod::NnrStandard, NrMethod::NnrPremium, NrMethod::Mnr};

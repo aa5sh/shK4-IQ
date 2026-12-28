@@ -38,26 +38,20 @@ float expint1(float x)
     return std::exp(-x) / x * n / d;
 }
 
-// Log-spectral amplitude estimator (Ephraim & Malah 1985) with speech-presence
-// weighting (Cohen 2002). The noise spectrum is tracked continuously, also
-// under speech, from the presence probability (Gerkmann & Hendriks 2012).
-class SpectralReducer final : public NoiseReducer {
-    static constexpr int N = 2048, kHop = N / 4, kBins = N / 2 + 1, kLearn = 12;
-    using C = std::complex<float>;
+// Shared overlap-add for spectral methods. Both use a square-root Hann
+// window on analysis and synthesis, with the scale set by the overlap.
+template<int N, int kHop>
+class SpectralFrames : public NoiseReducer {
+protected:
+    static constexpr int kBins = N / 2 + 1;
+    std::array<Fft::C, N> m_z{};
+    SpectralFrames()
+    {
+        for (int i = 0; i < N; ++i) m_window[size_t(i)] = float(std::sin(std::numbers::pi * i / N));
+    }
+    virtual void filter(float meanPower) = 0;
 public:
-    SpectralReducer()
-    {
-        for (int i = 0; i < N; ++i)     // root-Hann in and out: overlaps sum to 2
-            m_window[size_t(i)] = float(std::sin(std::numbers::pi * i / N));
-        m_presence.fill(.5f);
-        setStrength(.5f);
-    }
     int latency() const override { return N; }
-    void setStrength(float s) override
-    {
-        m_floor = fromDb(-6 - 28 * s);
-        m_bias = 1 + s;
-    }
     void process(float *x, int n) override
     {
         for (int i = 0; i < n; ++i) {
@@ -72,9 +66,50 @@ public:
 private:
     void frame()
     {
-        for (int i = 0; i < N; ++i) m_z[size_t(i)] = m_in[size_t(i)] * m_window[size_t(i)];
+        float power = 0;
+        for (int i = 0; i < N; ++i) {
+            const float x = m_in[size_t(i)];
+            power += x * x;
+            m_z[size_t(i)] = x * m_window[size_t(i)];
+        }
         std::copy(m_in.begin() + kHop, m_in.end(), m_in.begin());
         m_fft.forward(m_z.data());
+        filter(power / N);
+        // Real output: rebuild the upper half, conjugated for the inverse.
+        for (int k = 0; k < kBins; ++k) m_z[size_t(k)] = std::conj(m_z[size_t(k)]);
+        for (int k = kBins; k < N; ++k) m_z[size_t(k)] = std::conj(m_z[size_t(N - k)]);
+        m_fft.forward(m_z.data());
+        for (int i = 0; i < N; ++i)
+            m_sum[size_t(i)] += m_z[size_t(i)].real() * m_window[size_t(i)] * (2.f * kHop / (N * N));
+        std::copy_n(m_sum.begin(), kHop, m_out.begin());
+        std::copy(m_sum.begin() + kHop, m_sum.end(), m_sum.begin());
+        std::fill(m_sum.end() - kHop, m_sum.end(), 0.f);
+    }
+    Fft m_fft{N};
+    std::array<float, N> m_window{}, m_in{}, m_sum{};
+    std::array<float, kHop> m_out{};
+    int m_fill = 0;
+};
+
+// Log-spectral amplitude estimator (Ephraim & Malah 1985) with speech-presence
+// weighting (Cohen 2002). The noise spectrum is tracked continuously, also
+// under speech, from the presence probability (Gerkmann & Hendriks 2012).
+class SpectralReducer final : public SpectralFrames<2048, 512> {
+    static constexpr int kLearn = 12;
+public:
+    SpectralReducer()
+    {
+        m_presence.fill(.5f);
+        setStrength(.5f);
+    }
+    void setStrength(float s) override
+    {
+        m_floor = fromDb(-6 - 28 * s);
+        m_bias = 1 + s;
+    }
+private:
+    void filter(float) override
+    {
         const bool learning = m_frames < kLearn;
         for (int k = 0; k < kBins; ++k) {
             const size_t i = size_t(k);
@@ -100,23 +135,66 @@ private:
             m_z[i] *= g;
         }
         ++m_frames;
-        // Real output: rebuild the upper half, conjugated for the inverse.
-        for (int k = 0; k < kBins; ++k) m_z[size_t(k)] = std::conj(m_z[size_t(k)]);
-        for (int k = kBins; k < N; ++k) m_z[size_t(k)] = std::conj(m_z[size_t(N - k)]);
-        m_fft.forward(m_z.data());
-        for (int i = 0; i < N; ++i)
-            m_sum[size_t(i)] += m_z[size_t(i)].real() * m_window[size_t(i)] * (.5f / N);
-        std::copy_n(m_sum.begin(), kHop, m_out.begin());
-        std::copy(m_sum.begin() + kHop, m_sum.end(), m_sum.begin());
-        std::fill(m_sum.end() - kHop, m_sum.end(), 0.f);
     }
-    Fft m_fft{N};
-    std::array<float, N> m_window{}, m_in{}, m_sum{};
-    std::array<float, kHop> m_out{};
-    std::array<C, N> m_z{};
     std::array<float, kBins> m_noise{}, m_presence{}, m_clean{};
     float m_floor = .1f, m_bias = 1;
-    int m_fill = 0, m_frames = 0;
+    int m_frames = 0;
+};
+
+// MNR follows the minimum-statistics Wiener estimator in AetherSDR's
+// MacNRFilter (see ACKNOWLEDGMENTS.md). Each receiver has its own history.
+class MnrReducer final : public SpectralFrames<1024, 512> {
+    static constexpr int kHistory = 25;   // 267 ms at 48 kHz
+    struct Bin {
+        std::array<float, kHistory> history{};
+        float smooth = 0, noise = 0, post = 1, gain = 1;
+    };
+public:
+    MnrReducer() { setStrength(.5f); }
+    void setStrength(float s) override
+    {
+        // Even steps in maximum attenuation (0 to 26 dB). Keep the
+        // estimator running at zero so increasing strength is immediate.
+        m_mix = (1 - std::pow(.05f, std::clamp(s, 0.f, 1.f))) / .95f;
+    }
+private:
+    void filter(float meanPower) override
+    {
+        const bool learn = meanPower >= 1e-8f;  // freeze during mute and TX gaps
+        for (int i = 0; i < kBins; ++i) {
+            auto &b = m_bins[i];
+            if (learn) {
+                const float power = std::norm(m_z[i]);
+                if (!m_ready) {
+                    b.smooth = power;
+                    b.history.fill(power);
+                    b.noise = std::max(1e-10f, .25f * power);
+                } else {
+                    b.smooth += .2f * (power - b.smooth);
+                    b.history[m_next] = b.smooth;
+                    // Debias the minimum. Follow falling noise immediately,
+                    // but let it rise slowly to avoid chasing syllables.
+                    const float minimum = *std::min_element(b.history.begin(), b.history.end());
+                    const float target = std::max(1e-10f, 1.85f * minimum);
+                    b.noise = target < b.noise ? target : std::lerp(b.noise, target, .1f);
+                }
+                const float post = power / b.noise;
+                const float prior = .92f * b.gain * b.gain * b.post + .08f * std::max(0.f, post - 1);
+                const float wiener = std::max(.05f, prior / (prior + 2));
+                b.gain += .3f * (wiener - b.gain);
+                b.post = post;
+            }
+            m_z[i] *= std::lerp(1.f, b.gain, m_mix);
+        }
+        if (learn) {
+            m_ready = true;
+            m_next = (m_next + 1) % kHistory;
+        }
+    }
+    std::array<Bin, kBins> m_bins{};
+    int m_next = 0;
+    bool m_ready = false;
+    float m_mix = 0;
 };
 
 // Xiph RNNoise: a small recurrent network trained to keep speech.
@@ -413,6 +491,7 @@ std::unique_ptr<NoiseReducer> NoiseReducer::create(NrMethod m, bool cw)
         if (cw) return nr;
         return guarded(std::move(nr));
     }
+    case NrMethod::Mnr: return std::make_unique<MnrReducer>();
     case NrMethod::Off: break;
     case NrMethod::Spectral: return std::make_unique<SpectralReducer>();
     case NrMethod::RnNoise: return guarded(validOrNull<RnNoiseReducer>());
@@ -439,7 +518,7 @@ bool NoiseReducer::available(NrMethod m)
     if (m == NrMethod::DeepFilter) return false;
 #endif
     if (m == NrMethod::DeepFilter && !canRunDeepFilter()) return false;
-    return m >= NrMethod::Off && m <= NrMethod::NnrPremium;
+    return m >= NrMethod::Off && m <= NrMethod::Mnr;
 }
 
 const char *NoiseReducer::label(NrMethod m)
@@ -447,6 +526,7 @@ const char *NoiseReducer::label(NrMethod m)
     switch (m) {
     case NrMethod::NnrStandard: return "NNR Standard";
     case NrMethod::NnrPremium: return "NNR Premium";
+    case NrMethod::Mnr: return "MNR (Wiener)";
     case NrMethod::Off: return "Off";
     case NrMethod::Spectral: return "Spectral (LSA)";
     case NrMethod::RnNoise: return "RNNoise (neural)";
