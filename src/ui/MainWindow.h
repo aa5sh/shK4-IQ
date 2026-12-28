@@ -63,6 +63,8 @@ private:
     QWidget *buildAudioStrip();
     void showSetup();
     void buildMenu();
+    void saveWaterfall(int channel);
+    void buildUpdates();
     void buildDiagnostics(QMenu *menu);
     QWidget *buildPlaybackBar();
     void choosePlayback();
@@ -201,6 +203,7 @@ private:
     QString m_iqMessage;
 
     QSplitter *m_split;
+    int m_spectrumPercent = 40;
     PanadapterWidget *m_pan[2];
     QMenu *m_spans;                     // widths to zoom to
     SkimmerPanel *m_skimmer;

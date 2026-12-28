@@ -91,6 +91,13 @@ tune to it.
 - **Peak hold** under **Display** adds a line at the highest level each frequency has reached, for 5 or 30 seconds or
   until you press **Clear peaks**. It starts over when the span moves.
 - **Display** has the waterfall colors, FFT size, speed and levels.
+- In the menu bar, **Display → Spectrum and Waterfall** adjusts the share of each receiver's display used by the
+  spectrum, from 20% to 80%. The default is 40%. Choose **MAIN and SUB side by side** to put the receivers next
+  to each other. Both preferences are remembered.
+- **Display → Save Waterfall** saves a PNG of MAIN or SUB, including the spectrum and any visible station labels.
+  The image freezes before the file picker opens. The footer shows the newest row's UTC time when known, the visible
+  frequency range and the VFO frequency when available. During playback the signal time comes from the recording.
+  PNG text fields store `Receiver`, `CapturedUTC`, `SignalUTC`, `LowHz`, `HighHz` and `VFOHz` when available.
 - **Buttons at the Top** in the Display menu chooses which buttons the top row has; right-clicking an empty part of the row
   opens the same list. At first **List**, **Spots…**, **Heard by**, **Find clear**, **Activity**, **Map**, **Beacons**,
   **Memories** and **Messages** are left out. All of them are in the Display menu, with their shortcuts.
@@ -124,8 +131,17 @@ The two graphs show up to a minute of I/Q throughput and average processing time
 - **Audio underruns** count how often playback ran dry since the app opened. Transmit pauses can cause these too.
 - **File growth** combines I/Q and audio recorder writes. Queue sizes include the memory held by pending writes.
   Replay history shows the live buffer only. A replay or save can temporarily hold extra data.
-- **Copy report** and **Export…** capture the displayed readings with a UTC timestamp. They omit addresses,
-  passwords, callsigns, frequencies, filenames and decoded text. Nothing is sent automatically.
+- **Copy report** and **Export…** capture the displayed readings with a UTC timestamp, operating system, CPU
+  architecture, app and Qt versions. They omit addresses, passwords, callsigns, frequencies, filenames and decoded
+  text. Nothing in the report is sent automatically.
+
+## Updates
+
+Use **Help → Check for Updates…** to compare your version with the latest stable release on GitHub.
+**Check for Updates Automatically** is off by default. Enable it to check on startup and while the app is open,
+at most once per 24 hours. Automatic checks announce each newer version once. Manual checks are always available.
+The check contacts GitHub without sending settings, reports or radio data. **View release** opens the release
+page in your browser. You choose whether to download and install it.
 
 ## Listen
 

@@ -289,6 +289,43 @@ private slots:
         feed(-90, 14090000);                        // another place, other signals
         QVERIFY(std::abs(top() + 90) < 2);
     }
+    void waterfallSnapshot()
+    {
+        PanadapterWidget w("SUB", Qt::yellow);
+        w.resize(1054, 600);
+        w.show();
+        QVERIFY(w.snapshot().isNull());
+        const QDateTime utc({2026, 12, 24}, {14, 5, 2, 345}, QTimeZone::utc());
+        auto r = std::make_shared<SpectrumRow>(*row(14080000));
+        r->utcMs = utc.toMSecsSinceEpoch();
+        w.addRow(r);
+        w.setVfo(14082000, {});
+        w.showSpan(20000);
+        QTemporaryDir dir;
+        const auto path = dir.filePath("waterfall.png");
+        for (int ratio : {20, 50, 80}) {
+            DisplaySettings settings;
+            settings.spectrumPercent = ratio;
+            w.setDisplay(settings);
+            const auto top = 48 + (600 - 48) * ratio / 100;
+            QCOMPARE(w.utcAt(top + .1), r->utcMs);
+            QCOMPARE(w.utcAt(top - 1), 0);
+            QVERIFY(w.snapshot().save(path));
+            QImage image(path);
+            QVERIFY(image.height() > w.height() * w.devicePixelRatioF());
+            QCOMPARE(image.text("Receiver"), "SUB");
+            QCOMPARE(image.text("SignalUTC"), utc.toString(Qt::ISODateWithMs));
+            QVERIFY(QDateTime::fromString(image.text("CapturedUTC"), Qt::ISODateWithMs).isValid());
+            QCOMPARE(image.text("VFOHz"), "14082000");
+            QCOMPARE(image.text("LowHz"), "14072000");
+            QCOMPARE(image.text("HighHz"), "14092000");
+        }
+        w.clear();
+        QVERIFY(w.snapshot().isNull());
+        w.addRow(row(14080000));
+        QVERIFY(w.snapshot().text("SignalUTC").isEmpty());
+    }
+
     void marksTimes()
     {
         PanadapterWidget w("MAIN", Qt::green);

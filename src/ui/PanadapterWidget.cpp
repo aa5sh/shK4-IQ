@@ -102,7 +102,7 @@ int PanadapterWidget::axisHeight() const
 QRect PanadapterWidget::traceRect() const
 {
     const int body = height() - kTop - axisHeight();
-    return {kLeft, kTop, std::max(1, width() - kLeft - kRight), std::max(1, body * 2 / 5)};
+    return {kLeft, kTop, std::max(1, width() - kLeft - kRight), std::max(1, body * std::clamp(m_display.spectrumPercent, 20, 80) / 100)};
 }
 QRect PanadapterWidget::waterfallRect() const
 {
@@ -434,6 +434,44 @@ void PanadapterWidget::rebuildWaterfall()
     if (m_viewSpan <= 0) return;
     const int rows = std::min(m_waterfall.height(), int(m_history.size()));
     for (int y = 0; y < rows; ++y) paintRow(y, m_history[size_t(y)]);
+}
+
+QImage PanadapterWidget::snapshot()
+{
+    if (!m_row || m_viewSpan <= 0) return {};
+    const auto plot = grab();
+    const auto utc = m_row->utcMs ? QDateTime::fromMSecsSinceEpoch(m_row->utcMs, QTimeZone::utc()) : QDateTime();
+    const auto low = qRound64(m_viewLow), high = qRound64(m_viewLow + m_viewSpan);
+    const auto mhz = [](qint64 hz) { return QString::number(double(hz) / 1e6, 'f', 6); };
+    const auto when = utc.isValid() ? utc.toString("yyyy-MM-dd HH:mm:ss 'UTC'") : tr("Signal UTC unknown");
+    const auto range = tr("%1 – %2 MHz").arg(mhz(low), mhz(high));
+    const auto station = m_vfo.hz ? tr("VFO %1 MHz").arg(mhz(m_vfo.hz)) : QString();
+    const auto line = m_name + "   " + when;
+    const auto detail = range + "   " + station;
+    const auto dpr = plot.devicePixelRatio();
+    const int lineHeight = fontMetrics().height() + 4;
+    const bool wrap = fontMetrics().horizontalAdvance(line + detail) + 40 > width();
+    const int footer = (wrap ? 2 : 1) * lineHeight + 10;
+    QImage image(plot.width(), plot.height() + qCeil(footer * dpr), QImage::Format_RGB32);
+    image.setDevicePixelRatio(dpr);
+    image.fill(kBackground);
+    QPainter p(&image);
+    p.drawPixmap(0, 0, plot);
+    p.setFont(font());
+    p.setPen(m_color);
+    QRect box(12, height() + 5, width() - 24, lineHeight);
+    p.drawText(box, Qt::AlignLeft | Qt::AlignVCenter, line);
+    p.setPen(QColor("#e4edf5"));
+    if (wrap) box.translate(0, lineHeight);
+    p.drawText(box, (wrap ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, detail);
+    p.end();
+    image.setText("Receiver", m_name);
+    image.setText("CapturedUTC", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+    if (utc.isValid()) image.setText("SignalUTC", utc.toString(Qt::ISODateWithMs));
+    image.setText("LowHz", QString::number(low));
+    image.setText("HighHz", QString::number(high));
+    if (m_vfo.hz) image.setText("VFOHz", QString::number(m_vfo.hz));
+    return image;
 }
 
 void PanadapterWidget::resizeEvent(QResizeEvent *) { rebuildWaterfall(); }

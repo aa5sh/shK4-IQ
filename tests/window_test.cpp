@@ -1,4 +1,6 @@
 #include "ui/MainWindow.h"
+#include "net/ReleaseInfo.h"
+#include <QSplitter>
 #include "ui/RecordingBrowser.h"
 #include <QTreeWidget>
 #include "ui/PasswordOptions.h"
@@ -542,6 +544,49 @@ private slots:
         sim.waitForFinished();
     }
 
+    void releaseChecks()
+    {
+        using namespace ReleaseInfo;
+        const auto latest = stableVersion(R"({"tag_name":"v0.22.10","draft":false,"prerelease":false})");
+        QCOMPARE(latest, QVersionNumber(0, 22, 10));
+        QVERIFY(latest > QVersionNumber(0, 22, 9));
+        QVERIFY(stableVersion(R"({"tag_name":"v1.0.0","draft":true,"prerelease":false})").isNull());
+        QVERIFY(stableVersion(R"({"tag_name":"v1.0.0","draft":false,"prerelease":true})").isNull());
+        QVERIFY(stableVersion(R"({"tag_name":"v1.0.0-rc1","draft":false,"prerelease":false})").isNull());
+        QVERIFY(stableVersion("invalid").isNull());
+        QVERIFY(due(0, 100000));
+        QVERIFY(!due(100000, 186399));
+        QVERIFY(due(100000, 186400));
+        QVERIFY(due(100000, 99999));
+    }
+
+    void displayPreferences()
+    {
+        QTemporaryDir dir;
+        const auto ini = dir.filePath("test.ini");
+        auto action = [](MainWindow &w, const QString &text) -> QAction * {
+            for (auto *a : w.findChildren<QAction *>()) if (a->text() == text) return a;
+            return nullptr;
+        };
+        for (bool first : {true, false}) {
+            MainWindow w(ini);
+            auto *ratio = action(w, "70% spectrum / 30% waterfall");
+            auto *side = action(w, "MAIN and SUB side by side");
+            auto *automatic = action(w, "Check for Updates Automatically");
+            QVERIFY(ratio && side && automatic);
+            QVERIFY(!automatic->isChecked());
+            QCOMPARE(ratio->isChecked(), !first);
+            QCOMPARE(side->isChecked(), !first);
+            if (first) {
+                ratio->trigger();
+                side->trigger();
+            }
+            auto *split = qobject_cast<QSplitter *>(w.findChild<PanadapterWidget *>()->parentWidget());
+            QVERIFY(split);
+            QCOMPARE(split->orientation(), Qt::Horizontal);
+        }
+    }
+
     void showsDiagnostics()
     {
         QTemporaryDir dir;
@@ -579,11 +624,14 @@ private slots:
         auto *record = button(w, "Record");
         record->click();
         QTest::qWait(2300);
+        if (qEnvironmentVariableIsSet("GRAB_WATERFALL"))
+            QVERIFY(w.findChild<PanadapterWidget *>()->snapshot().save(qEnvironmentVariable("GRAB_WATERFALL")));
         if (qEnvironmentVariableIsSet("GRAB_DIAGNOSTICS"))
             QVERIFY(panel->grab().save(qEnvironmentVariable("GRAB_DIAGNOSTICS") + "-live.png"));
         if (QGuiApplication::platformName() == "offscreen") {
             button(*panel, "Copy report")->click();
             const auto report = QApplication::clipboard()->text();
+            QVERIFY(report.contains("Operating system\t"));
             QVERIFY(report.contains("I/Q throughput\t") && report.contains("Recording\tI/Q"));
             QVERIFY(report.contains("CAT ping / jitter\t") && report.contains(" ms / "));
             QVERIFY(!report.contains("127.0.0.1") && !report.contains(dir.path()) && !report.contains("password"));

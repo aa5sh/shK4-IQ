@@ -177,6 +177,7 @@ public:
         replay = field(tr("Replay history"), tr("Live history duration and payload size, excluding snapshots held for playback or saving."));
         group(3, tr("Software and models"));
         field(tr("shK4-IQ"))->setText(qApp->applicationVersion().isEmpty() ? tr("Test build") : qApp->applicationVersion());
+        field(tr("Operating system"))->setText(QSysInfo::productType() + " " + QSysInfo::productVersion());
         field(tr("Qt / processor"))->setText(QString::fromLatin1(qVersion()) + " / " + QSysInfo::currentCpuArchitecture());
         decoder = field(tr("CW decoder"));
         decoder->setText(tr("Off"));

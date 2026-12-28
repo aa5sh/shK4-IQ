@@ -2,6 +2,8 @@
 #include "ui/RecordingBrowser.h"
 #include "ui/FlowLayout.h"
 #include <QApplication>
+#include <QActionGroup>
+#include <QFileDialog>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -1057,12 +1059,62 @@ QWidget *MainWindow::buildAudioStrip()
     return outer;
 }
 
+void MainWindow::saveWaterfall(int channel)
+{
+    // Freeze the image before opening the file picker. The receiver keeps running.
+    const auto image = m_pan[channel]->snapshot();
+    if (image.isNull()) {
+        statusBar()->showMessage(tr("No waterfall data for this receiver yet"), 5000);
+        return;
+    }
+    const auto stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss'Z'");
+    const auto name = QStringLiteral("shK4-IQ-%1-%2.png").arg(image.text("Receiver"), stamp);
+    const QDir dir(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
+    const auto path = QFileDialog::getSaveFileName(this, tr("Save waterfall"), dir.filePath(name), tr("PNG images (*.png)"));
+    if (path.isEmpty()) return;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || !image.save(&file, "PNG") || !file.commit())
+        QMessageBox::warning(this, tr("Save waterfall"), tr("Could not save %1. %2").arg(path, file.errorString()));
+    else statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 5000);
+}
+
 void MainWindow::buildMenu()
 {
     // Not "View": macOS adds a full-screen item of its own to a menu of that name.
     QMenu *menu = menuBar()->addMenu(tr("Display"));
     menu->addAction(m_controls);
     buildDiagnostics(menu);
+    buildUpdates();
+    auto *capture = menu->addMenu(tr("Save Waterfall"));
+    for (int i = 0; i < 2; ++i) {
+        auto *save = capture->addAction(i ? tr("SUB…") : tr("MAIN…"), this, [this, i] { saveWaterfall(i); });
+        connect(capture, &QMenu::aboutToShow, this, [this, i, save] { save->setEnabled(!m_pan[i]->isHidden()); });
+    }
+
+    auto *layout = menu->addMenu(tr("Spectrum and Waterfall"));
+    auto *ratios = new QActionGroup(layout);
+    const int saved = m_settings->value("spectrumPercent", 40).toInt();
+    for (int percent : {20, 30, 40, 50, 60, 70, 80}) {
+        auto *a = layout->addAction(tr("%1% spectrum / %2% waterfall").arg(percent).arg(100 - percent));
+        ratios->addAction(a);
+        a->setCheckable(true);
+        if (percent == saved) m_spectrumPercent = saved;
+        a->setChecked(percent == m_spectrumPercent);
+        connect(a, &QAction::triggered, this, [this, percent] {
+            m_spectrumPercent = percent;
+            m_settings->setValue("spectrumPercent", percent);
+            applyDisplay();
+        });
+    }
+    layout->addSeparator();
+    auto *side = layout->addAction(tr("MAIN and SUB side by side"));
+    side->setCheckable(true);
+    connect(side, &QAction::toggled, this, [this](bool on) {
+        m_split->setOrientation(on ? Qt::Horizontal : Qt::Vertical);
+        m_split->setSizes({10000, 10000});
+        m_settings->setValue("sideBySide", on);
+    });
+    side->setChecked(m_settings->value("sideBySide", false).toBool());
     const auto mirror = [this, menu](const QString &text, QKeySequence keys, QPushButton *button) {
         QAction *a = menu->addAction(text, keys, button, &QPushButton::click);
         a->setCheckable(true);
@@ -2563,7 +2615,7 @@ void MainWindow::applyDisplay()
 {
     m_floor->setEnabled(!m_autoFloor->isChecked());
     const DisplaySettings d{m_autoFloor->isChecked(), m_floor->value(), m_range->value(), m_average->value(),
-                            m_theme->currentIndex(), m_plan->isChecked(), m_peaks->currentData().toInt(), m_times->isChecked(), m_center->isChecked()};
+                            m_theme->currentIndex(), m_plan->isChecked(), m_peaks->currentData().toInt(), m_times->isChecked(), m_center->isChecked(), m_spectrumPercent};
     for (auto *p : m_pan) p->setDisplay(d);
 }
 

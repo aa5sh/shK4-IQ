@@ -26,6 +26,7 @@ struct DisplaySettings {
     int peakSeconds = 0;        // how long the peak line stays before it falls; 0 = no line
     bool timeMarks = false;     // UTC beside the waterfall
     bool centered = false;      // the VFO stays in the middle and the band slides past it
+    int spectrumPercent = 40;
     static constexpr int kForever = 1 << 30;
 };
 
@@ -76,6 +77,7 @@ public:
     void showSpan(double hz);
     void zoomBy(double factor) { showSpan(m_viewSpan * factor); }       // below 1 zooms in
     void clearPeaks();
+    QImage snapshot(); // Includes the UTC of the newest row, even in playback.
     // When the waterfall row at y was received, ms since the epoch; 0 = not known.
     qint64 utcAt(double y) const;
     void clear();
