@@ -408,6 +408,46 @@ private slots:
         MainWindow w(dir.filePath("t.ini"));                // kept between runs
         QVERIFY(w.findChild<EqualizerPanel *>()->settings() == voice && button(w, "SQL")->isChecked());
     }
+    void followsRadioBandChanges()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        MainWindow w(dir.filePath("radio.ini"));
+        w.show();
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        auto *main = w.findChildren<VfoPanel *>().first();
+        QTRY_COMPARE_WITH_TIMEOUT(main->shownHz(), 14074000, 10000);
+        QComboBox *mode = nullptr, *width = nullptr;
+        for (auto *c : w.findChildren<QComboBox *>()) {
+            if (c->findText("LSB") >= 0) mode = c;
+            if (c->toolTip().startsWith("Filter width")) width = c;
+        }
+        QSpinBox *shift = nullptr;
+        for (auto *s : w.findChildren<QSpinBox *>()) if (s->prefix() == "Shift ") shift = s;
+        QVERIFY(mode && width && shift && button(w, "Sync K4")->isChecked());
+
+        // Another client stands in for the radio's front panel. Our subscription
+        // must not change that connection's AI mode.
+        QTcpSocket peer;
+        peer.connectToHost("127.0.0.1", ports[2].toInt());
+        QVERIFY(peer.waitForConnected(3000));
+        peer.write("AI;FA00007030000;MD3;BW0035;IS0065;");
+        QTRY_VERIFY(main->shownHz() == 7030000 && button(w, "40")->isChecked()
+                    && mode->currentText() == "CW" && width->currentData().toInt() == 350 && shift->value() == 650);
+        QTRY_VERIFY(peer.bytesAvailable() >= 4);
+        QCOMPARE(peer.readAll(), QByteArray("AI0;"));
+        peer.write("FA00014250000;MD2;BW0240;IS0140;");
+        QTRY_VERIFY(main->shownHz() == 14250000 && button(w, "20")->isChecked()
+                    && mode->currentText() == "USB" && width->currentData().toInt() == 2400 && shift->value() == 1400);
+        sim.kill();
+        sim.waitForFinished();
+    }
+
     void showsDiagnostics()
     {
         QTemporaryDir dir;

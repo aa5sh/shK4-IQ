@@ -6,7 +6,7 @@ Standard library only; needs the openssl command for a throwaway certificate.
 
     python3 tools/k4sim.py            # IQ on 10484, CAT on 9200, password "test"
 """
-import argparse, base64, hashlib, hmac, math, os, random, re, socket, ssl, struct
+import argparse, base64, hashlib, hmac, math, os, random, re, select, socket, ssl, struct
 import subprocess, sys, tempfile, threading, time
 from array import array
 
@@ -23,7 +23,7 @@ SIGNALS = (((20000, .1, False), (-35000, .01, False), (8000, .003, True), (-1250
 
 class Radio:
     def __init__(self):
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.v = {'FA': 14074000, 'FB': 14030000, 'FI': 14080000, 'FI$': 14040000, 'MD': 2, 'MD$': 3,
                   'BW': 270, 'BW$': 50, 'IS': 150, 'IS$': 60, 'CW': 60, 'SB': 1, '#DPM': 2, 'VT': 12, 'VT$': 13, 'TQ': 0,
                   'RT': 0, 'RT$': 0, 'RO': 0, 'RO$': 0, 'FT': 0, 'XT': 0, 'TS': 0, 'KS': 25}
@@ -406,8 +406,25 @@ class Server:
     def cat(self, conn):
         full = False                    # each connection has its own form of answers, and starts with the K3's
 
+        ai = 0
+        meters = False
+        previous = {}
+
+        def snapshot():
+            # Include the automatic return to receive when a message finishes.
+            return {**self.radio.v, **self.radio.front, 'TQ': self.radio.answer('TQ')}
+
         def answer(cmd):
-            nonlocal full
+            nonlocal full, ai, meters, previous
+            if cmd in ('AI0', 'AI5'):
+                ai = int(cmd[-1])
+                previous = snapshot()
+                return ''
+            if cmd == 'AI':
+                return f'AI{ai};'
+            if cmd in ('SMH0', 'SMH1'):
+                meters = cmd == 'SMH1'
+                return ''
             if cmd in ('K40', 'K41'):
                 full = cmd == 'K41'
                 return ''
@@ -422,9 +439,28 @@ class Server:
 
         with conn:
             buf = b''
-            while part := conn.recv(1024):
-                *cmds, buf = (buf + part).split(b';')
-                conn.sendall(''.join(answer(c.decode('ascii', 'replace')) for c in cmds).encode())
+            next_meter = 0
+            while True:
+                cmds = []
+                if select.select([conn], [], [], .02 if ai else None)[0]:
+                    part = conn.recv(1024)
+                    if not part:
+                        break
+                    *cmds, buf = (buf + part).split(b';')
+                with self.radio.lock:
+                    replies = [answer(c.decode('ascii', 'replace')) for c in cmds]
+                    if ai == 5:
+                        # Each subscriber sees changes by this client and by others.
+                        current = snapshot()
+                        replies.extend(answer(key) for key, value in current.items() if previous.get(key) != value)
+                        previous = current
+                        if meters and time.monotonic() >= next_meter:
+                            next_meter = time.monotonic() + .1
+                            replies.append(answer('SMH'))
+                            if current['SB']:
+                                replies.append(answer('SMH$'))
+                if text := ''.join(replies):
+                    conn.sendall(text.encode())
 
 
 def serve(port, handler):

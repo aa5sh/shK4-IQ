@@ -226,7 +226,7 @@ if(BUILD_TESTING)
   # One CTest entry per case, so "ctest -j8" runs the slow network cases together.
   foreach(case scramMatchesRfc7677 scramRejectsWeakParameters decodesAllWidths
       toneLandsOnFrequencyAndLevel parsesCat streamsBothReceivers wrongPasswordStopsAndDoesNotRetry
-      changedCertificateIsRefused secondClientWaitsThenTakesOver catPollsAndTunes
+      changedCertificateIsRefused secondClientWaitsThenTakesOver catAutoInfoAndTuning catPushesWithoutPolling catResubscribes
       catDropsPendingChangesOnTransmit catProtectsBeacons catSetsModeAndFilter catSplitsAndOffsets catSendsAndStopsMessages filterEdgesBecomeWidthAndPitch)
     add_test(NAME ${case} COMMAND core_test ${case})
     set_tests_properties(${case} PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "QWARN")

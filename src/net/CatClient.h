@@ -66,8 +66,7 @@ struct RadioState {
 };
 Q_DECLARE_METATYPE(RadioState)
 
-// ASCII CAT over the K4's TCP port 9200. Polls, and leaves AI as it is. Asks for
-// the K4's full answers, which other programs' connections do not notice.
+// Each TCP connection gets its own K41 response format and AI5 change notifications.
 class CatClient : public QObject {
     Q_OBJECT
 public:
@@ -77,7 +76,8 @@ public:
     void start(const QString &host, quint16 port);
     void settle();              // waits until the radio has every command, before closing
     void stop();
-    // Time from a poll to its final TQ reply, excluding ambiguous retries.
+    // Diagnostics only. A K4 identification reply cannot be confused with a pushed VFO or TX update.
+    void requestTiming();
     struct Timing {
         double pingMs = -1, jitterMs = -1;   // unavailable until one and two replies, respectively
         void observe(double ms);
@@ -137,7 +137,6 @@ signals:
 
 private:
     void open();
-    void poll();
     void onReadyRead();
     void discardChanges();
     void flush();
@@ -150,8 +149,8 @@ private:
     void setOnline(bool online, const QString &message);
 
     QTcpSocket m_socket;
-    QTimer m_poll, m_retry;
-    QElapsedTimer m_sinceReply, m_sincePoll;
+    QTimer m_startup, m_retry, m_expire, m_message;
+    QElapsedTimer m_probe;
     QByteArray m_buffer, m_raw[2];
     QString m_host;
     quint16 m_port = 0;
@@ -163,10 +162,8 @@ private:
         QElapsedTimer age;
     } m_wish[2];
     bool m_stepping = false, m_sending = false, m_keyed = false, m_stopped = false;
-    QElapsedTimer m_quiet;              // since it was asked for, or last transmitted
     QTimer m_flush;                     // gathers what a drag or a wheel asks for
     Timing m_timing;
-    bool m_repeated = false;
-    int m_tick = 0;
-    bool m_online = false, m_awaiting = false, m_running = false;
+    bool m_ai5 = false, m_haveTx = false;
+    bool m_online = false, m_running = false;
 };

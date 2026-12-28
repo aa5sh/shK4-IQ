@@ -155,7 +155,7 @@ public:
         rows->addWidget(network = new Trend(QColor("#57d6b1")), 2, 0, 1, 2);
         loss = field(tr("Dropped frames"));
         clips = field(tr("Clipped samples"));
-        cat = field(tr("CAT ping / jitter"), tr("Latest poll round trip and smoothed change between polls. Includes the radio’s response time."));
+        cat = field(tr("CAT ping / jitter"), tr("Latest timing request and smoothed change between replies. Includes the radio’s response time."));
         cat->setObjectName("catTiming");
         uptime = field(tr("Stream uptime"));
         reconnects = field(tr("Reconnects"), tr("Successful automatic reconnections since Connect."));
@@ -302,6 +302,7 @@ void MainWindow::buildDiagnostics(QMenu *menu)
         d->network->append(d->mbps);
         d->uptime->setText(d->stream.isValid() ? duration(d->stream.elapsed() / 1000) : none);
         d->reconnects->setText(QString::number(d->returns));
+        m_cat.requestTiming();
         const auto timing = m_cat.timing();
         const auto millis = [](double ms) { return ms < 0 ? none : tr("%1 ms").arg(ms, 0, 'f', 1); };
         d->cat->setText(m_cat.isOnline() ? millis(timing.pingMs) + " / " + millis(timing.jitterMs) : tr("Offline"));

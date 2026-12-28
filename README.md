@@ -101,6 +101,14 @@ tune to it.
 - **Connect when the app opens** is under **Setup…**. It saves the password in the system keychain.
   Uncheck **Remember the password** to remove the saved password for the address shown and turn off automatic connection.
 
+### How the app follows the K4
+
+Each time CAT connects, the app enables **AI5** for its own connection and reads the current radio settings once.
+Changes from the front panel, this app and other CAT clients then arrive as they happen. The app also requests
+automatic high-resolution S-meter updates. A quiet band does not trigger repeated state requests. Look for
+**CAT connected · AI5** in the status bar. If the radio does not confirm AI5 and report its frequency and transmit
+state, the app keeps CAT controls offline and retries.
+
 ## Diagnostics
 
 Open **Display → Diagnostics…** (⇧⌘I on Mac, Ctrl+Shift+I on Windows or Linux). Leave it open while you listen.
@@ -109,8 +117,8 @@ The two graphs show up to a minute of I/Q throughput and average processing time
 - **Dropped frames** and **Clipped samples** count from Connect, across automatic reconnects. Stream uptime starts
   over when the stream resumes.
 - **CAT ping / jitter** shows the latest round trip to the K4 and the smoothed absolute change between successive
-  round trips, both in milliseconds. This uses existing CAT polls and includes the radio’s response time. It sends
-  no ICMP packets. Jitter appears after two replies and resets on a retry or disconnect.
+  round trips, both in milliseconds. While Diagnostics is open, the app sends a short `K4;` identification request
+  once a second. This includes the radio’s response time. Jitter appears after two replies and resets on disconnect.
 - **DSP time** includes spectrum and audio processing on the I/Q thread. The skimmer runs separately. **CW signals /
   waiting** compares signals being decoded with candidates waiting for a decoder.
 - **Audio underruns** count how often playback ran dry since the app opened. Transmit pauses can cause these too.
@@ -514,7 +522,7 @@ On a Linux PC, run `scripts/release-linux.sh`. `.github/workflows/linux.yml` lis
 | Path | Contents |
 | --- | --- |
 | `src/net/IqClient` | TLS + SCRAM login, framing, reconnects. Emits `IqFrame`. Runs on a worker thread |
-| `src/net/CatClient` | CAT polling and tuning |
+| `src/net/CatClient` | CAT Auto-Info and tuning |
 | `src/dsp` | Spectrum, demodulator, noise reducers and AGC. No Qt GUI or audio device code |
 | `src/audio` | Sound output with clock-drift correction |
 | `src/ui` | Window and panadapter/waterfall widget |

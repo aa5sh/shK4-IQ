@@ -142,28 +142,44 @@ bool RadioState::apply(const QByteArray &r)
 
 CatClient::CatClient(QObject *parent) : QObject(parent)
 {
-    m_poll.setInterval(100);
+    m_startup.setSingleShot(true);
+    connect(&m_startup, &QTimer::timeout, this, [this] {
+        setOnline(false, tr("CAT: no AI5 confirmation or incomplete radio state"));
+        open();
+    });
+    // AI5 can be silent indefinitely. Neither a rejected setting nor the end of a
+    // message can depend on another CAT packet arriving.
+    m_expire.setSingleShot(true);
+    m_expire.setTimerType(Qt::PreciseTimer);
+    connect(&m_expire, &QTimer::timeout, this, [this] {
+        const RadioState before = m_state;
+        overlay();
+        if (!(m_state == before)) emit stateChanged(m_state);
+    });
+    m_message.setSingleShot(true);
+    connect(&m_message, &QTimer::timeout, this, [this] {
+        endSending(m_keyed || m_stopped ? QString() : tr("The K4 did not transmit."));
+    });
     m_flush.setSingleShot(true);
     m_flush.setInterval(50);
     connect(&m_flush, &QTimer::timeout, this, &CatClient::flush);
     m_retry.setSingleShot(true);
     m_retry.setInterval(3000);
-    connect(&m_poll, &QTimer::timeout, this, &CatClient::poll);
     connect(&m_retry, &QTimer::timeout, this, &CatClient::open);
     connect(&m_socket, &QTcpSocket::readyRead, this, &CatClient::onReadyRead);
     connect(&m_socket, &QTcpSocket::connected, this, [this] {
         m_socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
-        m_tick = 0;
-        m_awaiting = false;
-        m_sinceReply.start();
-        m_poll.start();
-        // Full answers on this connection only. Without it the K4 answers like a K3: that the preamp is on, but not which.
-        m_socket.write("K41;");
-        poll();
+        m_socket.setSocketOption(QAbstractSocket::KeepAliveOption, 1);
+        m_ai5 = m_haveTx = false;
+        m_startup.start(4000);
+        // Subscribe before the snapshot so no changes are missed. SMH1 enables
+        // automatic high-resolution meter reports. Confirm the per-client AI mode.
+        m_socket.write("K41;AI5;SMH1;FA;FB;OM;ACN1;ACN2;ACN3;ACN4;ACN5;"
+                       "SB;#DPM;FT;XT;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;TS;KS;"
+                       "PA;PA$;RA;RA$;GT;GT$;AN;AR;AR$;PCX;RT;RT$;RO;RO$;SMH;SMH$;TQ;AI;");
     });
     auto lost = [this] {
         if (!m_running) return;
-        m_poll.stop();
         setOnline(false, tr("CAT: %1").arg(m_socket.errorString()));
         m_retry.start();
     };
@@ -211,7 +227,6 @@ void CatClient::stop()
 {
     silence();
     m_running = false;
-    m_poll.stop();
     m_retry.stop();
     m_socket.abort();
     setOnline(false, tr("CAT off"));
@@ -229,34 +244,21 @@ void CatClient::Timing::observe(double ms)
 {
     if (pingMs >= 0) {
         const double change = std::abs(ms - pingMs);
-        // Smooth the absolute change between consecutive poll round trips.
+        // Smooth the absolute change between consecutive probe round trips.
         jitterMs = jitterMs < 0 ? change : jitterMs + (change - jitterMs) / 8;
     }
     pingMs = ms;
 }
 
-void CatClient::poll()
+void CatClient::requestTiming()
 {
-    if (m_sinceReply.elapsed() > 4000) {
-        m_poll.stop();
-        setOnline(false, tr("CAT: no answer"));
-        open();
-        return;
+    if (!m_online) return;
+    if (m_probe.isValid()) {
+        if (m_probe.elapsed() > 3000) m_timing = {};
+        return;             // never stack requests on a stalled link
     }
-    // One request in flight at a time, so a slow link never builds a backlog.
-    if (m_awaiting && m_sincePoll.elapsed() < 1000) return;
-    QByteArray q = "FA;FB;";
-    if (m_tick % 50 == 0) q += "OM;ACN1;ACN2;ACN3;ACN4;ACN5;";       // seldom changed
-    if (m_tick++ % 5 == 0)
-        q += "SB;#DPM;FT;XT;MD;MD$;BW;BW$;IS;IS$;CW;VT;VT$;TS;KS;PA;PA$;RA;RA$;GT;GT$;AN;AR;AR$;PCX;";
-    q += "RT;RT$;RO;RO$;SMH;";
-    if (m_state.subOn) q += "SMH$;";
-    q += "TQ;";                 // its reply marks the end of the batch
-    m_socket.write(q);
-    m_repeated = m_awaiting;
-    if (m_repeated) m_timing = {};
-    m_awaiting = true;
-    m_sincePoll.start();
+    m_probe.start();
+    m_socket.write("K4;");
 }
 
 void CatClient::onReadyRead()
@@ -267,19 +269,28 @@ void CatClient::onReadyRead()
     while ((end = m_buffer.indexOf(';')) >= 0) {
         const QByteArray r = m_buffer.left(end);
         m_buffer.remove(0, end + 1);
+        if (r == "K41" && m_probe.isValid()) {
+            if (m_probe.elapsed() <= 3000) m_timing.observe(double(m_probe.nsecsElapsed()) / 1e6);
+            else m_timing = {};
+            m_probe.invalidate();
+            continue;
+        }
+        if (r == "AI5") { m_ai5 = true; continue; }
         if (!m_reported.apply(r)) continue;
         if (r.startsWith("IS")) m_raw[r.startsWith("IS$")] = r;
-        m_sinceReply.start();
         if (r.startsWith("TQ")) {
-            if (m_awaiting && !m_repeated) m_timing.observe(double(m_sincePoll.nsecsElapsed()) / 1e6);
-            m_awaiting = false;
+            m_haveTx = true;
             if (m_reported.transmitting) discardChanges();
             followSending();
         }
-        if (!m_online) setOnline(true, tr("CAT connected"));
     }
     if (m_buffer.size() > 4096) m_buffer.clear();
+    if (!m_online && (!m_ai5 || !m_haveTx || !m_reported.vfo[0].hz)) return;
     overlay();
+    if (!m_online) {
+        m_startup.stop();
+        setOnline(true, tr("CAT connected · AI5"));
+    }
     if (!(m_state == before)) emit stateChanged(m_state);
 }
 
@@ -354,7 +365,7 @@ bool CatClient::transmit(const QByteArray &command)
     if (m_flush.isActive()) flush();     // no delayed writes behind a message
     if (!send(command)) return false;
     m_keyed = m_stopped = false;
-    m_quiet.start();
+    m_message.start(3000);
     m_sending = true;
     emit sendingChanged(true, {});
     return true;
@@ -365,57 +376,58 @@ void CatClient::followSending()
     if (!m_sending) return;
     if (m_reported.transmitting) {
         m_keyed = true;
-        m_quiet.start();
-    } else if (m_quiet.elapsed() > (m_keyed || m_stopped ? 1500 : 3000)) {
-        endSending(m_keyed || m_stopped ? QString() : tr("The K4 did not transmit."));
+        m_message.stop();
+    } else if (m_keyed || m_stopped) {
+        m_message.start(1500);     // gaps between words can briefly return to receive
     }
 }
 
 void CatClient::endSending(const QString &problem)
 {
     if (!m_sending) return;
+    m_message.stop();
     m_sending = false;
     emit sendingChanged(false, problem);
 }
 
-bool CatClient::setTxTest(bool on) { return send(on ? "TS1;TS;" : "TS0;TS;"); }
-bool CatClient::setSplit(bool on) { return send(on ? "FT1;FT;" : "FT0;FT;"); }
-bool CatClient::setXit(bool on) { return send(on ? "XT1;XT;" : "XT0;XT;"); }
-bool CatClient::setRit(int i, bool on) { return send(QByteArray(i ? "RT$" : "RT") + (on ? "1;" : "0;") + (i ? "RT$;" : "RT;")); }
-bool CatClient::swapVfos() { return send("AB5;FA;FB;MD;MD$;BW;BW$;IS;IS$;"); }
-bool CatClient::copyAToB() { return send("AB3;FA;FB;MD;MD$;BW;BW$;IS;IS$;"); }
+bool CatClient::setTxTest(bool on) { return send(on ? "TS1;" : "TS0;"); }
+bool CatClient::setSplit(bool on) { return send(on ? "FT1;" : "FT0;"); }
+bool CatClient::setXit(bool on) { return send(on ? "XT1;" : "XT0;"); }
+bool CatClient::setRit(int i, bool on) { return send(QByteArray(i ? "RT$" : "RT") + (on ? "1;" : "0;")); }
+bool CatClient::swapVfos() { return send("AB5;"); }
+bool CatClient::copyAToB() { return send("AB3;"); }
 
 bool CatClient::setPreamp(int i, int n)
 {
     if (n < 0 || n > 3) return false;
     const QByteArray name = i ? "PA$" : "PA";
-    return send(name + QByteArray::number(n ? n : m_state.frontEnd[i].preampKept) + (n ? "1;" : "0;") + name + ';');
+    return send(name + QByteArray::number(n ? n : m_state.frontEnd[i].preampKept) + (n ? "1;" : "0;"));
 }
 
 bool CatClient::setAttenuator(int i, int db)
 {
     if (db < 0 || db > 21 || db % 3) return false;
     const QByteArray name = i ? "RA$" : "RA";
-    return send(name + QByteArray::number(db ? db : m_state.frontEnd[i].attenuatorKept).rightJustified(2, '0') + (db ? "1;" : "0;") + name + ';');
+    return send(name + QByteArray::number(db ? db : m_state.frontEnd[i].attenuatorKept).rightJustified(2, '0') + (db ? "1;" : "0;"));
 }
 
 bool CatClient::setAgc(int i, int n)
 {
     const QByteArray name = i ? "GT$" : "GT";
-    return n >= 0 && n <= 2 && send(name + QByteArray::number(n) + ';' + name + ';');
+    return n >= 0 && n <= 2 && send(name + QByteArray::number(n) + ';');
 }
 
 bool CatClient::setRxAntenna(int i, int n)
 {
     const QByteArray name = i ? "AR$" : "AR";
     if (n < 1 || n > 7 || n == 3 || (n >= 5 && !m_state.atu.value_or(false))) return false;
-    return send(name + QByteArray::number(n) + ';' + name + ';');
+    return send(name + QByteArray::number(n) + ';');
 }
 
 bool CatClient::setTxAntenna(int n)
 {
     if (n < 1 || n > 3 || (n > 1 && !m_state.atu.value_or(false))) return false;
-    return send("AN" + QByteArray::number(n) + ";AN;AR;AR$;");
+    return send("AN" + QByteArray::number(n) + ";");
 }
 
 bool CatClient::setPower(double watts)
@@ -423,7 +435,7 @@ bool CatClient::setPower(double watts)
     // In a transverter's range the number would mean something else.
     if (!(watts >= .1 && watts <= 110) || (m_state.powerRange != 'L' && m_state.powerRange != 'H')) return false;
     const bool low = watts < 10.05;
-    return send("PC" + QByteArray::number(int(std::lround(low ? watts * 10 : watts))).rightJustified(3, '0') + (low ? "L;PCX;" : "H;PCX;"));
+    return send("PC" + QByteArray::number(int(std::lround(low ? watts * 10 : watts))).rightJustified(3, '0') + (low ? "L;" : "H;"));
 }
 
 bool CatClient::setOffset(int i, int hz)
@@ -433,6 +445,7 @@ bool CatClient::setOffset(int i, int hz)
     w.offset = hz;
     w.sendOffset = true;
     w.age.start();
+    m_expire.start(1050);
     if (!m_flush.isActive()) m_flush.start();
     overlay();
     emit stateChanged(m_state);
@@ -448,6 +461,7 @@ bool CatClient::setMode(int i, int mode)
     w.mode = mode;
     w.sendMode = true;
     w.age.start();
+    m_expire.start(1050);
     flush();
     return true;
 }
@@ -465,6 +479,7 @@ bool CatClient::setFilter(int i, int width, int pitch)
         w.sendPitch = true;
     }
     w.age.start();
+    m_expire.start(1050);
     if (!m_flush.isActive()) m_flush.start();
     overlay();
     emit stateChanged(m_state);
@@ -474,6 +489,7 @@ bool CatClient::setFilter(int i, int width, int pitch)
 void CatClient::discardChanges()
 {
     m_flush.stop();
+    m_expire.stop();
     for (Wish &w : m_wish) w = {};
 }
 
@@ -489,7 +505,7 @@ void CatClient::flush()
         const QByteArray vfo = i ? "$" : "";
         if (w.sendOffset) {
             const int hz = w.offset.value_or(0);
-            m_socket.write("RO" + vfo + (hz < 0 ? '-' : '+') + QByteArray::number(std::abs(hz)).rightJustified(4, '0') + ";RO" + vfo + ';');
+            m_socket.write("RO" + vfo + (hz < 0 ? '-' : '+') + QByteArray::number(std::abs(hz)).rightJustified(4, '0') + ';');
             w.sendOffset = false;
         }
         if (!w.sendMode && !w.sendWidth && !w.sendPitch) continue;
@@ -498,7 +514,6 @@ void CatClient::flush()
         if (w.sendMode) q += "MD" + vfo + QByteArray::number(w.mode) + ';';
         if (w.sendWidth) q += "BW" + vfo + four(w.width);       // first: it may move the center
         if (w.sendPitch) q += "IS" + vfo + (w.pitch == kDefaultPitch ? QByteArray("9999;") : four(w.pitch));
-        q += "MD" + vfo + ";BW" + vfo + ";IS" + vfo + ';';
         w.sendMode = w.sendWidth = w.sendPitch = false;
         m_socket.write(q);
     }
@@ -530,7 +545,7 @@ void CatClient::overlay()
 bool CatClient::showSub(bool on)
 {
     if (!m_online || m_state.transmitting) return false;
-    m_socket.write(on ? "SB1;#DPM2;SB;#DPM;" : "SB0;#DPM0;SB;#DPM;");
+    m_socket.write(on ? "SB1;#DPM2;" : "SB0;#DPM0;");
     return true;
 }
 
@@ -538,6 +553,8 @@ void CatClient::setOnline(bool online, const QString &message)
 {
     m_online = online;
     if (!online) {
+        m_startup.stop();
+        m_probe.invalidate();
         m_timing = {};
         m_reported = m_state = {};
         discardChanges();

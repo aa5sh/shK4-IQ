@@ -183,7 +183,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(authB.size(), 1, 15000);
         QCOMPARE(failed.size(), 0);
     }
-    void catPollsAndTunes()
+    void catAutoInfoAndTuning()
     {
         CatClient::Timing timing;
         timing.observe(10);
@@ -204,7 +204,11 @@ private slots:
         QVERIFY(cat.tune(0, 14101230));
         QTRY_COMPARE(cat.state().vfo[0].hz, 14101230);
         QVERIFY(!cat.tune(0, 60000000));
-        QTRY_VERIFY(cat.timing().pingMs >= 0 && cat.timing().jitterMs >= 0);
+        QCOMPARE(cat.timing().pingMs, -1.);
+        cat.requestTiming();
+        QTRY_VERIFY(cat.timing().pingMs >= 0);
+        cat.requestTiming();
+        QTRY_VERIFY(cat.timing().jitterMs >= 0);
         cat.stop();
         QCOMPARE(cat.timing().pingMs, -1.);
         QCOMPARE(cat.timing().jitterMs, -1.);
@@ -227,6 +231,82 @@ private slots:
         QVERIFY(s.apply("OM -P-----4----") && s.atu == false);
         QVERIFY(s.apply("AN2") && s.txAntenna == 2 && s.apply("AR$5") && s.frontEnd[1].antenna == 5);
     }
+    void catPushesWithoutPolling()
+    {
+        QTcpServer radio;
+        QVERIFY(radio.listen(QHostAddress::LocalHost));
+        CatClient cat;
+        cat.start("127.0.0.1", radio.serverPort());
+        QTRY_VERIFY(radio.hasPendingConnections());
+        auto *peer = radio.nextPendingConnection();
+        QByteArray request;
+        QTRY_VERIFY((request += peer->readAll()).endsWith("TQ;AI;"));
+        QVERIFY(request.startsWith("K41;AI5;SMH1;FA;FB;"));
+        QCOMPARE(request.count("FA;"), 1);
+        peer->write("FA00014074000;MD2;BW0270;TQ0;AI");
+        QTest::qWait(60);
+        QVERIFY(!cat.isOnline() && !cat.tune(0, 7030000));
+        peer->write("5;");
+        QTRY_VERIFY(cat.isOnline());
+        // Even a perfectly quiet radio is still connected after the old 4 s timeout.
+        QTest::qWait(4400);
+        QVERIFY(cat.isOnline() && !radio.hasPendingConnections());
+        QCOMPARE(peer->bytesAvailable(), 0);
+        peer->write("FA00007030000;MD3;BW0035;IS0065;FB00014250000;MD$2;BW$0240;IS$0140;SMH-079;SMH$-085;TQ1;");
+        const RadioState &s = cat.state();
+        QTRY_VERIFY(s.transmitting);
+        QCOMPARE(s.vfo[0].hz, 7030000);
+        QCOMPARE(s.vfo[0].mode, 3);
+        QCOMPARE(s.vfo[0].bandwidthHz, 350);
+        QCOMPARE(s.vfo[0].pitchHz, 650);
+        QCOMPARE(s.vfo[0].dbm.value_or(0), -79);
+        QCOMPARE(s.vfo[1].hz, 14250000);
+        QCOMPARE(s.vfo[1].mode, 2);
+        QCOMPARE(s.vfo[1].bandwidthHz, 2400);
+        QCOMPARE(s.vfo[1].pitchHz, 1400);
+        QCOMPARE(s.vfo[1].dbm.value_or(0), -85);
+        QVERIFY(!cat.tune(0, 7031000));
+        peer->write("TQ0;");
+        QTRY_VERIFY(!s.transmitting);
+        QVERIFY(cat.setFilter(0, 450, 0));
+        QCOMPARE(s.vfo[0].bandwidthHz, 450);
+        // No reply at all to a rejected setting.
+        QTRY_COMPARE(s.vfo[0].bandwidthHz, 350);
+        QCOMPARE(peer->readAll(), QByteArray("BW0045;"));
+        cat.requestTiming();
+        cat.requestTiming();
+        QTRY_VERIFY(peer->bytesAvailable() > 0);
+        QCOMPARE(peer->readAll(), QByteArray("K4;"));
+        peer->write("TQ1;SMH-077;");
+        QTRY_VERIFY(s.transmitting);
+        QCOMPARE(cat.timing().pingMs, -1.);
+        peer->write("K41;");
+        QTRY_VERIFY(cat.timing().pingMs >= 0);
+    }
+
+    void catResubscribes()
+    {
+        QTcpServer radio;
+        QVERIFY(radio.listen(QHostAddress::LocalHost));
+        CatClient cat;
+        cat.start("127.0.0.1", radio.serverPort());
+        for (int i = 0; i < 2; ++i) {
+            QTRY_VERIFY_WITH_TIMEOUT(radio.hasPendingConnections(), 6000);
+            auto *peer = radio.nextPendingConnection();
+            QByteArray request;
+            QTRY_VERIFY((request += peer->readAll()).endsWith("TQ;AI;"));
+            QVERIFY(request.startsWith("K41;AI5;SMH1;"));
+            peer->write("FA00014074000;TQ0;");
+            QTest::qWait(100);
+            QVERIFY(!cat.isOnline());
+            peer->write("AI5;");
+            QTRY_VERIFY(cat.isOnline());
+            peer->disconnectFromHost();
+            QTRY_VERIFY(!cat.isOnline());
+            QCOMPARE(cat.state().vfo[0].hz, 0);
+        }
+    }
+
     void catDropsPendingChangesOnTransmit()
     {
         QTcpServer radio;
@@ -235,7 +315,7 @@ private slots:
         cat.start("127.0.0.1", radio.serverPort());
         QTRY_VERIFY(radio.hasPendingConnections());
         auto *peer = radio.nextPendingConnection();
-        peer->write("FA00014074000;BW$0270;IS$0150;RO+0010;TQ0;");
+        peer->write("FA00014074000;BW$0270;IS$0150;RO+0010;TQ0;AI5;");
         QTRY_VERIFY(cat.isOnline());
         QVERIFY(cat.setOffset(0, 123));
         QVERIFY(cat.setFilter(1, 2000, 1400));
@@ -261,7 +341,7 @@ private slots:
         cat.start("127.0.0.1", radio.serverPort());
         QTRY_VERIFY(radio.hasPendingConnections());
         auto *peer = radio.nextPendingConnection();
-        peer->write("FA00014100000;FB00018109900;MD2;MD$3;FT0;TQ0;");
+        peer->write("FA00014100000;FB00018109900;MD2;MD$3;FT0;TQ0;AI5;");
         QTRY_VERIFY(cat.isOnline());
         QVERIFY(!cat.playVoice(1));
         peer->write("FT1;XT1;RO$+0100;");
