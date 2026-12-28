@@ -4,6 +4,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -85,7 +86,25 @@ MessagePanel::MessagePanel(QWidget *parent) : QDockWidget(tr("Messages"), parent
     }
     rows->setColumnMinimumWidth(0, 90);
     rows->setColumnStretch(1, 1);
-    rows->setRowStretch(kTexts + 1, 1);
+    m_live = new QCheckBox(tr("Send as I type"));
+    m_live->setObjectName("cwLive");
+    m_live->setToolTip(tr("Send each key immediately from the CW field. Uncheck to edit a line and send with Enter."));
+    m_keyboard = new QLineEdit;
+    m_keyboard->setObjectName("cwKeyboard");
+    m_keyboard->setAccessibleName(tr("CW keyboard"));
+    m_keyboard->setPlaceholderText(tr("Type CW and press Enter"));
+    m_keyboard->setToolTip(tr("Up to 60 characters. Esc stops transmission. Live mode ignores paste and held keys."));
+    m_keyboard->installEventFilter(this);
+    rows->addWidget(m_live, kTexts + 1, 0);
+    rows->addWidget(m_keyboard, kTexts + 1, 1);
+    rows->setRowStretch(kTexts + 2, 1);
+    connect(m_live, &QCheckBox::toggled, this, [this](bool live) {
+        if (live) m_draft = m_keyboard->text();
+        m_keyboard->setText(live ? QString() : m_draft);
+        m_keyboard->setReadOnly(live);
+        m_keyboard->setPlaceholderText(live ? tr("Live CW — each key sends") : tr("Type CW and press Enter"));
+        if (live && m_keyboard->isVisible()) m_keyboard->setFocus();
+    });
     for (int i = 0; i < kVoices; ++i) {
         Voice &v = m_voices[size_t(i)];
         v = {new QPushButton, new QLineEdit(tr("Voice %1").arg(i + 1))};
@@ -100,7 +119,7 @@ MessagePanel::MessagePanel(QWidget *parent) : QDockWidget(tr("Messages"), parent
     m_pages = new QStackedWidget;
     for (QWidget *w : {cw, voice, static_cast<QWidget *>(m_hint)}) m_pages->addWidget(w);
 
-    struct Body : QWidget { QSize sizeHint() const override { return {420, 380}; } };
+    struct Body : QWidget { QSize sizeHint() const override { return {450, 420}; } };
     auto *body = new Body;
     auto *column = new QVBoxLayout(body);
     column->setContentsMargins(8, 6, 8, 6);
@@ -141,9 +160,66 @@ QString MessagePanel::expand(const QString &text, const QString &ownCall, const 
     return s;
 }
 
+bool MessagePanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched != m_keyboard || event->type() != QEvent::KeyPress)
+        return QDockWidget::eventFilter(watched, event);
+    auto *key = static_cast<QKeyEvent *>(event);
+    const bool enter = key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter;
+    const bool live = m_live->isChecked();
+    if (!live && !enter) return false; // ordinary editing, including paste
+    if (key->key() == Qt::Key_Escape) {
+        if (live && !m_state.sending) leaveLiveMode();
+        return false;
+    }
+    if (key->isAutoRepeat() || (key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)))
+        return true;
+    if (!m_keyboard->isEnabled() || !m_keyboard->isVisible() || !m_allow->isChecked() ||
+        !m_state.ready || m_state.blocked || m_edit->isChecked()) return true;
+    if (live && (enter || key->text().size() != 1 || !key->text().front().isPrint())) return true;
+    const QString text = live ? key->text() : m_keyboard->text();
+    for (QChar c : text) {
+        if (c != ' ' && (c.unicode() > 127 || CatClient::cwText(QString(c)).isEmpty())) {
+            say(tr("Not sent. Use CW letters, digits, spaces or supported punctuation."));
+            return true;
+        }
+    }
+    const QString send = live ? text.toUpper() : CatClient::cwText(text);
+    if (send.isEmpty()) return true;
+    if (send.size() > CatClient::kMaxCwText) {
+        say(tr("Not sent. Shorten the line to 60 characters."));
+        return true;
+    }
+    emit keyboardRequested(send, live);
+    return true;
+}
+
+void MessagePanel::leaveLiveMode()
+{
+    m_live->setChecked(false);
+    refresh();
+}
+
+void MessagePanel::keyboardResult(bool accepted, const QString &text)
+{
+    if (!accepted) {
+        say(tr("Not sent. Check the mode or wait for the current message to end."));
+        return;
+    }
+    if (m_live->isChecked()) {
+        m_keyboard->setText((m_keyboard->text() + text).right(CatClient::kMaxCwText));
+        say(m_keyboard->text().size() == CatClient::kMaxCwText
+            ? tr("60 characters sent. Wait for the K4 to finish before typing more.")
+            : tr("Live CW. Esc or Stop ends it."));
+    } else {
+        m_keyboard->clear();
+    }
+}
+
 void MessagePanel::setState(const State &s)
 {
     if (!s.ready || s.blocked) m_allow->setChecked(false);
+    if (s.typing && !m_state.typing) m_keyboard->clear();
     m_state = s;
     // The next station is another one.
     if (const qint64 hz = s.radio.vfo[0].hz; !m_call->text().isEmpty() && hz && std::abs(hz - m_callHz) > 500) {
@@ -171,6 +247,12 @@ void MessagePanel::refresh()
     m_heard->setVisible(!m_state.heardCall.isEmpty() && m_state.heardCall != m_call->text());
     m_heard->setText(m_state.heardCall);
     const bool may = m_state.ready && !m_state.blocked && m_allow->isChecked() && !edit && !r.transmitting && !m_state.sending;
+    const bool armed = cw && m_state.ready && !m_state.blocked && m_allow->isChecked() && !edit;
+    if (!armed) m_live->setChecked(false);
+    m_live->setVisible(!edit);
+    m_keyboard->setVisible(!edit);
+    m_live->setEnabled(may);
+    m_keyboard->setEnabled(armed && (may || (m_live->isChecked() && m_state.typing)));
     for (Text &t : m_texts) {
         QString problem;
         const QString s = expand(t.text->text(), m_state.ownCall, m_call->text(), problem);

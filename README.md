@@ -64,7 +64,9 @@ tune to it.
 - **Wheel over the spectrum or waterfall** tunes that receiver's VFO in the K4's own tuning step, shown in its panel.
 - **Zoom +** and **Zoom −** (⌘+ and ⌘−, Ctrl on Windows and Linux) zoom both receivers around where you listen. Pinch or
   ⌘ + wheel zooms one of them around the pointer. **Span** goes straight to 5, 10, 25, 50 or 100 kHz (⌘1 to ⌘5). Drag or horizontal scroll pans, **Full span** (⌘0) resets.
-- **Wheel over a frequency digit** to tune that digit. Click a VFO's panel to choose which one the **band buttons**
+- **Double-click a VFO digit** to round the displayed frequency to the nearest kHz. Half a kHz rounds up.
+- **Wheel over a frequency digit** to tune that digit. Hold **Shift** to clear lower digits and move to the next
+  boundary in the direction you scroll. Click a VFO's panel to choose which one the **band buttons**
   move. Each button returns to where that VFO last was on the band.
 - Double-click tunes the K4 (VFO A on MAIN, VFO B on SUB). It is refused during transmit. In CW, SSB and AM it lands
   exactly on the signal under the pointer, and a dotted green line shows beforehand where that is. In SSB click anywhere
@@ -354,6 +356,11 @@ beside it. **Tune to it** goes to the best; double-click another one in the list
   disconnecting stops a message too.
 - Which buttons you see depends on the mode of the VFO that transmits: B in split, otherwise A. In CW there are six texts,
   with what will be sent beside each. In SSB, AM and FM there are the K4's messages 1 to 8. Record those on the radio.
+- **CW keyboard** defaults to line entry. Type in the field below the six messages, edit the line, then press
+  **Enter** to send. Check **Send as I type** to send each key immediately while the field has focus. A draft
+  stays separate and returns when you switch back. Live typing ignores paste and held keys. Backspace cannot
+  retract a character already sent. After 60 characters, wait for the K4 to finish before continuing.
+  Stop, Esc during a send, closing the panel or clearing **Allow transmitting** resets live typing.
 - **Edit** changes the names and texts. **{MYCALL}** is your callsign from **Spots…**, and **{CALL}** the station's. Type
   that one, or click the callsign that the skimmer read on VFO A. It is cleared when you tune to another station.
 - A text can have 60 characters. The K4 has it whole, so if the network fails it still sends it to the end. Then only the

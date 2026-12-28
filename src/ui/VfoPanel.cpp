@@ -206,7 +206,13 @@ void VfoPanel::wheelEvent(QWheelEvent *e)
     if (!steps) return;
     qint64 size = 1;
     for (int i = 0; i < digit; ++i) size *= 10;
-    nudge(steps * size);
+    qint64 delta = steps * size;
+    if (e->modifiers().testFlag(Qt::ShiftModifier)) {
+        // The first detent reaches the next boundary in the direction of travel.
+        const qint64 remainder = shownHz() % size;
+        if (remainder) delta += (steps < 0 ? size : 0) - remainder;
+    }
+    nudge(delta);
 }
 
 void VfoPanel::nudge(qint64 deltaHz)
@@ -235,6 +241,16 @@ void VfoPanel::mouseMoveEvent(QMouseEvent *e)
     m_hover = digit;
     m_wheel = 0;
     update();
+}
+
+void VfoPanel::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    if (e->button() != Qt::LeftButton || !m_v.hz || digitAt(e->position()) < 0)
+        return QWidget::mouseDoubleClickEvent(e);
+    const qint64 hz = shownHz();
+    const qint64 rounded = (hz + 500) / 1000 * 1000;
+    if (rounded != hz) nudge(rounded - hz);
+    e->accept();
 }
 
 void VfoPanel::mousePressEvent(QMouseEvent *e)

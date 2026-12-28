@@ -330,6 +330,24 @@ bool CatClient::sendCw(const QString &text)
     return transmit("KY " + s.toLatin1() + ';');
 }
 
+bool CatClient::typeCw(QChar c)
+{
+    // A single ordinary CW character, never CAT controls, macros or KY repeat.
+    const int mode = m_state.vfo[m_state.txVfo()].mode;
+    if (!m_online || messagesBlocked() || (mode != 3 && mode != 7)) return false;
+    if (c != ' ' && (c.unicode() > 127 || cwText(QString(c)).isEmpty())) return false;
+    const QByteArray command = "KY " + QString(c.toUpper()).toLatin1() + ';';
+    if (!m_sending) return c != ' ' && transmit(command, true);
+
+    // Only append to our own live keyboard send, even during the gap before
+    // the first TQ report. Bound radio-side text without a local retry queue.
+    if (!typingCw() || m_typed >= kMaxCwText) return false;
+    if (m_socket.write(command) != command.size()) return false;
+    ++m_typed;
+    if (!m_state.transmitting) m_message.start(m_keyed ? 1500 : 3000);
+    return true;
+}
+
 bool CatClient::playVoice(int message)
 {
     const int mode = m_state.vfo[m_state.txVfo()].mode;
@@ -358,12 +376,13 @@ bool CatClient::messagesBlocked() const
     return false;
 }
 
-bool CatClient::transmit(const QByteArray &command)
+bool CatClient::transmit(const QByteArray &command, bool keyboard)
 {
     if (messagesBlocked()) return false;
     if (m_sending && !m_keyed) return false;            // the last one is yet to start
     if (m_flush.isActive()) flush();     // no delayed writes behind a message
     if (!send(command)) return false;
+    m_typed = keyboard ? 1 : 0;
     m_keyed = m_stopped = false;
     m_message.start(3000);
     m_sending = true;
@@ -387,6 +406,7 @@ void CatClient::endSending(const QString &problem)
     if (!m_sending) return;
     m_message.stop();
     m_sending = false;
+    m_typed = 0;
     emit sendingChanged(false, problem);
 }
 

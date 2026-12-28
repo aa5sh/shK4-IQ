@@ -110,6 +110,8 @@ public:
     // not fit: CW text needs CW on the transmitting VFO, a voice message a voice mode.
     static constexpr int kMaxCwText = 60;       // one command: with the link gone, it ends by itself
     bool sendCw(const QString &text);
+    bool typeCw(QChar c);
+    bool typingCw() const { return m_typed && !m_stopped; }
     bool playVoice(int message);                // 1 to 8, as recorded in the K4
     // Ends either, and any other transmission. Never refused while there is a connection.
     bool stopSending();
@@ -141,7 +143,7 @@ private:
     void discardChanges();
     void flush();
     bool send(const QByteArray &commands);
-    bool transmit(const QByteArray &command);
+    bool transmit(const QByteArray &command, bool keyboard = false);
     void followSending();
     void endSending(const QString &problem = {});
     void silence();                     // before letting go of the connection
@@ -161,6 +163,7 @@ private:
         bool sendOffset = false, sendMode = false, sendWidth = false, sendPitch = false;
         QElapsedTimer age;
     } m_wish[2];
+    int m_typed = 0;      // characters issued since the last keyboard transmission started
     bool m_stepping = false, m_sending = false, m_keyed = false, m_stopped = false;
     QTimer m_flush;                     // gathers what a drag or a wheel asks for
     Timing m_timing;

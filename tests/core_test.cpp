@@ -347,6 +347,7 @@ private slots:
         peer->write("FT1;XT1;RO$+0100;");
         QTRY_COMPARE(cat.state().txHz(), 18110000);
         QVERIFY(!cat.sendCw("TEST"));
+        QVERIFY(!cat.typeCw('A'));
         QVERIFY(cat.setOffset(1, 0));       // still on the beacon until confirmed
         QVERIFY(!cat.sendCw("TEST"));
         peer->write("RO$+0000;");
@@ -476,10 +477,26 @@ private slots:
         QTRY_COMPARE(s.vfo[0].mode, 3);
         QVERIFY(!cat->playVoice(1) && !cat->sendCw(QString(61, 'E')) && !cat->sendCw(";"));
         QVERIFY(cat->sendCw("cq de aa5sh"));
+        QVERIFY(!cat->typeCw('A')); // never append to presets
         QTRY_VERIFY(s.transmitting);
         QVERIFY(cat->stopSending());
         QTRY_VERIFY(!s.transmitting);
         QCOMPARE(sent().mid(3), QStringList({"KY CQ DE AA5SH", "KY @", "PB0", "RX"}));
+        QTRY_VERIFY(!cat->sending());
+
+        for (QChar c : QString(" ;@<>|")) QVERIFY(!cat->typeCw(c));
+        QVERIFY(cat->typeCw('c'));
+        QVERIFY(cat->typeCw('q'));   // before TQ arrives
+        QTRY_VERIFY(s.transmitting);
+        QVERIFY(cat->typeCw(' '));
+        QVERIFY(cat->typeCw('d'));
+        QVERIFY(cat->typeCw('e'));
+        for (int i = 5; i < CatClient::kMaxCwText; ++i) QVERIFY(cat->typeCw('E'));
+        QVERIFY(!cat->typeCw('E'));
+        QVERIFY(cat->stopSending());
+        QVERIFY(!cat->typeCw('K'));
+        QTRY_VERIFY(!s.transmitting);
+        QCOMPARE(sent().mid(7, 5), QStringList({"KY C", "KY Q", "KY  ", "KY D", "KY E"}));
         QTRY_VERIFY(!cat->sending());
 
         QVERIFY(cat->setTxTest(true));

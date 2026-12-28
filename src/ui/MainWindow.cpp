@@ -263,6 +263,10 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_equalizer->clearLevels(audioOn() ? tr("No audio at the moment.") : tr("Audio is off: choose a receiver at the left of the audio strip."));
     });
     connect(m_messages, &MessagePanel::closed, this, [this] { m_messageButton->setChecked(false); });
+    connect(m_messages, &MessagePanel::keyboardRequested, this, [this](const QString &text, bool live) {
+        const bool accepted = !m_playing && (live ? m_cat.typeCw(text.at(0)) : m_cat.sendCw(text));
+        m_messages->keyboardResult(accepted, text);
+    });
     connect(m_messages, &MessagePanel::textRequested, this, [this](const QString &text) { if (!m_playing) tellRadio(m_cat.sendCw(text)); });
     connect(m_messages, &MessagePanel::voiceRequested, this, [this](int message) { if (!m_playing) tellRadio(m_cat.playVoice(message)); });
     connect(m_messages, &MessagePanel::testRequested, this, [this](bool on) { tellRadio(m_cat.setTxTest(on)); showMessages(); });
@@ -1979,7 +1983,7 @@ void MainWindow::findClear()
 void MainWindow::showMessages()
 {
     if (!m_messageButton->isChecked()) return;
-    MessagePanel::State s{m_cat.state(), !m_playing && m_cat.isOnline(), m_cat.sending(), m_cat.messagesBlocked(), m_spots.ownCall(), {}};
+    MessagePanel::State s{m_cat.state(), !m_playing && m_cat.isOnline(), m_cat.sending(), m_cat.messagesBlocked(), m_cat.typingCw(), m_spots.ownCall(), {}};
     qint64 nearest = 100;
     for (const SkimmerSpot &spot : m_heard) {
         const qint64 off = std::abs(spot.tuneHz() - s.radio.vfo[0].rxHz());
@@ -1992,6 +1996,7 @@ void MainWindow::showMessages()
 
 void MainWindow::stopMessage()
 {
+    m_messages->leaveLiveMode();
     m_messages->say(m_cat.stopSending() ? tr("Stopped.") : tr("No connection: the K4 stops by itself at the end of the message. Stop it at the radio."));
 }
 
@@ -2604,7 +2609,8 @@ void MainWindow::onRadioState(const RadioState &s)
         const VfoState &v = s.vfo[i];
         m_vfo[i]->setState(v, !s.transmitting && (i == 0 || s.subOn));
         m_vfo[i]->setRadio(s, i, !m_playing && m_cat.isOnline());
-        m_vfo[i]->setToolTip(v.hz ? tr("Wheel over a digit tunes it. Click to choose the VFO for the band buttons.\n"
+        m_vfo[i]->setToolTip(v.hz ? tr("Wheel over a digit to tune. Shift-wheel snaps to that digit. Double-click a digit to round to the nearest kHz.\n"
+                                       "Click to choose the VFO for the band buttons.\n"
                                        "Click the mode or the filter width to change it.\n"
                                        "Filter pitch as sent by the K4: %1").arg(m_cat.rawFilterReplies()) : QString());
         if (const int band = bandOf(v.hz); band >= 0 && !m_playing && std::find(std::begin(beacons::kHz), std::end(beacons::kHz), v.hz) == std::end(beacons::kHz))

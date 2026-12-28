@@ -21,22 +21,27 @@ public:
         bool ready = false;             // connected, and not playing a recording
         bool sending = false;           // a message from here
         bool blocked = false;          // beacon protection
+        bool typing = false;
         QString ownCall, heardCall;     // on VFO A, by the skimmer
     };
     explicit MessagePanel(QWidget *parent = nullptr);
     void setState(const State &s);
+    void leaveLiveMode();
+    void keyboardResult(bool accepted, const QString &text);
     void say(const QString &text);      // what became of a message
     void load(const QSettings &s);
     void save(QSettings &s) const;
     // The text as it goes out. `problem` says why it cannot, and is empty if it can.
     static QString expand(const QString &text, const QString &ownCall, const QString &call, QString &problem);
 signals:
+    void keyboardRequested(const QString &text, bool live);
     void textRequested(const QString &text);
     void voiceRequested(int message);   // 1 to 8
     void stopRequested();
     void testRequested(bool on);
     void closed();                      // by the user
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void closeEvent(QCloseEvent *e) override;
     void hideEvent(QHideEvent *e) override;
 private:
@@ -47,7 +52,9 @@ private:
     std::array<Voice, kVoices> m_voices;
     State m_state;
     qint64 m_callHz = 0;                // where VFO A was when the call was entered
-    QCheckBox *m_allow, *m_test;
+    QCheckBox *m_allow, *m_test, *m_live;
+    QLineEdit *m_keyboard;
+    QString m_draft;
     QPushButton *m_stop, *m_edit, *m_heard;
     QLineEdit *m_call;
     QStackedWidget *m_pages;

@@ -622,6 +622,38 @@ private slots:
         QWheelEvent e(p, w.mapToGlobal(p), {}, {0, dy}, {}, {}, phase, inverted);
         QApplication::sendEvent(&w, &e);
     }
+    void roundsVfoDigits()
+    {
+        VfoPanel w("B", Qt::green);
+        w.resize(400, 112);
+        const auto point = w.digitRect(3).center();
+        QSignalSpy sent(&w, &VfoPanel::tuneRequested);
+        const auto round = [&] { QTest::mouseDClick(&w, Qt::LeftButton, {}, point.toPoint()); };
+        round();
+        QVERIFY(sent.isEmpty());
+        VfoState v;
+        v.hz = 7034499;
+        w.setState(v, true);
+        round();
+        QCOMPARE(w.shownHz(), 7034000);
+        QCOMPARE(sent.size(), 1);
+        round();
+        QCOMPARE(sent.size(), 1);
+        turn(w, 2, 600);
+        round(); // pending 7034500 rounds up
+        QCOMPARE(w.shownHz(), 7035000);
+        const auto snap = [&](int dy) {
+            QWheelEvent e(point, w.mapToGlobal(point), {}, {0, dy}, {}, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(&w, &e);
+        };
+        turn(w, 0, 120);
+        snap(-120);
+        QCOMPARE(w.shownHz(), 7035000);
+        turn(w, 0, 120);
+        snap(240);
+        QCOMPARE(w.shownHz(), 7037000);
+        QTRY_COMPARE(sent.last()[0].toLongLong(), 7037000);
+    }
     void wheelTurnsTheDigitUnderIt()
     {
         VfoPanel w("A", Qt::green);
