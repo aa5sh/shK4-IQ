@@ -8,6 +8,13 @@ class RecordingQueue {
 public:
     explicit RecordingQueue(qint64 limit) : m_limit(limit) {}
 
+    qint64 pendingBytes()
+    {
+        QMutexLocker lock(&m_mutex);
+        return m_pending;
+    }
+    qint64 limit() const { return m_limit; }
+
     void setActive(bool active)
     {
         QMutexLocker lock(&m_mutex);

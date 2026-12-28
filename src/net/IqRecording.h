@@ -70,6 +70,7 @@ class IqHistory : public QObject {
 public:
     using QObject::QObject;
     static constexpr qint64 kMostBytes = 1'000'000'000;     // at the highest rates this is reached first
+    qint64 retainedBytes() const { return m_bytes; }
     // What is kept now, as a recording. Null if there is nothing. It is held until release().
     IqPieces take();
     IqPieces taken() const { return m_taken; }

@@ -8,6 +8,9 @@ class IqConditioner : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
+    // Includes synchronous consumers (FFT, demodulation, etc.) on this thread.
+    quint64 processingNs() const { return m_processingNs; }
+    quint64 frames() const { return m_frames; }
 public slots:
     void configure(bool blank, float level)
     {
@@ -19,11 +22,13 @@ public slots:
     }
     void process(const IqFramePtr &frame)
     {
-        if (!m_on) {
-            emit frameReady(frame);
-            return;
-        }
-        m_blanker[frame->channel].process(*frame, [this](const IqFramePtr &f) { emit frameReady(f); });
+        QElapsedTimer timer;
+        timer.start();
+        if (m_on) m_blanker[frame->channel].process(*frame, [this](const IqFramePtr &f) { emit frameReady(f); });
+        else emit frameReady(frame);
+        m_processingNs += quint64(timer.nsecsElapsed());
+        ++m_frames;
+        if (!m_on) return;
         if (!m_clock.isValid()) m_clock.start();
         if (m_clock.elapsed() < 1000) return;
         const quint64 total = m_blanker[0].pulses() + m_blanker[1].pulses();
@@ -37,5 +42,6 @@ private:
     bool m_on = false;
     WidebandBlanker m_blanker[2];
     QElapsedTimer m_clock;
+    quint64 m_processingNs = 0, m_frames = 0;
     quint64 m_reported = 0;
 };

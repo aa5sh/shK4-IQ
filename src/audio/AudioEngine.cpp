@@ -244,7 +244,10 @@ void AudioEngine::pump()
         m_io->write(reinterpret_cast<const char *>(block), n * kFrameBytes);
     }
     // Ran dry (transmitting, or a network stall): rebuild the reserve first.
-    if (m_buffer.size() == 0 && queued() == 0) m_primed = false;
+    if (m_buffer.size() == 0 && queued() == 0) {
+        ++m_underruns;
+        m_primed = false;
+    }
 }
 
 void AudioEngine::reportTones(int ch, const QList<qint64> &carriers, qint64 peakHz)

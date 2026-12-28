@@ -101,6 +101,24 @@ tune to it.
 - **Connect when the app opens** is under **Setup…**. It saves the password in the system keychain.
   Uncheck **Remember the password** to remove the saved password for the address shown and turn off automatic connection.
 
+## Diagnostics
+
+Open **Display → Diagnostics…** (⇧⌘I on Mac, Ctrl+Shift+I on Windows or Linux). Leave it open while you listen.
+The two graphs show up to a minute of I/Q throughput and average processing time per frame, each on its own scale.
+
+- **Dropped frames** and **Clipped samples** count from Connect, across automatic reconnects. Stream uptime starts
+  over when the stream resumes.
+- **CAT ping / jitter** shows the latest round trip to the K4 and the smoothed absolute change between successive
+  round trips, both in milliseconds. This uses existing CAT polls and includes the radio’s response time. It sends
+  no ICMP packets. Jitter appears after two replies and resets on a retry or disconnect.
+- **DSP time** includes spectrum and audio processing on the I/Q thread. The skimmer runs separately. **CW signals /
+  waiting** compares signals being decoded with candidates waiting for a decoder.
+- **Audio underruns** count how often playback ran dry since the app opened. Transmit pauses can cause these too.
+- **File growth** combines I/Q and audio recorder writes. Queue sizes include the memory held by pending writes.
+  Replay history shows the live buffer only. A replay or save can temporarily hold extra data.
+- **Copy report** and **Export…** capture the displayed readings with a UTC timestamp. They omit addresses,
+  passwords, callsigns, frequencies, filenames and decoded text. Nothing is sent automatically.
+
 ## Listen
 
 Choose MAIN, SUB or both at the left of the audio strip. Turn the K4's own AF gain down, since the PC audio arrives a

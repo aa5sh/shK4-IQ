@@ -21,7 +21,8 @@ IqClient::IqClient(QObject *parent)
     connect(&m_loginTimeout, &QTimer::timeout, this,
             [this] { retry(tr("The radio did not answer")); });
     connect(&m_stats, &QTimer::timeout, this, [this] {
-        emit statsUpdated(8e-6 * double(m_bytes), m_dropped, m_clipped);
+        const auto ms = std::max<qint64>(1, m_interval.restart());
+        emit statsUpdated(.008 * double(m_bytes) / double(ms), m_dropped, m_clipped);
         m_bytes = 0;
     });
 }
@@ -199,6 +200,7 @@ void IqClient::onReadyRead()
             m_knownCert = m_cert;
             m_attempt = 0;
             m_phase = Phase::Frames;
+            m_interval.start();
             m_stats.start();
             emit authenticated(m_cert);
             setState(State::Streaming, tr("Connected"));

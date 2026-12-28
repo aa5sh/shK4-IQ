@@ -16,6 +16,7 @@
 #include <QSpinBox>
 #include <QAbstractButton>
 #include <QComboBox>
+#include <QClipboard>
 #include <QDir>
 #include <QDockWidget>
 #include <QLabel>
@@ -407,6 +408,66 @@ private slots:
         MainWindow w(dir.filePath("t.ini"));                // kept between runs
         QVERIFY(w.findChild<EqualizerPanel *>()->settings() == voice && button(w, "SQL")->isChecked());
     }
+    void showsDiagnostics()
+    {
+        QTemporaryDir dir;
+        const QString ini = dir.filePath("private-settings.ini");
+        QSettings(ini, QSettings::IniFormat).setValue("recordingFolder", dir.path());
+        MainWindow w(ini);
+        w.show();
+        auto *action = w.findChild<QAction *>("showDiagnostics");
+        QVERIFY(action);
+        action->trigger();
+        auto *panel = w.findChild<QDialog *>("diagnostics");
+        QVERIFY(panel && panel->isVisible() && !panel->isModal());
+        auto *source = panel->findChild<QLabel *>("diagnosticSource");
+        auto *rate = panel->findChild<QLabel *>("iqThroughput");
+        auto *time = panel->findChild<QLabel *>("dspFrameTime");
+        QVERIFY(source && rate && time);
+        QCOMPARE(source->text(), "Disconnected");
+        QCOMPARE(rate->text(), "—");
+        if (qEnvironmentVariableIsSet("GRAB_DIAGNOSTICS"))
+            QVERIFY(panel->grab().save(qEnvironmentVariable("GRAB_DIAGNOSTICS") + "-idle.png"));
+
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+        QTRY_COMPARE_WITH_TIMEOUT(source->text(), "Live I/Q", 10000);
+        QTRY_VERIFY(rate->text().section(' ', 0, 0).toDouble() > 0);
+        QTRY_VERIFY(time->text().section(' ', 0, 0).toDouble() > 0);
+        auto *timing = panel->findChild<QLabel *>("catTiming");
+        QVERIFY(timing);
+        QTRY_VERIFY(timing->text().contains(" ms / ") && timing->text().endsWith(" ms"));
+        auto *record = button(w, "Record");
+        record->click();
+        QTest::qWait(2300);
+        if (qEnvironmentVariableIsSet("GRAB_DIAGNOSTICS"))
+            QVERIFY(panel->grab().save(qEnvironmentVariable("GRAB_DIAGNOSTICS") + "-live.png"));
+        if (QGuiApplication::platformName() == "offscreen") {
+            button(*panel, "Copy report")->click();
+            const auto report = QApplication::clipboard()->text();
+            QVERIFY(report.contains("I/Q throughput\t") && report.contains("Recording\tI/Q"));
+            QVERIFY(report.contains("CAT ping / jitter\t") && report.contains(" ms / "));
+            QVERIFY(!report.contains("127.0.0.1") && !report.contains(dir.path()) && !report.contains("password"));
+        }
+        panel->close();
+        QVERIFY(!panel->isVisible());
+        button(w, "Disconnect")->click();
+        QTRY_VERIFY(!w.findChild<CatClient *>()->isOnline());
+        QTRY_COMPARE(record->text(), "Record");
+        action->trigger();
+        QTRY_COMPARE(source->text(), "Disconnected");
+        QCOMPARE(rate->text(), "—");
+        QTRY_COMPARE(timing->text(), "Offline");
+        QCOMPARE(w.findChildren<QDialog *>("diagnostics").size(), 1);
+        sim.kill();
+        sim.waitForFinished();
+    }
+
     void failureFinalizesBothRecordings()
     {
         QProcess sim;

@@ -62,6 +62,7 @@ private:
     QWidget *buildAudioStrip();
     void showSetup();
     void buildMenu();
+    void buildDiagnostics(QMenu *menu);
     QWidget *buildPlaybackBar();
     void choosePlayback();
     void replay();                      // the last half minute; again: 10 s further back

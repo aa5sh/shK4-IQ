@@ -22,6 +22,7 @@ public:
     ~VoicePanel() override;
     VoiceReader *reader() const { return m_reader; }        // to be moved to the I/Q's thread
     SpeechModel &model() { return m_model; }
+    QString loadedModel() const;
     void setOn(bool on);
     // The VFO to listen to; null if there is nothing, for the reason given.
     void listenTo(int vfo, const std::optional<Tuning> &tuning, const QString &why);

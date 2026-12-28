@@ -115,6 +115,8 @@ class AudioEngine : public QObject {
     Q_OBJECT
 public:
     explicit AudioEngine(QObject *parent = nullptr);
+    int bufferedMs() const { return m_sink ? (queued() + m_buffer.size()) * 1000 / Demodulator::kRate : -1; }
+    quint64 underruns() const { return m_underruns; }
 public slots:
     void configure(const AudioSettings &s);
     void process(const IqFramePtr &frame);
@@ -150,6 +152,7 @@ private:
     std::vector<float> m_block, m_plain;
     std::vector<Stereo> m_mixed, m_plainMixed;
     bool m_tapped = false, m_watched = false;
+    quint64 m_underruns = 0;
     int m_target = 0;
     bool m_primed = false, m_bypassed[2] = {}, m_outside[2] = {};
     float m_gain = 0;           // smoothed volume

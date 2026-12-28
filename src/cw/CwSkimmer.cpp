@@ -23,6 +23,7 @@ CwSkimmer::~CwSkimmer() { m_pool.waitForDone(); }
 
 void CwSkimmer::clear()
 {
+    m_waiting = 0;
     m_tracks.clear();                   // running jobs keep their decoder and report to nobody
     m_ignored.clear();
     for (auto &r : m_rx) {
@@ -241,6 +242,8 @@ void CwSkimmer::publish()
     }
     std::sort(spots.begin(), spots.end(), [](auto &a, auto &b) { return a.hz < b.hz; });
     emit spotsChanged(spots);
+    emit workload(activeCount(), m_waiting, m_jobs, !m_settings.on ? tr("Off") : !m_factory ? tr("Unavailable")
+                                                      : m_settings.light ? "ggmorse" : "DeepCW");
     if (!m_settings.on) emit statusChanged({});
     else if (m_factory) {
         QString s = tr("CW: %1").arg(activeCount());

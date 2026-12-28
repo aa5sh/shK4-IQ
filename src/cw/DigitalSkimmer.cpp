@@ -455,5 +455,6 @@ void DigitalSkimmer::publish()
     if (m_settings.psk) status += tr("PSK31");
     QString text = status.join(", ");
     if (std::exchange(m_late, 0)) text += tr(". This computer cannot keep up with FT8");
+    emit workload(m_jobs);
     emit statusChanged(text);
 }

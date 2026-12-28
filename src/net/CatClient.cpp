@@ -225,6 +225,16 @@ void CatClient::open()
     m_socket.connectToHost(m_host, m_port);
 }
 
+void CatClient::Timing::observe(double ms)
+{
+    if (pingMs >= 0) {
+        const double change = std::abs(ms - pingMs);
+        // Smooth the absolute change between consecutive poll round trips.
+        jitterMs = jitterMs < 0 ? change : jitterMs + (change - jitterMs) / 8;
+    }
+    pingMs = ms;
+}
+
 void CatClient::poll()
 {
     if (m_sinceReply.elapsed() > 4000) {
@@ -243,6 +253,8 @@ void CatClient::poll()
     if (m_state.subOn) q += "SMH$;";
     q += "TQ;";                 // its reply marks the end of the batch
     m_socket.write(q);
+    m_repeated = m_awaiting;
+    if (m_repeated) m_timing = {};
     m_awaiting = true;
     m_sincePoll.start();
 }
@@ -259,6 +271,7 @@ void CatClient::onReadyRead()
         if (r.startsWith("IS")) m_raw[r.startsWith("IS$")] = r;
         m_sinceReply.start();
         if (r.startsWith("TQ")) {
+            if (m_awaiting && !m_repeated) m_timing.observe(double(m_sincePoll.nsecsElapsed()) / 1e6);
             m_awaiting = false;
             if (m_reported.transmitting) discardChanges();
             followSending();
@@ -525,6 +538,7 @@ void CatClient::setOnline(bool online, const QString &message)
 {
     m_online = online;
     if (!online) {
+        m_timing = {};
         m_reported = m_state = {};
         discardChanges();
         endSending();

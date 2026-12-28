@@ -185,6 +185,16 @@ private slots:
     }
     void catPollsAndTunes()
     {
+        CatClient::Timing timing;
+        timing.observe(10);
+        QCOMPARE(timing.pingMs, 10.);
+        QCOMPARE(timing.jitterMs, -1.);
+        timing.observe(2);
+        QCOMPARE(timing.jitterMs, 8.);
+        timing.observe(2);
+        QCOMPARE(timing.jitterMs, 7.);
+        timing.observe(17);
+        QCOMPARE(timing.jitterMs, 8.);
         Sim sim({"--receivers", "1"});
         CatClient cat;
         QVERIFY(!cat.tune(0, 14100000));
@@ -194,6 +204,10 @@ private slots:
         QVERIFY(cat.tune(0, 14101230));
         QTRY_COMPARE(cat.state().vfo[0].hz, 14101230);
         QVERIFY(!cat.tune(0, 60000000));
+        QTRY_VERIFY(cat.timing().pingMs >= 0 && cat.timing().jitterMs >= 0);
+        cat.stop();
+        QCOMPARE(cat.timing().pingMs, -1.);
+        QCOMPARE(cat.timing().jitterMs, -1.);
     }
     void readsTheFrontEnd()
     {

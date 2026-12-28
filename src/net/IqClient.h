@@ -1,6 +1,7 @@
 #pragma once
 #include "net/IqProtocol.h"
 #include <QObject>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <memory>
 
@@ -57,5 +58,6 @@ private:
     QByteArray m_rawHeader;
     std::optional<quint64> m_lastSeq[2];
     StreamTime m_time;
+    QElapsedTimer m_interval;
     quint64 m_bytes = 0, m_dropped = 0, m_clipped = 0;
 };

@@ -36,6 +36,7 @@ public slots:
     void restart() { clear(); publish(); }      // the signals now come from elsewhere
 signals:
     void spotsChanged(const QList<SkimmerSpot> &spots);
+    void workload(int active, int waiting, int jobs, const QString &decoder);
     void statusChanged(const QString &text);
 private:
     struct Track {

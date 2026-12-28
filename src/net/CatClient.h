@@ -77,6 +77,12 @@ public:
     void start(const QString &host, quint16 port);
     void settle();              // waits until the radio has every command, before closing
     void stop();
+    // Time from a poll to its final TQ reply, excluding ambiguous retries.
+    struct Timing {
+        double pingMs = -1, jitterMs = -1;   // unavailable until one and two replies, respectively
+        void observe(double ms);
+    };
+    Timing timing() const { return m_timing; }
     bool isOnline() const { return m_online; }
     // What the radio reports, with changes just asked for already in place.
     const RadioState &state() const { return m_state; }
@@ -159,6 +165,8 @@ private:
     bool m_stepping = false, m_sending = false, m_keyed = false, m_stopped = false;
     QElapsedTimer m_quiet;              // since it was asked for, or last transmitted
     QTimer m_flush;                     // gathers what a drag or a wheel asks for
+    Timing m_timing;
+    bool m_repeated = false;
     int m_tick = 0;
     bool m_online = false, m_awaiting = false, m_running = false;
 };

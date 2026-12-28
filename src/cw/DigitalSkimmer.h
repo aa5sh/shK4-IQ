@@ -38,6 +38,7 @@ public slots:
     void restart() { clear(); publish(); }          // the signals now come from elsewhere
 signals:
     void spotsChanged(const QList<SkimmerSpot> &spots);
+    void workload(int jobs);
     void statusChanged(const QString &text);
 private:
     struct Slice {                      // 3 kHz of FT8 or FT4, one period at a time

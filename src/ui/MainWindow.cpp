@@ -1057,6 +1057,7 @@ void MainWindow::buildMenu()
     // Not "View": macOS adds a full-screen item of its own to a menu of that name.
     QMenu *menu = menuBar()->addMenu(tr("Display"));
     menu->addAction(m_controls);
+    buildDiagnostics(menu);
     const auto mirror = [this, menu](const QString &text, QKeySequence keys, QPushButton *button) {
         QAction *a = menu->addAction(text, keys, button, &QPushButton::click);
         a->setCheckable(true);

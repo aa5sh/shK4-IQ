@@ -106,6 +106,12 @@ void VoicePanel::closeEvent(QCloseEvent *e)
     emit closed();
 }
 
+QString VoicePanel::loadedModel() const
+{
+    if (!m_loaded) return m_loading ? tr("Loading…") : tr("Off");
+    return m_size->currentData().toInt() == SpeechModel::Large ? "Whisper large-v3 turbo" : "Whisper small.en";
+}
+
 void VoicePanel::setOn(bool on)
 {
     if (on == m_on) return;
