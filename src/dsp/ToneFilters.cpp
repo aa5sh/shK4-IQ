@@ -16,15 +16,18 @@ constexpr float kBackground = .2f;      // the rest of the passband with the pea
 void ToneFilters::setChannel(qint64 tune, int mode, int low, int high)
 {
     if (mode != m_mode) {
-        m_carriers.clear();
-        m_peak = 0;
-        forget();
-    }
-    if (tune != m_tune) {
-        m_peak += double(m_tune - tune);
+        resetDetection();
+    } else if (tune != m_tune) {
+        if (m_peak) m_peak += double(m_tune - tune);
         if (m_peak < low || m_peak > high) m_peak = 0;
         forget();
     }
+    // Track a whistle in RF coordinates across small steps. A notch outside
+    // this passband can alias back into it at multiples of the 48 kHz rate.
+    std::erase_if(m_carriers, [=](const Carrier &c) {
+        const double hz = c.hz - double(tune);
+        return hz < low || hz > high || (mode == 5 && std::abs(hz) < 80);
+    });
     m_tune = tune;
     m_mode = mode;
     m_low = low;
@@ -33,7 +36,8 @@ void ToneFilters::setChannel(qint64 tune, int mode, int low, int high)
 
 void ToneFilters::forget()
 {
-    m_frames = 0;
+    m_frames = m_fill = 0;
+    std::fill(m_in.begin(), m_in.end(), C{});
 }
 
 void ToneFilters::listen(const C *x, int n)
@@ -116,6 +120,7 @@ void ToneFilters::findCarriers()
     for (Carrier &c : m_carriers) ++c.missing;
     for (const Found &f : found) {
         const double hz = double(m_tune) + f.hz;
+        if (f.hz < m_low || f.hz > m_high || (m_mode == 5 && std::abs(f.hz) < 80)) continue;
         const auto c = std::find_if(m_carriers.begin(), m_carriers.end(), [&](const Carrier &c) { return std::abs(c.hz - hz) < 30; });
         if (c == m_carriers.end()) {
             m_carriers.push_back({hz});

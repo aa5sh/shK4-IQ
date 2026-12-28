@@ -7,6 +7,7 @@ work below. Each component keeps its own license.
 
 | Component | Copyright | License |
 | --- | --- | --- |
+| [WDSP 2.2.0](https://github.com/TAPR/OpenHPSDR-wdsp/tree/92e842f90aa903f56f48a5df9a9375cdb1db7c38) neural noise reduction and four [models](third_party/wdsp/README.md) | Warren Pratt, NR0V | GPL 2.0 or later ([LICENSE and LibriSpeech attribution](third_party/wdsp/LICENSE)) |
 | [RNNoise](https://github.com/xiph/rnnoise), `third_party/rnnoise` | Jean-Marc Valin, Mozilla, Xiph.Org Foundation, Amazon, Mark Borgerding and others | BSD 3-clause ([COPYING](third_party/rnnoise/COPYING)) |
 | [libspecbleach](https://github.com/lucianodato/libspecbleach), `third_party/libspecbleach` | Luciano Dato | LGPL 2.1 or later ([LICENSE](third_party/libspecbleach/LICENSE)) |
 | [ggmorse](https://github.com/ggerganov/ggmorse), `third_party/ggmorse`, with AetherSDR's changes ([AETHERSDR-PATCHES.md](third_party/ggmorse/AETHERSDR-PATCHES.md)) | Georgi Gerganov | MIT ([LICENSE](third_party/ggmorse/LICENSE)) |

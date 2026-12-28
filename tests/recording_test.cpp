@@ -1,6 +1,7 @@
 #include "audio/AudioRecorder.h"
 #include "RecordingQueue.h"
 #include "net/IqRecording.h"
+#include "dsp/IqConditioner.h"
 #include "net/RecordingRecovery.h"
 #include <QRandomGenerator>
 #include <QSignalSpy>
@@ -353,6 +354,42 @@ private slots:
         h.keep(0);
         QVERIFY(!h.take());
     }
+    void wnbPlaybackBoundaries()
+    {
+        const auto path = m_dir.filePath("wnb.k4iq");
+        record(path, .4);
+        IqPlayer player;
+        IqConditioner conditioner;
+        conditioner.configure(true, .5f);
+        connect(&player, &IqPlayer::streamReset, &conditioner, &IqConditioner::discard);
+        connect(&player, &IqPlayer::ended, &conditioner, &IqConditioner::drain);
+        int in[2]{}, out[2]{};
+        connect(&player, &IqPlayer::frameReceived, &conditioner, [&](const IqFramePtr &f) {
+            in[f->channel] += int(f->samples.size());
+            conditioner.process(f);
+        });
+        connect(&conditioner, &IqConditioner::frameReady, this, [&](const IqFramePtr &f) {
+            out[f->channel] += int(f->samples.size());
+        });
+        QSignalSpy ended(&player, &IqPlayer::ended);
+        player.open(path);
+        QTRY_VERIFY(in[0] && in[1]);
+        player.pause();
+        QVERIFY(out[0] < in[0] && out[1] < in[1]);
+        player.seek(0);
+        const int before = out[0] + out[1];
+        conditioner.drain();
+        QCOMPARE(out[0] + out[1], before);
+        in[0] = in[1] = out[0] = out[1] = 0;
+        player.play();
+        QTRY_COMPARE(ended.size(), 1);
+        for (int i : {0, 1}) {
+            QVERIFY(in[i] > 0);
+            QCOMPARE(out[i], in[i]);
+        }
+        player.close();
+    }
+
     void playsAtItsOwnSpeed()
     {
         const QString path = m_dir.filePath("d.k4iq");

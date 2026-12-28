@@ -2,7 +2,7 @@
 #include <QMetaType>
 #include <memory>
 
-enum class NrMethod { Off, Spectral, RnNoise, SpecBleach, DeepFilter };
+enum class NrMethod { Off, Spectral, RnNoise, SpecBleach, DeepFilter, NnrStandard, NnrPremium };
 Q_DECLARE_METATYPE(NrMethod)
 
 // One noise reduction method on mono 48 kHz audio. To add another, implement
@@ -18,11 +18,13 @@ public:
 
     // Can take a while (DeepFilter loads its model), so not for time-critical
     // threads. Null for Off and for methods this build does not include.
-    static std::unique_ptr<NoiseReducer> create(NrMethod m);
+    static std::unique_ptr<NoiseReducer> create(NrMethod m, bool cw = false);
+    static bool nnr(NrMethod m) { return m == NrMethod::NnrStandard || m == NrMethod::NnrPremium; }
     static bool available(NrMethod m);
     static const char *label(NrMethod m);
     // Trained on speech alone. Measured: these remove a CW tone with the noise.
     static bool speechOnly(NrMethod m) { return m == NrMethod::RnNoise || m == NrMethod::DeepFilter; }
 };
 inline constexpr NrMethod allNrMethods[] = {NrMethod::Off, NrMethod::Spectral, NrMethod::RnNoise,
-                                            NrMethod::SpecBleach, NrMethod::DeepFilter};
+                                            NrMethod::SpecBleach, NrMethod::DeepFilter,
+                                            NrMethod::NnrStandard, NrMethod::NnrPremium};

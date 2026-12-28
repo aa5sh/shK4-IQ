@@ -111,6 +111,7 @@ bool Demodulator::process(const IqFrame &f, std::vector<float> &audio, std::vect
 
 bool Demodulator::tune(const IqFrame &f, std::vector<C> &base)
 {
+    if (f.discontinuity) m_tones.resetDetection();
     const int step = f.rate / kRate;
     const size_t count = f.samples.size() / size_t(step);
     const double offset = double(m_tuning.tuneHz - f.centerHz);

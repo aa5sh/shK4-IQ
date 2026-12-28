@@ -383,6 +383,8 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_audioRecorder->moveToThread(&m_disk);
     connect(&m_worker, &QThread::finished, m_player, &QObject::deleteLater);
     connect(&m_worker, &QThread::finished, m_history, &QObject::deleteLater);
+    connect(m_player, &IqPlayer::streamReset, m_conditioner, &IqConditioner::discard);
+    connect(m_player, &IqPlayer::ended, m_conditioner, &IqConditioner::drain);
     connect(m_player, &IqPlayer::ended, this, [this] { if (m_replaying) closePlayback(true); });
     connect(m_history, &IqHistory::kept, this, [this](double seconds) { m_kept = seconds; });
     connect(&m_cat, &CatClient::stateChanged, m_history, &IqHistory::setState);
@@ -1000,7 +1002,7 @@ QWidget *MainWindow::buildAudioStrip()
                                          "To notch something yourself, right-click or Shift-click it on the spectrum."));
     m_peak = toggle(tr("Peak"), tr("CW peak filter: lifts the station you are tuned to out of the noise and follows its pitch."));
     m_nr = new QComboBox;
-    m_nr->setToolTip(tr("Noise reduction method. This and the strength are remembered separately\nfor voice, CW, data, and AM and FM."));
+    m_nr->setToolTip(tr("Noise reduction method. This and the strength are remembered separately\nfor voice, CW, data, and AM and FM. NNR uses separate speech and CW models\nand is bypassed in data modes."));
     for (NrMethod m : allNrMethods)
         if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
     m_strength = slider(0, 100, 25, tr("Noise reduction strength"));
@@ -2487,6 +2489,7 @@ void MainWindow::beginConnection()
     }
     m_connectAtStart = false;
     closePlayback(false);
+    QMetaObject::invokeMethod(m_conditioner, &IqConditioner::discard);
     QMetaObject::invokeMethod(m_history, &IqHistory::clear);
     m_setup->hide();
     m_profiles->setEnabled(false);

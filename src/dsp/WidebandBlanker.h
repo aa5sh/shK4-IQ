@@ -2,6 +2,7 @@
 #include "dsp/Fft.h"
 #include "net/IqProtocol.h"
 #include <functional>
+#include <deque>
 
 // Wideband impulse blanker. Runs ahead of both the spectrum and the audio.
 //
@@ -22,6 +23,7 @@ public:
     // Emits the repaired stream a few milliseconds late, in frames of varying
     // length. No samples are lost or added.
     void process(const IqFrame &frame, const Sink &sink);
+    void discard();                         // seek or switch source
     void flush(const Sink &sink);           // emits what is held back, and resets
     quint64 pulses() const { return m_pulses; }
 
@@ -52,5 +54,7 @@ private:
     std::vector<D> m_a, m_b;                // model coefficients and their autocorrelation
     double m_error = 0;                     // the model's usual prediction error, as power
     IqFrame m_meta;
+    struct Stamp { quint64 ns, sequence; qint64 utc; int samples, used; };
+    std::deque<Stamp> m_stamps;
     quint64 m_pulses = 0;
 };

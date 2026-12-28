@@ -151,6 +151,7 @@ public slots:
     void seek(double seconds);
     void close();
 signals:
+    void streamReset();
     void opened(double duration, const QDateTime &made);
     void failed(const QString &message);
     void frameReceived(const IqFramePtr &frame);

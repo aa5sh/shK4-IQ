@@ -506,6 +506,7 @@ void IqPlayer::replay(const IqPieces &pieces, double back)
 
 void IqPlayer::begin(bool good, const QString &problem, double back)
 {
+    emit streamReset();
     m_open = good;
     if (!m_open) {
         m_reader.close();
@@ -539,6 +540,7 @@ void IqPlayer::pause()
 void IqPlayer::seek(double seconds)
 {
     if (!m_open) return;
+    emit streamReset();
     if (const auto state = m_reader.seekToFrame(seconds)) emit stateChanged(*state);
     m_ended = false;
     m_base = m_reader.now();
@@ -551,6 +553,7 @@ void IqPlayer::close()
 {
     m_timer.stop();
     m_reader.close();
+    emit streamReset();
     m_open = false;
 }
 

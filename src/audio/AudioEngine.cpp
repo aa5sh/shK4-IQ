@@ -65,8 +65,9 @@ void AudioEngine::configure(const AudioSettings &s)
     for (int i = 0; i < 2; ++i) {
         const auto &r = s.rx[size_t(i)];
         const bool cw = r.tuning.mode == 3 || r.tuning.mode == 7;
-        m_bypassed[i] = r.on && cw && NoiseReducer::speechOnly(r.nr);
-        m_chain[i].setNoiseReduction(!r.on || m_bypassed[i] ? NrMethod::Off : r.nr, r.strength);
+        const bool data = r.tuning.mode == 6 || r.tuning.mode == 9;
+        m_bypassed[i] = r.on && ((cw && NoiseReducer::speechOnly(r.nr)) || (data && NoiseReducer::nnr(r.nr)));
+        m_chain[i].setNoiseReduction(!r.on || m_bypassed[i] ? NrMethod::Off : r.nr, r.strength, cw);
         if (!r.on) continue;
         m_chain[i].setTuning(r.tuning);
         m_chain[i].setTones(s.tones);
@@ -205,7 +206,7 @@ void AudioEngine::showStatus()
         text = tr("Audio: %1 is tuned outside the received span").arg(names[m_outside[1]]);
     else if (m_settings.diversity && !m_outside[0]) text = diversityStatus();
     else if (m_outside[one]) text = tr("Audio: tuned outside the received span");
-    else if (m_bypassed[0] || m_bypassed[1]) text = tr("Audio on (this NR is for voice, bypassed in CW)");
+    else if (m_bypassed[0] || m_bypassed[1]) text = tr("Audio on (NR bypassed for this mode)");
     if (m_settings.blanker && !m_outside[one])
         text += tr("    NB muting %1%").arg(100 * double(std::max(m_settings.rx[0].on ? m_chain[0].blanked() : 0,
                                                                   m_settings.rx[1].on ? m_chain[1].blanked() : 0)), 0, 'f', 1);

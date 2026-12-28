@@ -22,8 +22,8 @@ public:
     const ToneFilters &tones() { return m_demod.tones(); }
     // A method that is slow to load takes over once it is ready. Until then the
     // previous one carries on.
-    void setNoiseReduction(NrMethod method, float strength);
-    NrMethod activeMethod() const { return m_method; }
+    void setNoiseReduction(NrMethod method, float strength, bool cw = false);
+    NrMethod activeMethod() const { return m_current.method; }
     void setNoiseBlanker(bool on, float level);
     void setEqualizer(const EqSettings &s) { m_equalizer.set(s); }
     // Holds the audio back by 30 ms, so that the start of a signal is not lost.
@@ -43,14 +43,19 @@ private:
     void finish(std::vector<float> &out, std::vector<float> *plain);
     std::vector<float> *opening() { return m_demod.squelch().on() || m_watched ? &m_opening : nullptr; }
     const IqFrame &blank(const IqFrame &input);
-    void install(NrMethod method, std::unique_ptr<NoiseReducer> nr);
+    struct Request {
+        NrMethod method = NrMethod::Off;
+        bool cw = false;
+        bool operator==(const Request &) const = default;
+    };
+    void install(Request method, std::unique_ptr<NoiseReducer> nr);
     NoiseBlanker m_blanker;
     bool m_blank = false;
     IqFrame m_work;
     Demodulator m_demod;
-    NrMethod m_method = NrMethod::Off, m_wanted = NrMethod::Off;
+    Request m_current, m_wanted, m_pending;
     float m_strength = .5f;
-    std::future<std::unique_ptr<NoiseReducer>> m_loading;   // always DeepFilter
+    std::future<std::unique_ptr<NoiseReducer>> m_loading;
     std::unique_ptr<NoiseReducer> m_nr;
     LoudnessMatch m_match;
     std::vector<float> m_audio, m_dry, m_scale, m_opening;

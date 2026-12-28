@@ -43,6 +43,8 @@ void WidebandBlanker::process(const IqFrame &f, const Sink &sink)
     }
     const quint32 pendingClips = m_meta.clips;
     m_meta = {f.channel, f.bits, f.rate, f.centerHz, f.sequence, f.timestampNs, f.utcMs, f.clips + pendingClips, false, {}, {}};
+    if (!f.samples.empty())
+        m_stamps.push_back({f.timestampNs, f.sequence, f.utcMs, int(f.samples.size()), 0});
     m_x.insert(m_x.end(), f.samples.begin(), f.samples.end());
     m_residual.resize(m_x.size());
 
@@ -52,13 +54,20 @@ void WidebandBlanker::process(const IqFrame &f, const Sink &sink)
         detect();
         learnSpectrum();
     }
-    emitUpTo(m_scanAt - m_back - m_guard - 1, sink);
+    const int ready = m_scanAt - m_back - m_guard - 1;
+    emitUpTo(m_emitAt + (ready - m_emitAt) / 8 * 8, sink);          // whole samples after any decimation
     compact();
 }
 
 void WidebandBlanker::flush(const Sink &sink)
 {
     if (m_rate) emitUpTo(int(m_x.size()), sink);
+    discard();
+}
+
+void WidebandBlanker::discard()
+{
+    m_stamps.clear();
     m_x.clear();
     m_residual.clear();
     m_meta.clips = 0;
@@ -232,9 +241,22 @@ void WidebandBlanker::repair(int first, int last)
 
 void WidebandBlanker::emitUpTo(int end, const Sink &sink)
 {
-    const int count = (end - m_emitAt) / 8 * 8;     // whole samples after any decimation
+    const int count = end - m_emitAt;
     if (count <= 0) return;
     auto out = std::make_shared<IqFrame>(m_meta);
+    // Output blocks straddle input frames. Timestamp the first emitted
+    // sample from its own frame, even for the final partial block.
+    const auto &start = m_stamps.front();
+    out->sequence = start.sequence;
+    out->timestampNs = start.ns + quint64(std::llround(double(start.used) * 1e9 / m_rate));
+    out->utcMs = start.utc ? start.utc + qRound64(double(start.used) * 1000 / m_rate) : 0;
+    for (int left = count; left > 0;) {
+        auto &stamp = m_stamps.front();
+        const int n = std::min(left, stamp.samples - stamp.used);
+        stamp.used += n;
+        left -= n;
+        if (stamp.used == stamp.samples) m_stamps.pop_front();
+    }
     out->discontinuity = m_first;
     out->samples.assign(m_x.begin() + m_emitAt, m_x.begin() + m_emitAt + count);
     m_first = false;

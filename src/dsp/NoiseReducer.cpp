@@ -402,9 +402,17 @@ std::unique_ptr<NoiseReducer> guarded(std::unique_ptr<NoiseReducer> nr)
 
 }
 
-std::unique_ptr<NoiseReducer> NoiseReducer::create(NrMethod m)
+std::unique_ptr<NoiseReducer> makeWdspNnr(bool premium, bool cw);
+
+std::unique_ptr<NoiseReducer> NoiseReducer::create(NrMethod m, bool cw)
 {
     switch (m) {
+    case NrMethod::NnrStandard:
+    case NrMethod::NnrPremium: {
+        auto nr = makeWdspNnr(m == NrMethod::NnrPremium, cw);
+        if (cw) return nr;
+        return guarded(std::move(nr));
+    }
     case NrMethod::Off: break;
     case NrMethod::Spectral: return std::make_unique<SpectralReducer>();
     case NrMethod::RnNoise: return guarded(validOrNull<RnNoiseReducer>());
@@ -431,12 +439,14 @@ bool NoiseReducer::available(NrMethod m)
     if (m == NrMethod::DeepFilter) return false;
 #endif
     if (m == NrMethod::DeepFilter && !canRunDeepFilter()) return false;
-    return m >= NrMethod::Off && m <= NrMethod::DeepFilter;
+    return m >= NrMethod::Off && m <= NrMethod::NnrPremium;
 }
 
 const char *NoiseReducer::label(NrMethod m)
 {
     switch (m) {
+    case NrMethod::NnrStandard: return "NNR Standard";
+    case NrMethod::NnrPremium: return "NNR Premium";
     case NrMethod::Off: return "Off";
     case NrMethod::Spectral: return "Spectral (LSA)";
     case NrMethod::RnNoise: return "RNNoise (neural)";

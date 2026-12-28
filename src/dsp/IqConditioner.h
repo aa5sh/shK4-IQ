@@ -12,12 +12,21 @@ public:
     quint64 processingNs() const { return m_processingNs; }
     quint64 frames() const { return m_frames; }
 public slots:
+    void drain()
+    {
+        for (auto &b : m_blanker) b.flush([this](const IqFramePtr &f) { emit frameReady(f); });
+    }
+    void discard()
+    {
+        for (auto &b : m_blanker) b.discard();
+        m_clock.invalidate();
+        m_reported = m_blanker[0].pulses() + m_blanker[1].pulses();
+    }
     void configure(bool blank, float level)
     {
-        for (auto &b : m_blanker) {
-            if (m_on && !blank) b.flush([this](const IqFramePtr &f) { emit frameReady(f); });
-            b.setLevel(level);
-        }
+        if (m_on && !blank) drain();
+        if (!m_on && blank) discard();
+        for (auto &b : m_blanker) b.setLevel(level);
         m_on = blank;
     }
     void process(const IqFramePtr &frame)

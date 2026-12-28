@@ -117,7 +117,7 @@ add_library(k4core STATIC
   src/dsp/Demodulator.cpp src/dsp/ToneFilters.cpp src/dsp/Demodulator.h
   src/dsp/NoiseBlanker.cpp src/dsp/NoiseBlanker.h
   src/dsp/WidebandBlanker.cpp src/dsp/WidebandBlanker.h src/dsp/IqConditioner.h
-  src/dsp/NoiseReducer.cpp src/dsp/NoiseReducer.h
+  src/dsp/NoiseReducer.cpp src/dsp/NoiseReducer.h src/dsp/WdspNnr.cpp
   src/dsp/AudioChain.cpp src/dsp/AudioChain.h src/dsp/AudioSpectrum.h
   src/dsp/Diversity.cpp src/dsp/Diversity.h src/dsp/Equalizer.cpp src/dsp/Equalizer.h src/dsp/Squelch.cpp src/dsp/Squelch.h
   src/audio/AudioEngine.cpp src/audio/AudioEngine.h src/audio/AudioRecorder.cpp src/audio/AudioRecorder.h
@@ -141,6 +141,14 @@ target_link_libraries(k4core PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia PRIVA
 if(TARGET deepcw)
   target_link_libraries(k4core PRIVATE deepcw)
 endif()
+add_library(wdsp_nnr STATIC third_party/wdsp/nnet.c third_party/wdsp/nnio.c)
+target_include_directories(wdsp_nnr PUBLIC third_party/wdsp)
+target_compile_options(wdsp_nnr PRIVATE "$<$<NOT:$<BOOL:${MSVC}>>:-O3>")
+target_link_libraries(k4core PRIVATE wdsp_nnr)
+qt_add_resources(k4core "wdsp_models" PREFIX "/wdsp" BASE third_party/wdsp
+  OPTIONS -no-compress
+  FILES third_party/wdsp/model0.bin third_party/wdsp/model1.bin
+        third_party/wdsp/model2.bin third_party/wdsp/model3.bin)
 qt_add_resources(k4core "rnnoise_weights" PREFIX "/rnnoise" BASE third_party/rnnoise
   FILES third_party/rnnoise/weights.bin)
 qt_add_resources(k4core "country_files" PREFIX "/country-files" BASE third_party/country-files

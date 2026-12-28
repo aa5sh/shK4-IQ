@@ -28,6 +28,7 @@ public:
     void set(const ToneSettings &s) { m_settings = s; }
     // The passband is relative to tuneHz. Modes as in Tuning.
     void setChannel(qint64 tuneHz, int mode, int lowHz, int highHz);
+    void resetDetection() { m_carriers.clear(); m_peak = 0; forget(); }
     // The signal before the channel filter: neighbors help to judge a carrier.
     void listen(const C *x, int n);
     void apply(C *x, int n);    // after the channel filter

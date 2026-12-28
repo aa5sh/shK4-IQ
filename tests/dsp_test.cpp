@@ -252,6 +252,61 @@ private slots:
         demodulate(96000, {14090000, 3, -250, 250, 600}, s, {{}, true}, 3, &after);
         QVERIFY(after.carriers().empty());
     }
+    void autoNotchRetuning()
+    {
+        for (int mode : {2, 5}) {
+            ToneFilters tones;
+            tones.set({{}, true});
+            const int low = mode == 5 ? -4000 : 150;
+            tones.setChannel(14000000, mode, low, 3000);
+            std::mt19937 rng(3);
+            std::normal_distribution<float> g(0, .001f);
+            std::vector<C> x(1024);
+            for (int j = 0; j < 150; ++j) {
+                for (int i = 0; i < 1024; ++i)
+                    x[size_t(i)] = C(tone(.1, 1500, (j * 1024 + i) / 48000.)) + C(g(rng), g(rng));
+                tones.listen(x.data(), 1024);
+                tones.apply(x.data(), 1024);
+            }
+            QCOMPARE(tones.carriers(), std::vector<qint64>{14001500});
+            tones.setChannel(14000010, mode, low, 3000);
+            QCOMPARE(tones.carriers(), std::vector<qint64>{14001500}); // same RF whistle
+            // The old notch must neither alias back at +48 kHz nor suppress AM's own carrier.
+            tones.setChannel(mode == 5 ? 14001500 : 14048000, mode, low, 3000);
+            QVERIFY(tones.carriers().empty());
+            const auto before = x;
+            tones.apply(x.data(), 1024);
+            QVERIFY(x == before);
+        }
+    }
+
+    void widebandTime()
+    {
+        for (int rate : {48000, 96000, 192000, 384000}) {
+            WidebandBlanker w;
+            IqFrame f;
+            f.rate = rate;
+            f.centerHz = 14080000;
+            int sent = 0, got = 0;
+            const auto stamp = [=](int start) { return 1000000000ull + quint64(std::llround(1e9 * start / rate)); };
+            const auto check = [&](const IqFramePtr &out) {
+                QVERIFY(std::abs(qint64(out->timestampNs) - qint64(stamp(got))) <= 1);
+                QVERIFY(std::abs(out->utcMs - qRound64(stamp(got) * 1e-6)) <= 1);
+                QCOMPARE(out->discontinuity, got == 0);
+                got += int(out->samples.size());
+            };
+            for (int i = 0; i < 40 && !QTest::currentTestFailed(); ++i) {
+                f.samples.assign(size_t(1024 << (i % 3)) + (i == 39 ? 7 : 0), C{});
+                f.timestampNs = stamp(sent);
+                f.utcMs = qRound64(f.timestampNs * 1e-6);
+                sent += int(f.samples.size());
+                w.process(f, check);
+            }
+            w.flush(check);
+            QCOMPARE(got, sent);
+        }
+    }
+
     void remembersBandActivity()
     {
         // Noise and stations as the spectrum gives them, through ClearFrequency as in the app.
@@ -691,7 +746,7 @@ private slots:
     {
         QFETCH(float, amplitude);
         // The networks erase a keyed tone, as they do some real voices.
-        for (NrMethod m : {NrMethod::RnNoise, NrMethod::DeepFilter}) {
+        for (NrMethod m : {NrMethod::RnNoise, NrMethod::DeepFilter, NrMethod::NnrStandard, NrMethod::NnrPremium}) {
             if (!NoiseReducer::available(m)) continue;
             auto nr = NoiseReducer::create(m);
             QVERIFY(nr);
@@ -717,6 +772,65 @@ private slots:
             QVERIFY2(20 * std::log10(2 * std::abs(tone) / float(count) / amplitude) > -3, NoiseReducer::label(m));
             QVERIFY2(10 * std::log10(nout / nin) < -10, NoiseReducer::label(m));
         }
+    }
+    void nnrCw()
+    {
+        for (NrMethod m : {NrMethod::NnrStandard, NrMethod::NnrPremium}) {
+            auto nr = NoiseReducer::create(m, true);
+            QVERIFY(nr);
+            nr->setStrength(.8f);
+            std::mt19937 rng(123);
+            std::normal_distribution<float> noise(0, .02f);
+            // Alternate marks and spaces, leaving the edges out of the power measurements.
+            constexpr int half = 9600;
+            std::vector<float> x(16 * half);
+            for (int i = 0; i < int(x.size()); ++i)
+                x[i] = noise(rng) + (i / half % 2 ? 0.f : float(.08 * std::sin(2 * std::numbers::pi * 700 * i / 48000)));
+            for (int i = 0; i < int(x.size()); i += 337)
+                nr->process(x.data() + i, std::min(337, int(x.size()) - i));
+            double marks = 0, spaces = 0, reference = 0, cross = 0;
+            for (int i = 4 * half; i < 16 * half - nr->latency(); ++i) {
+                if (i % half < 2400 || i % half >= half - 2400) continue;
+                const double v = x[i + nr->latency()];
+                QVERIFY(std::isfinite(v));
+                if (i / half % 2) spaces += v * v;
+                else {
+                    const double s = .08 * std::sin(2 * std::numbers::pi * 700 * i / 48000);
+                    marks += v * v;
+                    reference += s * s;
+                    cross += s * v;
+                }
+            }
+            const double correlation = cross / std::sqrt(reference * marks);
+            qInfo("%s CW: mark power %.2f, space power %.4f, correlation %.3f",
+                  NoiseReducer::label(m), marks / reference, spaces / reference, correlation);
+            QVERIFY(marks > .25 * reference);
+            QVERIFY(spaces < .01 * reference);
+            QVERIFY(correlation > .9);
+        }
+    }
+    void nnrSwitch()
+    {
+        AudioChain chain;
+        chain.setTuning({14080000, 3, 150, 2850, 600});
+        IqFrame f;
+        f.rate = 48000;
+        f.centerHz = 14080000;
+        f.samples.assign(1024, C(.01f, 0));
+        std::vector<float> out;
+        // Leave a speech load pending while selecting the CW model of the same quality.
+        chain.setNoiseReduction(NrMethod::NnrStandard, .5f);
+        chain.setNoiseReduction(NrMethod::NnrStandard, .7f, true);
+        QTRY_VERIFY((chain.process(f, out), chain.activeMethod() == NrMethod::NnrStandard));
+        chain.setNoiseReduction(NrMethod::NnrStandard, .7f);
+        QCOMPARE(chain.activeMethod(), NrMethod::Off); // the CW model was retired immediately
+        chain.setNoiseReduction(NrMethod::NnrPremium, .5f);
+        QTRY_VERIFY((chain.process(f, out), chain.activeMethod() == NrMethod::NnrPremium));
+        chain.setNoiseReduction(NrMethod::NnrPremium, .7f, true);
+        QCOMPARE(chain.activeMethod(), NrMethod::Off);
+        chain.setNoiseReduction(NrMethod::Off, .5f);
+        chain.process(f, out);
+        QCOMPARE(chain.activeMethod(), NrMethod::Off);
     }
     void slowMethodLoadsInTheBackground()
     {

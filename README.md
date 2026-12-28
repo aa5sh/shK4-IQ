@@ -6,7 +6,7 @@ A Mac and Windows panadapter, receiver and skimmer for the Elecraft K4. It takes
 ![An 80 meter evening: a voice on 3.860 MHz with noise reduction on](docs/images/voice.png)
 
 - **See the band:** spectrum and waterfall for both receivers, in S units, with clicks that land exactly on a signal
-- **Hear it better:** four noise reduction methods, two noise blankers, automatic and manual notches, a CW peak filter
+- **Hear it better:** six noise reduction methods, two noise blankers, automatic and manual notches, a CW peak filter
 - **Run the radio:** tuning, bands, mode, filter, A/B, split, RIT and XIT, kept in sync with the K4's own controls
 - **Find stations:** a skimmer that decodes the CW, RTTY, PSK31, FT8 and FT4 in the span, DX clusters, Parks on the Air, alerts, a
   feed for your logger, and a list of who hears you
@@ -184,7 +184,8 @@ little later.
 - **WNB** is the stronger blanker. It finds pulses across the whole span even under strong
   signals, and rebuilds the damaged samples instead of muting them. It also clears pulse streaks from the waterfall.
   With WNB on, NB is rarely needed.
-- **Notch** finds steady carriers and whistles in SSB and AM within two seconds and removes them.
+- **Notch** finds steady carriers and whistles in SSB and AM within two seconds and removes them. When you tune,
+  it keeps whistles in the passband and releases the others immediately. It protects the AM carrier.
 - **Manual notches:** right-click or Shift-click a signal on the spectrum. Right-click a notch to change its width or
   remove it. They stay on their radio frequency when you tune, and are kept until you remove them.
 - **Peak** lifts a CW station out of the noise and follows its pitch, within 250 Hz of where you are tuned.
@@ -196,7 +197,14 @@ little later.
 | Spectral (LSA) | Voice and CW | Written for this app: log-spectral amplitude estimator |
 | RNNoise | Voice | Neural. Removes CW, so the app bypasses it in CW |
 | DeepFilter | Voice | Larger neural network with the quietest pauses. Best on strong stations: it loses the most of a weak voice. About 7% of a CPU core. Bypassed in CW. Not offered on a Mac in a virtual machine, where it cannot run. If it crashes the app elsewhere, start the app with `K4IQ_NO_DEEPFILTER=1` in the environment. See Build |
+| NNR Standard | Voice and CW | WDSP neural noise reduction with separate speech and Morse models. Start here for lower CPU use. |
+| NNR Premium | Voice and CW | Uses a larger speech model and more frequent updates for Morse. |
 | SpecBleach | Voice and CW | Gentler. Built only if FFTW is installed (`brew install fftw`) |
+
+For **NNR**, choose the method once in voice and again in CW if you want it in both. Each receiver loads its own
+model in the background. SSB, AM and FM use speech, CW and CW reverse use Morse, and data modes bypass NNR.
+All four models are included and run offline. Higher strength lets the model attenuate noise more deeply.
+NNR adds about 73 ms of delay for voice, 51 ms for Standard CW and 43 ms for Premium CW.
 
 The neural methods can mistake a real off-air voice for noise. A safeguard watches them in narrow bands and restores
 what clearly stands above the noise. Voice loudness is matched across all methods.

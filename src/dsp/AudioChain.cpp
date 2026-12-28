@@ -2,23 +2,32 @@
 #include <algorithm>
 #include <chrono>
 
-void AudioChain::setNoiseReduction(NrMethod method, float strength)
+void AudioChain::setNoiseReduction(NrMethod method, float strength, bool cw)
 {
-    m_wanted = method;
+    m_wanted = {method, cw && NoiseReducer::nnr(method)};
     m_strength = strength;
-    if (method == m_method) {
+    if (m_wanted == m_current) {
         if (m_nr) m_nr->setStrength(strength);
         m_match.setStrength(strength);
-    } else if (method != NrMethod::DeepFilter) {
-        install(method, NoiseReducer::create(method));
-    } else if (!m_loading.valid()) {
-        m_loading = std::async(std::launch::async, [] { return NoiseReducer::create(NrMethod::DeepFilter); });
+    } else if (method != NrMethod::DeepFilter && !NoiseReducer::nnr(method)) {
+        install(m_wanted, NoiseReducer::create(method));
+    } else {
+        // Never leave a voice network running across a switch to CW or vice versa.
+        if (cw && NoiseReducer::speechOnly(m_current.method))
+            install({}, nullptr);
+        else if (NoiseReducer::nnr(m_current.method) && cw != m_current.cw)
+            install({}, nullptr);
+        if (m_loading.valid()) return;
+        m_pending = m_wanted;
+        m_loading = std::async(std::launch::async, [request = m_pending] {
+            return NoiseReducer::create(request.method, request.cw);
+        });
     }
 }
 
-void AudioChain::install(NrMethod method, std::unique_ptr<NoiseReducer> nr)
+void AudioChain::install(Request method, std::unique_ptr<NoiseReducer> nr)
 {
-    m_method = method;
+    m_current = method;
     m_nr = std::move(nr);
     m_gain.assign(m_nr ? size_t(m_nr->latency()) : 0, 0.f);
     m_late.assign(m_gain.size(), 0.f);
@@ -91,7 +100,8 @@ void AudioChain::finish(std::vector<float> &out, std::vector<float> *plain)
 {
     if (m_loading.valid() && m_loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         auto nr = m_loading.get();
-        if (m_wanted == NrMethod::DeepFilter && m_method != m_wanted) install(m_wanted, std::move(nr));
+        if (m_pending == m_wanted) install(m_wanted, std::move(nr));
+        else if (m_current != m_wanted) setNoiseReduction(m_wanted.method, m_strength, m_wanted.cw);
     }
     const bool squelched = m_demod.squelch().on();
     m_opening.resize(m_audio.size(), 1.f);
