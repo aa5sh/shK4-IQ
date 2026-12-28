@@ -67,7 +67,7 @@ void AudioEngine::configure(const AudioSettings &s)
         const bool cw = r.tuning.mode == 3 || r.tuning.mode == 7;
         const bool data = r.tuning.mode == 6 || r.tuning.mode == 9;
         m_bypassed[i] = r.on && ((cw && NoiseReducer::speechOnly(r.nr)) || (data && NoiseReducer::nnr(r.nr)));
-        m_chain[i].setNoiseReduction(!r.on || m_bypassed[i] ? NrMethod::Off : r.nr, r.strength, cw);
+        m_chain[i].setNoiseReduction(!r.on || m_bypassed[i] ? NrMethod::Off : r.nr, r.strength, cw, r.postFilterBeta);
         if (!r.on) continue;
         m_chain[i].setTuning(r.tuning);
         m_chain[i].setTones(s.tones);

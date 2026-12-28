@@ -2,13 +2,16 @@
 #include <algorithm>
 #include <chrono>
 
-void AudioChain::setNoiseReduction(NrMethod method, float strength, bool cw)
+void AudioChain::setNoiseReduction(NrMethod method, float strength, bool cw, float postFilterBeta)
 {
+    // libDF's 0 dB path skips its normal lookahead. Bypass the entire
+    // chain of reduction and speech protection to keep plain audio aligned.
+    if (method == NrMethod::DeepFilter && strength <= 0) method = NrMethod::Off;
+    m_postFilterBeta = postFilterBeta;
     m_wanted = {method, cw && NoiseReducer::nnr(method)};
     m_strength = strength;
     if (m_wanted == m_current) {
-        if (m_nr) m_nr->setStrength(strength);
-        m_match.setStrength(strength);
+        updateReduction();
     } else if (method != NrMethod::DeepFilter && !NoiseReducer::nnr(method)) {
         install(m_wanted, NoiseReducer::create(method));
     } else {
@@ -33,9 +36,19 @@ void AudioChain::install(Request method, std::unique_ptr<NoiseReducer> nr)
     m_late.assign(m_gain.size(), 0.f);
     m_open.assign(m_gain.size(), 0.f);
     m_fade = 0;
-    if (m_nr) m_nr->setStrength(m_strength);
     m_match.reset(m_nr ? m_nr->latency() : 0);
-    m_match.setStrength(m_strength);
+    updateReduction();
+}
+
+void AudioChain::updateReduction()
+{
+    if (!m_nr) return;
+    m_nr->setStrength(m_strength);
+    m_nr->setPostFilterBeta(m_postFilterBeta);
+    // LoudnessMatch uses the legacy 6–40 dB strength scale.
+    const float match = m_current.method == NrMethod::DeepFilter
+        ? std::clamp((100 * m_strength - 6) / 34, 0.f, 1.f) : m_strength;
+    m_match.setStrength(match);
 }
 
 void AudioChain::setSquelch(bool on, float thresholdDb)
@@ -101,7 +114,7 @@ void AudioChain::finish(std::vector<float> &out, std::vector<float> *plain)
     if (m_loading.valid() && m_loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         auto nr = m_loading.get();
         if (m_pending == m_wanted) install(m_wanted, std::move(nr));
-        else if (m_current != m_wanted) setNoiseReduction(m_wanted.method, m_strength, m_wanted.cw);
+        else if (m_current != m_wanted) setNoiseReduction(m_wanted.method, m_strength, m_wanted.cw, m_postFilterBeta);
     }
     const bool squelched = m_demod.squelch().on();
     m_opening.resize(m_audio.size(), 1.f);

@@ -24,6 +24,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QVBoxLayout>
@@ -1002,10 +1003,26 @@ QWidget *MainWindow::buildAudioStrip()
                                          "To notch something yourself, right-click or Shift-click it on the spectrum."));
     m_peak = toggle(tr("Peak"), tr("CW peak filter: lifts the station you are tuned to out of the noise and follows its pitch."));
     m_nr = new QComboBox;
+    m_nr->setObjectName("noiseReduction");
     m_nr->setToolTip(tr("Noise reduction method. This and the strength are remembered separately\nfor voice, CW, data, and AM and FM. NNR uses separate speech and CW models\nand is bypassed in data modes."));
     for (NrMethod m : allNrMethods)
         if (NoiseReducer::available(m)) m_nr->addItem(NoiseReducer::label(m), int(m));
     m_strength = slider(0, 100, 25, tr("Noise reduction strength"));
+    m_dfLimit = new QSpinBox;
+    m_dfLimit->setObjectName("dfnrLimit");
+    m_dfLimit->setRange(0, 100);
+    m_dfLimit->setSuffix(tr(" dB"));
+    m_dfLimit->setAccessibleName(tr("DFNR attenuation limit"));
+    m_dfLimit->setToolTip(tr("Maximum noise attenuation. Try 20–30 dB for weak voices or 40 dB to start. Zero bypasses DFNR."));
+    m_dfBeta = new QDoubleSpinBox;
+    m_dfBeta->setObjectName("dfnrBeta");
+    m_dfBeta->setRange(0, .30);
+    m_dfBeta->setSingleStep(.01);
+    m_dfBeta->setPrefix(tr("β "));
+    m_dfBeta->setAccessibleName(tr("DFNR post-filter beta"));
+    m_dfBeta->setToolTip(tr("Post-filter beta. Zero turns off extra filtering. Try 0.05–0.15 for residual noise."));
+    m_dfLimit->setKeyboardTracking(false);
+    m_dfBeta->setKeyboardTracking(false);
     m_eq = toggle(tr("EQ"), tr("Equalizer on or off. Each kind of mode has its own."));
     m_eqButton = toggle(tr("Adjust"), tr("Show the equalizer, with the levels of what you hear"));
     m_squelch = toggle(tr("SQL"), tr("Squelch: silent until something rises out of the noise beside the filter.\n"
@@ -1032,7 +1049,7 @@ QWidget *MainWindow::buildAudioStrip()
     l->add(FlowLayout::group({m_listen, m_null, m_volume, m_mute, m_recordAudio}, 8));
     l->add(FlowLayout::group({m_nb, m_nbLevel, m_wnb, m_wnbLevel}, 8));
     l->add(FlowLayout::group({m_autoNotch, m_peak}, 8));
-    l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength}, 8));
+    l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength, m_dfLimit, m_dfBeta}, 8));
     l->add(FlowLayout::group({m_eq, m_eqButton, m_squelch, m_squelchLevel}, 8));
     l->add(FlowLayout::group({m_mode, m_width, m_shift, m_sync}, 8), true);
     connect(m_eq, &QPushButton::toggled, this, [this](bool on) { m_soundFor[size_t(m_nrKind)].eq.on = on; showSound(); applyAudio(); });
@@ -1054,6 +1071,8 @@ QWidget *MainWindow::buildAudioStrip()
     });
     connect(m_shift, &QSpinBox::valueChanged, this, [this](int hz) { changeFilter(playbackVfo(), 0, hz); });
     connect(m_null, &QPushButton::toggled, this, &MainWindow::applyAudio);
+    connect(m_dfLimit, &QSpinBox::valueChanged, this, &MainWindow::applyAudio);
+    connect(m_dfBeta, &QDoubleSpinBox::valueChanged, this, &MainWindow::applyAudio);
     for (auto *c : {m_listen, m_nr}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
     for (auto *b : {m_nb, m_mute, m_autoNotch, m_peak}) connect(b, &QPushButton::toggled, this, &MainWindow::applyAudio);
     for (auto *s : {m_nbLevel, m_strength, m_volume}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyAudio);
@@ -2088,16 +2107,28 @@ void MainWindow::showDecoded()
     QMetaObject::invokeMethod(m_skimmer->skimmer(), [k = m_skimmer->skimmer(), at] { k->prefer(at); });
 }
 
+void MainWindow::rememberReduction()
+{
+    m_nrFor[size_t(m_nrKind)] = {m_nr->currentData().toInt(), m_strength->value(), m_dfLimit->value(), m_dfBeta->value()};
+}
+
+void MainWindow::showReduction()
+{
+    const auto &nr = m_nrFor[size_t(m_nrKind)];
+    const QSignalBlocker a(m_nr), b(m_strength), c(m_dfLimit), d(m_dfBeta);
+    m_nr->setCurrentIndex(std::max(0, m_nr->findData(nr.method)));
+    m_strength->setValue(nr.strength);
+    m_dfLimit->setValue(nr.limitDb);
+    m_dfBeta->setValue(nr.beta);
+}
+
 void MainWindow::switchNoiseReduction()
 {
-    m_nrFor[size_t(m_nrKind)] = {m_nr->currentData().toInt(), m_strength->value()};
+    rememberReduction();
     const int kind = nrKind(followsRadio() ? radio().vfo[playbackVfo()].mode : m_mode->currentData().toInt());
     if (kind < 0 || kind == m_nrKind) return;
     m_nrKind = kind;
-    const NrChoice now = m_nrFor[size_t(kind)];
-    const QSignalBlocker a(m_nr), b(m_strength);
-    m_nr->setCurrentIndex(std::max(0, m_nr->findData(now.method)));
-    m_strength->setValue(now.strength);
+    showReduction();
     showSound();
 }
 
@@ -2173,6 +2204,11 @@ void MainWindow::applyAudio()
     m_sync->setVisible(!m_playing);
     showMode();
     m_nbLevel->setEnabled(a.blanker);
+    const bool dfnr = m_nr->currentData().toInt() == int(NrMethod::DeepFilter);
+    m_strength->setVisible(!dfnr);
+    m_dfLimit->setVisible(dfnr);
+    m_dfBeta->setVisible(dfnr);
+    m_dfBeta->setEnabled(m_dfLimit->value() > 0);
     m_strength->setEnabled(m_nr->currentData().toInt() != int(NrMethod::Off));
     bool voice = !audioOn(), cw = !audioOn();
     for (int i = 0; i < 2; ++i) {
@@ -2188,7 +2224,8 @@ void MainWindow::applyAudio()
         const int kind = nrKind(t.mode);
         const NrChoice &nr = m_nrFor[size_t(kind < 0 ? m_nrKind : kind)];
         rx.nr = NrMethod(nr.method);
-        rx.strength = float(nr.strength) / 100;
+        rx.strength = float(rx.nr == NrMethod::DeepFilter ? nr.limitDb : nr.strength) / 100;
+        rx.postFilterBeta = float(nr.beta);
         const Sound &sound = m_soundFor[size_t(kind < 0 ? m_nrKind : kind)];
         rx.eq = sound.eq;
         rx.squelch = sound.squelch;
@@ -2292,11 +2329,17 @@ void MainWindow::loadSettings()
         int before = s.value("nrMethod", 0).toInt();
         if ((i == 1 || i == 2) && NoiseReducer::speechOnly(NrMethod(before))) before = 0;
         const QString key = QStringLiteral("nr/%1").arg(kNrKinds[i]);
-        m_nrFor[i] = {s.value(key + "Method", before).toInt(), s.value(key + "Strength", s.value("nrStrength", 25)).toInt()};
+        auto &nr = m_nrFor[i];
+        nr.method = s.value(key + "Method", before).toInt();
+        nr.strength = std::clamp(s.value(key + "Strength", s.value("nrStrength", 25)).toInt(), 0, 100);
+        // Through 0.23 the DeepFilter slider mapped to 6–40 dB, then 100 at maximum.
+        const int legacy = nr.strength == 100 ? 100 : qRound(6 + .34 * nr.strength);
+        const int limit = nr.method == int(NrMethod::DeepFilter) ? legacy : 40;
+        nr.limitDb = std::clamp(s.value(key + "DfnrLimitDb", limit).toInt(), 0, 100);
+        nr.beta = std::clamp(s.value(key + "DfnrBeta", 0).toDouble(), 0., .30);
     }
     m_nrKind = std::max(0, nrKind(m_mode->currentData().toInt()));
-    m_nr->setCurrentIndex(std::max(0, m_nr->findData(m_nrFor[size_t(m_nrKind)].method)));
-    m_strength->setValue(m_nrFor[size_t(m_nrKind)].strength);
+    showReduction();
     for (size_t i = 0; i < m_soundFor.size(); ++i) {
         const QString key = QStringLiteral("sound/%1").arg(kNrKinds[i]);
         Sound &v = m_soundFor[i];
@@ -2393,11 +2436,13 @@ void MainWindow::saveSettings()
     s.setValue("followRadio", m_sync->isChecked());
     s.setValue("mode", m_playing ? m_liveMode : m_mode->currentData());
     s.setValue("width", m_playing ? m_liveWidth : m_width->currentData());
-    m_nrFor[size_t(m_nrKind)] = {m_nr->currentData().toInt(), m_strength->value()};
+    rememberReduction();
     for (size_t i = 0; i < m_nrFor.size(); ++i) {
         const QString key = QStringLiteral("nr/%1").arg(kNrKinds[i]);
         s.setValue(key + "Method", m_nrFor[i].method);
         s.setValue(key + "Strength", m_nrFor[i].strength);
+        s.setValue(key + "DfnrLimitDb", m_nrFor[i].limitDb);
+        s.setValue(key + "DfnrBeta", m_nrFor[i].beta);
     }
     for (size_t i = 0; i < m_soundFor.size(); ++i) {
         const QString key = QStringLiteral("sound/%1").arg(kNrKinds[i]);

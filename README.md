@@ -196,11 +196,17 @@ little later.
 | --- | --- | --- |
 | Spectral (LSA) | Voice and CW | Written for this app: log-spectral amplitude estimator |
 | RNNoise | Voice | Neural. Removes CW, so the app bypasses it in CW |
-| DeepFilter | Voice | Larger neural network with the quietest pauses. Best on strong stations: it loses the most of a weak voice. About 7% of a CPU core. Bypassed in CW. Not offered on a Mac in a virtual machine, where it cannot run. If it crashes the app elsewhere, start the app with `K4IQ_NO_DEEPFILTER=1` in the environment. See Build |
+| DFNR (DeepFilterNet3) | Voice | Formerly DeepFilter. Best on strong stations. Bypassed in CW. About 7% of a CPU core. See Build for availability. |
 | NNR Standard | Voice and CW | WDSP neural noise reduction with separate speech and Morse models. Start here for lower CPU use. |
 | NNR Premium | Voice and CW | Uses a larger speech model and more frequent updates for Morse. |
 | MNR (Wiener) | Voice | Tracks background noise over about a quarter second. Adds 21 ms of delay. |
 | SpecBleach | Voice and CW | Gentler. Built only if FFTW is installed (`brew install fftw`) |
+
+For **DFNR (DeepFilterNet3)**, the strength slider gives way to two controls. The **dB** field limits noise
+attenuation. Start at 40 dB, try 20–30 dB if weak words disappear, or set it to zero to bypass DFNR.
+**β** controls extra filtering after the neural network. Start at 0.00 and try 0.05–0.15 for lingering noise.
+The maximum is 0.30. The app remembers both values by mode group and converts a previously selected
+DeepFilter strength to the nearest dB. The model runs locally.
 
 For **MNR (Wiener)**, try 50% strength and adjust by ear. The slider sets the maximum attenuation from 0 to 26 dB.
 MNR uses the same filter on every platform and needs no model download. It can treat sustained tones as noise,
@@ -547,6 +553,9 @@ Qt 6 and C++20. macOS, Windows and Linux have release scripts.
     open build/shK4-IQ.app
 
 `qtkeychain` is optional and enables **Remember** for the password.
+
+DFNR is unavailable in macOS virtual machines because DeepFilterNet requires hardware features they lack.
+If it crashes the app elsewhere, start the app with `K4IQ_NO_DEEPFILTER=1` in the environment.
 
 DeepFilterNet is optional and built separately, from source, in a minute or two:
 

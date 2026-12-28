@@ -22,7 +22,7 @@ public:
     const ToneFilters &tones() { return m_demod.tones(); }
     // A method that is slow to load takes over once it is ready. Until then the
     // previous one carries on.
-    void setNoiseReduction(NrMethod method, float strength, bool cw = false);
+    void setNoiseReduction(NrMethod method, float strength, bool cw = false, float postFilterBeta = 0);
     NrMethod activeMethod() const { return m_current.method; }
     void setNoiseBlanker(bool on, float level);
     void setEqualizer(const EqSettings &s) { m_equalizer.set(s); }
@@ -48,13 +48,14 @@ private:
         bool cw = false;
         bool operator==(const Request &) const = default;
     };
+    void updateReduction();
     void install(Request method, std::unique_ptr<NoiseReducer> nr);
     NoiseBlanker m_blanker;
     bool m_blank = false;
     IqFrame m_work;
     Demodulator m_demod;
     Request m_current, m_wanted, m_pending;
-    float m_strength = .5f;
+    float m_strength = .5f, m_postFilterBeta = 0;
     std::future<std::unique_ptr<NoiseReducer>> m_loading;
     std::unique_ptr<NoiseReducer> m_nr;
     LoudnessMatch m_match;

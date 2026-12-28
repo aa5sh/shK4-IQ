@@ -874,6 +874,41 @@ private slots:
         chain.process(f, out);
         QCOMPARE(chain.activeMethod(), NrMethod::Off);
     }
+    void dfnrControls()
+    {
+        if (!NoiseReducer::available(NrMethod::DeepFilter)) QSKIP("DeepFilterNet unavailable");
+        AudioChain chain;
+        chain.setNoiseReduction(NrMethod::DeepFilter, 0, false, .3f);
+        QCOMPARE(chain.activeMethod(), NrMethod::Off);
+
+        // Compare identical streams through the speech safeguard with and without
+        // post-filtering. Include a changing harmonic signal over steady noise.
+        auto a = NoiseReducer::create(NrMethod::DeepFilter);
+        auto b = NoiseReducer::create(NrMethod::DeepFilter);
+        QVERIFY(a && b);
+        a->setStrength(.4f);
+        b->setStrength(.4f);
+        a->setPostFilterBeta(0);
+        b->setPostFilterBeta(.3f);
+        std::mt19937 rng(123);
+        std::normal_distribution<float> noise(0, .02f);
+        std::vector<float> x(48000);
+        for (int i = 0; i < int(x.size()); ++i) {
+            const double t = double(i) / 48000;
+            const double phase = kTwoPi * (140 * t + 30 * t * t);
+            x[i] = noise(rng) + float(.04 * std::sin(20 * t) * (std::sin(phase) + std::sin(3 * phase)));
+        }
+        auto y = x;
+        a->process(x.data(), int(x.size()));
+        b->process(y.data(), int(y.size()));
+        double diff = 0;
+        for (size_t i = 0; i < x.size(); ++i) {
+            QVERIFY(std::isfinite(x[i]) && std::isfinite(y[i]));
+            diff += (x[i] - y[i]) * (x[i] - y[i]);
+        }
+        QVERIFY(diff > 1e-8);
+    }
+
     void slowMethodLoadsInTheBackground()
     {
         if (!NoiseReducer::available(NrMethod::DeepFilter)) QSKIP("DeepFilterNet is not in this build");
@@ -892,6 +927,10 @@ private slots:
         QVERIFY(timer.elapsed() < 50);                          // the audio did not wait
         QCOMPARE(chain.activeMethod(), NrMethod::Spectral);
         QTRY_VERIFY((chain.process(f, out), chain.activeMethod() == NrMethod::DeepFilter));
+        chain.setNoiseReduction(NrMethod::DeepFilter, .2f, false, .15f);
+        QCOMPARE(chain.activeMethod(), NrMethod::DeepFilter);
+        chain.setNoiseReduction(NrMethod::DeepFilter, 0);
+        QCOMPARE(chain.activeMethod(), NrMethod::Off);
         // Changing one's mind while it loads must not bring it back.
         chain.setNoiseReduction(NrMethod::Off, .5f);
         chain.setNoiseReduction(NrMethod::DeepFilter, .5f);

@@ -41,6 +41,7 @@ class QPushButton;
 class RecordingBrowser;
 class QSlider;
 class QSpinBox;
+class QDoubleSpinBox;
 class QSplitter;
 
 class MainWindow : public QMainWindow {
@@ -170,7 +171,12 @@ private:
     int m_playedMs = 0;
     std::vector<Notch> m_notches;
     // Noise reduction for voice, CW, data, and AM and FM, and which of them the menu shows.
-    struct NrChoice { int method = 0, strength = 25; };
+    struct NrChoice {
+        int method = 0, strength = 25, limitDb = 40;
+        double beta = 0;
+    };
+    void rememberReduction();
+    void showReduction();
     std::array<NrChoice, 4> m_nrFor;
     int m_nrKind = 0;
     // The equalizer and squelch, likewise.
@@ -294,6 +300,8 @@ private:
     QAction *m_controls = nullptr;
     bool m_showControls[2] = {true, false};     // in a window, full screen
     QWidget *m_bandRow, *m_audioStrip;
+    QSpinBox *m_dfLimit;
+    QDoubleSpinBox *m_dfBeta;
     QSlider *m_floor, *m_range, *m_average, *m_strength, *m_volume, *m_nbLevel, *m_wnbLevel;
     QComboBox *m_listen, *m_mode, *m_width, *m_nr, *m_device;
     QSpinBox *m_shift, *m_offset;

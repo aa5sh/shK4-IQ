@@ -19,6 +19,7 @@ struct AudioSettings {
         EqSettings eq;
         bool squelch = false;
         float squelchDb = 6;
+        float postFilterBeta = 0;
     };
     std::array<Receiver, 2> rx;     // MAIN and SUB. With both on, one in each ear.
     bool diversity = false;         // MAIN, with SUB's antenna to help

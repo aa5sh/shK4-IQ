@@ -20,6 +20,7 @@
 #include <QTableWidget>
 #include <QCheckBox>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QAbstractButton>
 #include <QComboBox>
 #include <QClipboard>
@@ -50,6 +51,43 @@ class WindowTest : public QObject {
         return nullptr;
     }
 private slots:
+    void dfnrSettings()
+    {
+        if (!NoiseReducer::available(NrMethod::DeepFilter)) QSKIP("DeepFilterNet unavailable");
+        QTemporaryDir dir;
+        const auto ini = dir.filePath("dfnr.ini");
+        {
+            QSettings s(ini, QSettings::IniFormat);
+            s.setValue("followRadio", false);
+            s.setValue("mode", 2);
+            s.setValue("nr/voiceMethod", 4);  // DeepFilter saved by 0.23
+            s.setValue("nr/voiceStrength", 50);
+        }
+        for (int run = 0; run < 2; ++run) {
+            MainWindow w(ini);
+            w.show();
+            auto *nr = w.findChild<QComboBox *>("noiseReduction");
+            auto *limit = w.findChild<QSpinBox *>("dfnrLimit");
+            auto *beta = w.findChild<QDoubleSpinBox *>("dfnrBeta");
+            QVERIFY(nr && limit && beta);
+            QCOMPARE(nr->currentData().toInt(), int(NrMethod::DeepFilter));
+            QVERIFY(!limit->isHidden() && !beta->isHidden());
+            QCOMPARE(limit->value(), run ? 60 : 23);
+            QCOMPARE(beta->value(), run ? .12 : 0.);
+            limit->setValue(0);
+            QVERIFY(!beta->isEnabled());
+            limit->setValue(60);
+            QVERIFY(beta->isEnabled());
+            beta->setValue(.12);
+            nr->setCurrentIndex(nr->findData(int(NrMethod::Spectral)));
+            QVERIFY(limit->isHidden() && beta->isHidden());
+            nr->setCurrentIndex(nr->findData(int(NrMethod::DeepFilter)));
+            QCOMPARE(limit->value(), 60);
+            QCOMPARE(beta->value(), .12);
+            w.close();
+        }
+    }
+
     void forgetsOnlyTheSelectedPassword()
     {
         QCheckBox remember, automatic;

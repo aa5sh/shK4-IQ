@@ -15,6 +15,7 @@ public:
     virtual void process(float *x, int n) = 0;
     virtual int latency() const = 0;
     virtual void setStrength(float zeroToOne) = 0;
+    virtual void setPostFilterBeta(float) {}   // DeepFilterNet3 only
 
     // Can take a while (DeepFilter loads its model), so not for time-critical
     // threads. Null for Off and for methods this build does not include.

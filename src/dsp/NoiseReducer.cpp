@@ -19,6 +19,7 @@ struct DFState;
 DFState *df_create(const char *modelPath, float attenuationLimitDb, const char *logLevel);
 uintptr_t df_get_frame_length(DFState *);
 void df_set_atten_lim(DFState *, float db);
+void df_set_post_filter_beta(DFState *, float beta);
 float df_process_frame(DFState *, float *in, float *out);
 void df_free(DFState *);
 #endif
@@ -289,7 +290,8 @@ public:
     ~DeepFilterReducer() override { if (m_state) df_free(m_state); }
     bool valid() const { return m_state; }
     int latency() const override { return 4 * kFrame; }     // buffering + overlap + two frames ahead
-    void setStrength(float s) override { df_set_atten_lim(m_state, s >= .995f ? 100 : 6 + 34 * s); }
+    void setStrength(float s) override { df_set_atten_lim(m_state, 100 * std::clamp(s, 0.f, 1.f)); }
+    void setPostFilterBeta(float beta) override { df_set_post_filter_beta(m_state, std::clamp(beta, 0.f, .30f)); }
     void process(float *x, int n) override
     {
         for (int i = 0; i < n; ++i) {
@@ -348,6 +350,7 @@ public:
     }
     int latency() const override { return m_inner->latency() + N; }
     void setStrength(float s) override { m_inner->setStrength(s); }
+    void setPostFilterBeta(float beta) override { m_inner->setPostFilterBeta(beta); }
     void process(float *x, int n) override
     {
         m_dry.assign(x, x + n);
@@ -531,7 +534,7 @@ const char *NoiseReducer::label(NrMethod m)
     case NrMethod::Spectral: return "Spectral (LSA)";
     case NrMethod::RnNoise: return "RNNoise (neural)";
     case NrMethod::SpecBleach: return "SpecBleach";
-    case NrMethod::DeepFilter: return "DeepFilter (neural)";
+    case NrMethod::DeepFilter: return "DFNR (DeepFilterNet3)";
     }
     return "";
 }
