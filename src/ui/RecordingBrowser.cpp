@@ -1,5 +1,5 @@
 #include "ui/RecordingBrowser.h"
-#include "net/IqRecording.h"
+#include "net/RecordingRecovery.h"
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -18,10 +18,9 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
-#include <QtEndian>
 
 namespace {
-enum { Path = Qt::UserRole, Marks, Problem };
+enum { Path = Qt::UserRole, Marks, Problem, Interrupted };
 QString sidecar(const QString &path) { return path + ".bookmarks.json"; }
 
 QString timestamp(qint64 ms)
@@ -48,20 +47,9 @@ QJsonArray readMarks(const QString &path, QString &error)
     return {};
 }
 
-// Only show a duration for the PCM header written by AudioRecorder.
-double wavDuration(const QString &path)
-{
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) return 0;
-    const auto h = f.read(44);
-    if (h.size() != 44 || !h.startsWith("RIFF") || h.mid(8, 8) != "WAVEfmt " || h.mid(36, 4) != "data") return 0;
-    const auto rate = qFromLittleEndian<quint32>(h.constData() + 28);
-    return rate ? double(qFromLittleEndian<quint32>(h.constData() + 40)) / rate : 0;
-}
-
 struct Entry {
     QFileInfo file;
-    double duration;
+    RecordingRecovery info;
     QJsonArray marks;
     QString error;
     bool iq;
@@ -143,6 +131,7 @@ RecordingBrowser::RecordingBrowser(QWidget *parent) : QDialog(parent)
     auto *actions = new QHBoxLayout;
     m_count = new QLabel;
     actions->addWidget(m_count, 1);
+    m_recover = button(actions, tr("Save recovered copy…"), [this] { saveRecovered(); });
     button(actions, tr("Open file…"), [this] {
         const auto path = QFileDialog::getOpenFileName(this, tr("Play a recording"), m_folder, tr("I/Q recordings (*.k4iq)"));
         if (!path.isEmpty()) emit playRequested(path, 0);
@@ -180,6 +169,49 @@ void RecordingBrowser::browse(const QString &folder, const QString &playing)
     m_search->setFocus();
 }
 
+void RecordingBrowser::writing(const QString &path, bool active)
+{
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    if (active) m_writing.insert(absolute);
+    else m_writing.remove(absolute);
+    refresh();
+}
+
+void RecordingBrowser::saveRecovered(bool playAudio)
+{
+    auto *item = m_files->currentItem();
+    if (!m_recover->isEnabled() || !item || !item->data(0, Interrupted).toBool()) return;
+    const auto source = item->data(0, Path).toString();
+    const QFileInfo file(source);
+    const auto suggestion = file.dir().filePath(file.completeBaseName() + tr(" recovered.") + file.suffix());
+    QString target = suggestion;
+    if (!playAudio || QFileInfo::exists(target))
+        target = QFileDialog::getSaveFileName(this, tr("Save recovered copy"), suggestion,
+                                               tr("Recording (*.%1)").arg(file.suffix()), nullptr,
+                                               QFileDialog::DontConfirmOverwrite);
+    if (target.isEmpty()) return;
+    if (!target.endsWith("." + file.suffix(), Qt::CaseInsensitive)) target += "." + file.suffix();
+    m_recover->setEnabled(false);
+    m_recover->setText(tr("Recovering…"));
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, target, playAudio] {
+        watcher->deleteLater();
+        m_recover->setEnabled(true);
+        m_recover->setText(tr("Save recovered copy…"));
+        const auto error = watcher->result();
+        if (!error.isEmpty()) QMessageBox::warning(this, tr("Recording recovery"), error);
+        else {
+            if (isVisible() && QFileInfo(target).absolutePath() == QDir(m_folder).absolutePath()) {
+                m_search->clear();
+                scan(target);
+            }
+            if (playAudio && !QDesktopServices::openUrl(QUrl::fromLocalFile(target)))
+                QMessageBox::warning(this, tr("Recordings"), tr("Could not open the default audio player."));
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([source, target] { return RecordingRecovery::saveCopy(source, target); }));
+}
+
 void RecordingBrowser::refresh()
 {
     if (!isVisible()) return;
@@ -198,7 +230,8 @@ void RecordingBrowser::scan(const QString &select)
         watcher->deleteLater();
         if (generation != m_generation) return;
         for (const auto &e : watcher->result()) {
-            const QString length = e.duration > 0 ? timestamp(qRound64(e.duration * 1000)) : QStringLiteral("—");
+            QString length = e.info.seconds > 0 ? timestamp(qRound64(e.info.seconds * 1000)) : QStringLiteral("—");
+            if (e.info.interrupted) length += e.iq ? tr(" · Recovered") : tr(" · Interrupted");
             auto *item = new QTreeWidgetItem(m_files, {e.file.fileName(), e.iq ? "I/Q" : "WAV", length,
                 QLocale().formattedDataSize(e.file.size(), 1, QLocale::DataSizeSIFormat),
                 e.error.isEmpty() ? QString::number(e.marks.size()) : "!"});
@@ -206,19 +239,21 @@ void RecordingBrowser::scan(const QString &select)
             item->setData(0, Path, e.file.absoluteFilePath());
             item->setData(0, Marks, e.marks);
             item->setData(0, Problem, e.error);
+            item->setData(0, Interrupted, e.info.interrupted);
             item->setForeground(1, e.iq ? QColor("#54e2c8") : QColor("#ffba60"));
             if (e.file.absoluteFilePath() == select) m_files->setCurrentItem(item);
         }
         filter();
         if (m_files->currentItem()) m_files->scrollToItem(m_files->currentItem());
     });
-    watcher->setFuture(QtConcurrent::run([folder = m_folder] {
+    watcher->setFuture(QtConcurrent::run([folder = m_folder, writing = m_writing] {
         QList<Entry> entries;
         const auto files = QDir(folder).entryInfoList({"*.k4iq", "*.wav"}, QDir::Files, QDir::Time);
         for (const auto &file : files) {
             const QString path = file.absoluteFilePath();
             const bool iq = file.suffix().compare("k4iq", Qt::CaseInsensitive) == 0;
-            Entry e{file, iq ? IqRecordingReader::indexedDuration(path) : wavDuration(path), {}, {}, iq};
+            if (writing.contains(path)) continue;
+            Entry e{file, RecordingRecovery::inspect(path), {}, {}, iq};
             if (iq) e.marks = readMarks(path, e.error);
             entries.append(e);
         }
@@ -257,8 +292,10 @@ void RecordingBrowser::showBookmarks()
     m_marks->clear();
     auto *file = m_files->currentItem();
     const bool iq = file && file->text(1) == "I/Q";
+    m_recover->setVisible(file && file->data(0, Interrupted).toBool());
     m_open->setEnabled(file);
-    m_open->setText(file && !iq ? tr("Open in system player") : tr("Play recording"));
+    const bool damagedAudio = file && !iq && file->data(0, Interrupted).toBool();
+    m_open->setText(damagedAudio ? tr("Recover and play") : file && !iq ? tr("Open in system player") : tr("Play recording"));
     if (iq) {
         const auto marks = file->data(0, Marks).toJsonArray();
         for (const QJsonValue mark : marks) {
@@ -271,6 +308,7 @@ void RecordingBrowser::showBookmarks()
     if (any) m_marks->setCurrentItem(m_marks->topLevelItem(0));
     for (auto *b : {m_rename, m_remove, m_jump}) b->setEnabled(any);
     QString hint = file ? file->data(0, Problem).toString() : QString();
+    if (damagedAudio) hint = tr("Recover and play saves a new WAV beside the original.");
     if (file && hint.isEmpty() && !any) hint = iq ? tr("Use Bookmark during I/Q playback to mark a moment.")
                                                  : tr("Bookmarks are available for I/Q recordings.");
     m_hint->setText(hint);
@@ -282,6 +320,7 @@ void RecordingBrowser::openSelected(bool fromBookmark)
     if (!file || file->isHidden()) return;
     const auto path = file->data(0, Path).toString();
     if (file->text(1) == "WAV") {
+        if (file->data(0, Interrupted).toBool()) return saveRecovered(true);
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
             QMessageBox::warning(this, tr("Recordings"), tr("Could not open the default audio player."));
         return;

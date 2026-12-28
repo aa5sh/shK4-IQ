@@ -17,9 +17,8 @@ QString AudioRecorder::plainName(const QString &path)
     return s + " without NR.wav";
 }
 
-bool AudioRecorder::writeHeader(QFile &f)
+QByteArray AudioRecorder::header(quint32 data)
 {
-    const quint32 data = quint32(m_samples * kBytes);
     char h[kHeader];
     const auto put = [&h](int at, auto v) { qToLittleEndian(v, h + at); };
     std::copy_n("RIFF", 4, h);
@@ -34,7 +33,12 @@ bool AudioRecorder::writeHeader(QFile &f)
     put(34, quint16(16));
     std::copy_n("data", 4, h + 36);
     put(40, data);
-    const bool ok = f.seek(0) && f.write(h, kHeader) == kHeader && f.seek(kHeader + m_samples * kBytes);
+    return QByteArray(h, kHeader);
+}
+
+bool AudioRecorder::writeHeader(QFile &f)
+{
+    const bool ok = f.seek(0) && f.write(header(quint32(m_samples * kBytes))) == kHeader && f.seek(kHeader + m_samples * kBytes);
     return f.flush() && ok;
 }
 

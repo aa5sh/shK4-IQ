@@ -118,6 +118,8 @@ public:
     static double indexedDuration(const QString &path); // zero for unfinished files, never scans samples
     void seek(double seconds);              // to the second before
     std::optional<RadioState> seekToFrame(double seconds);
+    qint64 validBytes() const { return m_end; }
+    QByteArray rebuiltIndex() const;
     double now() const { return m_clock.now(); }
     double duration() const { return m_duration; }
     QDateTime made() const { return m_made; }

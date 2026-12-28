@@ -108,6 +108,25 @@ tune to it.
 - **Connect when the app opens** is under **Setup…**. It saves the password in the system keychain.
   Uncheck **Remember the password** to remove the saved password for the address shown and turn off automatic connection.
 
+### Saved K4 connections
+
+In **Setup…**, enter the address, I/Q port and CAT settings, then click **Save as…** and give the radio a name.
+Repeat for another K4, or use the same name and confirm to update it. To switch radios, disconnect, select a saved
+connection, check the settings and click **Connect**. The selector is disabled during a connection.
+
+- Switching profiles clears the password field and turns off **Connect when the app opens**. Enable it again
+  for the radio you want at startup. Profiles never contain passwords. When **Remember the password** is on,
+  the system keychain supplies the password for that address. Profiles sharing an address share that credential.
+- **Delete…** removes the selected profile. It leaves the current fields, keychain password and certificate trust
+  settings intact. Sound and display preferences apply across connections.
+
+### Keyboard shortcuts
+
+Choose **Display → Keyboard Shortcuts…**. Click a shortcut cell and press a modifier combination or a function key.
+You can add an alternate for menu commands, including **Browse Recordings…** and **Connection Setup…**.
+Clear a shortcut to disable it. **OK** checks for conflicts and applies your changes. **Restore Defaults** followed
+by **OK** returns to the shortcuts in this guide. **Escape** stays reserved for stopping a transmission.
+
 ### How the app follows the K4
 
 Each time CAT connects, the app enables **AI5** for its own connection and reads the current radio settings once.
@@ -351,6 +370,19 @@ where new recordings go. Double-click an I/Q file to play it here or a WAV file 
    recording when copying or moving it. The recording itself stays unchanged.
 
 To bookmark an instant replay, save it first and open the saved recording.
+
+### Interrupted recordings
+
+Open **Play…** after an interruption. The browser checks the folder in the background and skips recordings the
+app is still writing. A large unfinished I/Q file may take a while to scan.
+
+- **Recovered** means the app rebuilt the I/Q timeline from the complete frames it could read. Play it directly,
+  or choose **Save recovered copy…** to create an indexed file that opens faster. Bookmarks stay with the original.
+- **Interrupted** marks a WAV with the app's stereo PCM header and a mismatch between the header and file length.
+  **Recover and play** writes a corrected copy beside the original and opens it in the system player.
+  **Save recovered copy…** lets you choose a different location.
+
+Recovery keeps complete frames only and never replaces an existing file. The original stays unchanged.
 
 ### Instant replay
 

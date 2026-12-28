@@ -11,6 +11,8 @@
 #include "ui/MapPanel.h"
 #include "ui/VoicePanel.h"
 #include <QInputDialog>
+#include <QKeySequenceEdit>
+#include <QDialogButtonBox>
 #include "ui/WorldMap.h"
 #include <QSignalSpy>
 #include <random>
@@ -66,6 +68,107 @@ private slots:
         remember.click();
         remember.click();
         QCOMPARE(deleted.size(), 1);
+    }
+
+    void namedConnections()
+    {
+        QTemporaryDir dir;
+        const auto ini = dir.filePath("profiles.ini");
+        QSettings(ini, QSettings::IniFormat).setValue("host", "home.local");
+        for (bool first : {true, false}) {
+            MainWindow w(ini);
+            w.show();
+            button(w, "Setup…")->click();
+            auto *combo = w.findChild<QComboBox *>("connectionProfiles");
+            auto *host = w.findChild<QLineEdit *>("radioHost");
+            auto *password = w.findChild<QLineEdit *>("radioPassword");
+            auto *iq = w.findChild<QSpinBox *>("radioIqPort");
+            auto *cat = w.findChild<QSpinBox *>("radioCatPort");
+            auto *useCat = button(w, "Read and tune the VFOs (CAT)");
+            auto *automatic = button(w, "Connect when the app opens");
+            QVERIFY(combo && host && password && iq && cat && useCat && automatic);
+            auto save = [&](const QString &name) {
+                QTimer::singleShot(0, [name] {
+                    auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+                    QVERIFY(dialog);
+                    dialog->setTextValue(name);
+                    dialog->accept();
+                });
+                button(w, "Save as…")->click();
+            };
+            if (first) {
+                password->setText("never-write-this");
+                save("Home");
+                host->selectAll();
+                QTest::keyClicks(host, "remote.local");
+                QVERIFY(password->text().isEmpty());
+                iq->setValue(11223);
+                cat->setValue(12345);
+                useCat->setChecked(false);
+                save("Remote");
+            }
+            QCOMPARE(combo->count(), 3);
+            for (const auto &name : {QString("Home"), QString("Remote")}) {
+                const bool remote = name == "Remote";
+                password->setText("never-write-this");
+                automatic->setChecked(true);
+                combo->setCurrentIndex(combo->findData(name));
+                emit combo->activated(combo->currentIndex());
+                QCOMPARE(host->text(), remote ? "remote.local" : "home.local");
+                QCOMPARE(iq->value(), remote ? 11223 : int(IqProtocol::kDefaultPort));
+                QCOMPARE(cat->value(), remote ? 12345 : int(CatClient::kDefaultPort));
+                QCOMPARE(useCat->isChecked(), !remote);
+                QVERIFY(!automatic->isChecked() && password->text().isEmpty());
+            }
+            w.close();
+        }
+        QFile file(ini);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains("never-write-this"));
+    }
+
+    void keyboardPreferences()
+    {
+        QTemporaryDir dir;
+        const auto ini = dir.filePath("keys.ini");
+        const QKeySequence custom(Qt::Key_F8), normal(Qt::CTRL | Qt::SHIFT | Qt::Key_I);
+        for (bool first : {true, false}) {
+            MainWindow w(ini);
+            auto *diagnostics = w.findChild<QAction *>("showDiagnostics");
+            QCOMPARE(diagnostics->shortcut(), first ? normal : custom);
+            QAction *open = nullptr;
+            for (auto *a : w.findChildren<QAction *>()) if (a->text() == "Keyboard Shortcuts…") open = a;
+            QVERIFY(open);
+            QTimer::singleShot(0, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                auto *buttons = dialog->findChild<QDialogButtonBox *>();
+                QKeySequenceEdit *edit = nullptr;
+                for (auto *e : dialog->findChildren<QKeySequenceEdit *>())
+                    if (e->accessibleName() == diagnostics->text()) edit = e;
+                if (!edit || !buttons) {
+                    dialog->reject();
+                    QFAIL("Shortcut editor missing");
+                }
+                if (first) {
+                    edit->setKeySequence(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    const bool conflict = dialog->isVisible();
+                    edit->setKeySequence(QKeySequence(Qt::Key_Escape));
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    const bool reserved = dialog->isVisible();
+                    edit->setKeySequence(custom);
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                    QVERIFY(conflict && reserved);
+                } else {
+                    buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+                    buttons->button(QDialogButtonBox::Ok)->click();
+                }
+                if (dialog->isVisible()) dialog->reject();
+            });
+            open->trigger();
+            QCOMPARE(diagnostics->shortcut(), first ? custom : normal);
+        }
     }
 
     void fitsSmallScreens()
@@ -452,6 +555,28 @@ private slots:
         sim.waitForFinished();
     }
 
+    void browserDetectsInterruptedAudio()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("interrupted.wav");
+        QFile audio(path);
+        QVERIFY(audio.open(QIODevice::WriteOnly));
+        audio.write(AudioRecorder::header(0));
+        audio.write(QByteArray(192000, 'x'));
+        audio.close();
+        RecordingBrowser browser(nullptr);
+        browser.browse(dir.path(), {});
+        auto *recover = button(browser, "Save recovered copy…");
+        QVERIFY(recover);
+        QTRY_VERIFY(recover->isVisible());
+        QVERIFY(button(browser, "Recover and play"));
+        browser.writing(path, true);
+        QTRY_VERIFY(!recover->isVisible());
+        browser.writing(path, false);
+        QTRY_VERIFY(recover->isVisible());
+        QCOMPARE(QDir(dir.path()).entryList({"*.wav"}).size(), 1);
+    }
+
     void recordingBrowser()
     {
         QTemporaryDir dir;
@@ -540,6 +665,13 @@ private slots:
         QVERIFY(button(*browser, "Open in system player")->isEnabled());
         kind->setCurrentText("Bookmarked");
         QVERIFY(!tables.first()->currentItem());
+        kind->setCurrentIndex(0);
+        button(w, "Back to live")->click();
+        QVERIFY(QFile::resize(path, size / 2));
+        browser->refresh();
+        search->setText(".k4iq");
+        QTRY_VERIFY(button(*browser, "Save recovered copy…")->isVisible());
+        QVERIFY(tables.first()->currentItem()->text(2).contains("Recovered"));
         sim.kill();
         sim.waitForFinished();
     }

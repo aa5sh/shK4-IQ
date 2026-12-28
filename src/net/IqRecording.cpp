@@ -369,7 +369,7 @@ bool IqRecordingReader::readIndex()
     const qint64 size = m_file->size();
     if (size < m_first + 16 || !m_file->seek(size - 16)) return false;
     const QByteArray tail = m_file->read(16);
-    if (!tail.endsWith(kEnd)) return false;
+    if (tail.size() != 16 || !tail.endsWith(kEnd)) return false;
     const qint64 at = qFromLittleEndian<qint64>(tail.constData());
     QByteArray tag, data;
     if (at < m_first || at > size - 16 || !m_file->seek(at) || !record(tag, data) || tag != "K4IX") return false;
@@ -377,7 +377,7 @@ bool IqRecordingReader::readIndex()
     s.setByteOrder(QDataStream::LittleEndian);
     quint32 n = 0;
     s >> m_duration >> n;
-    if (qint64(n) * 16 != data.size() - 12) return false;
+    if (!n || qint64(n) * 16 != data.size() - 12 || !(m_duration > 0 && m_duration < 1e9)) return false;
     m_index.resize(n);
     for (auto &[seconds, offset] : m_index) {
         s >> seconds >> offset;
@@ -385,6 +385,11 @@ bool IqRecordingReader::readIndex()
     }
     m_end = at;
     return true;
+}
+
+QByteArray IqRecordingReader::rebuiltIndex() const
+{
+    return ending(m_duration, m_index, m_end);
 }
 
 void IqRecordingReader::scan()
@@ -396,6 +401,7 @@ void IqRecordingReader::scan()
     QByteArray tag, data;
     qint64 good = m_first;
     while (record(tag, data, true)) {
+        if (tag == "K4IX") break; // discard any unfinished index and trailer
         if (tag == "K4IQ") m_clock.add(*IqProtocol::parseHeader(data.constData()));
         else if (tag == "K4ST" && (m_index.empty() || m_clock.now() - m_index.back().first >= 1))
             m_index.emplace_back(m_clock.now(), good);

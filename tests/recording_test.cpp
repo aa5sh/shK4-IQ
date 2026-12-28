@@ -1,6 +1,7 @@
 #include "audio/AudioRecorder.h"
 #include "RecordingQueue.h"
 #include "net/IqRecording.h"
+#include "net/RecordingRecovery.h"
 #include <QRandomGenerator>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -225,6 +226,48 @@ private slots:
         QVERIFY(!r.open(path, &problem) && !problem.isEmpty());
         QVERIFY(!r.open(m_dir.filePath("none.k4iq"), &problem));
     }
+    void interruptedCopies()
+    {
+        const auto source = m_dir.filePath("cut.k4iq");
+        const auto copy = m_dir.filePath("recovered.k4iq");
+        const auto sent = record(source, 3);
+        QVERIFY(!RecordingRecovery::inspect(source).interrupted);
+        QFile f(source);
+        QVERIFY(f.resize(f.size() / 2 + 13));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const auto original = f.readAll();
+        f.close();
+        const auto info = RecordingRecovery::inspect(source);
+        QVERIFY(info.interrupted && info.seconds > 1 && info.seconds < 2);
+        QVERIFY(!RecordingRecovery::saveCopy(source, source).isEmpty());
+        QCOMPARE(RecordingRecovery::saveCopy(source, copy), QString());
+        QVERIFY(!RecordingRecovery::saveCopy(source, copy).isEmpty());
+        QCOMPARE(IqRecordingReader::indexedDuration(copy), info.seconds);
+        IqRecordingReader reader;
+        QString error;
+        QVERIFY(reader.open(copy, &error));
+        const auto got = frames(reader);
+        QVERIFY(!got.isEmpty() && got.size() < sent.size());
+        for (int i = 0; i < got.size(); ++i) QCOMPARE(got[i]->raw, sent[i]->raw);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), original);
+
+        const auto wav = m_dir.filePath("cut.wav"), fixed = m_dir.filePath("recovered.wav");
+        QFile audio(wav);
+        QVERIFY(audio.open(QIODevice::WriteOnly));
+        const auto samples = QByteArray(48000 * 4, 'x');
+        audio.write(AudioRecorder::header(0) + samples + "ab");
+        audio.close();
+        QVERIFY(RecordingRecovery::inspect(wav).interrupted);
+        QCOMPARE(RecordingRecovery::saveCopy(wav, fixed), QString());
+        QVERIFY(!RecordingRecovery::inspect(fixed).interrupted);
+        QCOMPARE(RecordingRecovery::inspect(fixed).seconds, 1.);
+        QFile result(fixed);
+        QVERIFY(result.open(QIODevice::ReadOnly));
+        QCOMPARE(result.readAll(), AudioRecorder::header(48000 * 4) + samples);
+        QCOMPARE(audio.size(), 44 + samples.size() + 2);
+    }
+
     void shortensTransmitPauses()
     {
         StreamClock c;

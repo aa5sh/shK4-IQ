@@ -65,6 +65,10 @@ private:
     void buildMenu();
     void saveWaterfall(int channel);
     void buildUpdates();
+    void buildShortcuts(QMenu *menu);
+    QWidget *buildProfiles();
+    void matchProfile();
+    void rememberProfile(bool on);
     void buildDiagnostics(QMenu *menu);
     QWidget *buildPlaybackBar();
     void choosePlayback();
@@ -266,6 +270,8 @@ private:
         QElapsedTimer still;            // since any of them changed, or it was asked for
     } m_slide[2];
     QLineEdit *m_host, *m_password;
+    QComboBox *m_profiles;
+    QVariantMap m_connections;
     QSpinBox *m_iqPort, *m_catPort;
     QCheckBox *m_remember = nullptr, *m_useCat, *m_autoFloor, *m_autoConnect;
     bool m_connectAtStart = false;

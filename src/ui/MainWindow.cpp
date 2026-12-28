@@ -441,7 +441,7 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_record->setEnabled(true);
         m_record->setChecked(false);
         m_record->setText(tr("Record"));
-        m_browser->refresh();
+        m_browser->writing(path, false);
         if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
         else QMessageBox::warning(this, tr("Recording"), tr("Recording stopped: %1").arg(problem));
     });
@@ -460,7 +460,8 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_recordAudio->setChecked(false);
         m_recordAudio->setText(tr("Record audio"));
         QMetaObject::invokeMethod(m_audio, [e = m_audio] { e->setTapped(false); });
-        m_browser->refresh();
+        m_browser->writing(path, false);
+        m_browser->writing(AudioRecorder::plainName(path), false);
         if (problem.isEmpty()) statusBar()->showMessage(tr("Saved %1").arg(QDir::toNativeSeparators(path)), 8000);
         else QMessageBox::warning(this, tr("Record audio"), tr("Recording stopped: %1").arg(problem));
     });
@@ -596,15 +597,19 @@ void MainWindow::buildSetup()
     m_setup = new QDialog(this);
     m_setup->setWindowTitle(tr("Setup"));
     m_host = new QLineEdit;
+    m_host->setObjectName("radioHost");
     m_host->setPlaceholderText(tr("K4 address"));
     m_host->setMinimumWidth(240);
     m_iqPort = new QSpinBox;
+    m_iqPort->setObjectName("radioIqPort");
     m_catPort = new QSpinBox;
+    m_catPort->setObjectName("radioCatPort");
     for (auto *p : {m_iqPort, m_catPort}) {
         p->setRange(1, 65535);
         p->setButtonSymbols(QAbstractSpinBox::NoButtons);
     }
     m_password = new QLineEdit;
+    m_password->setObjectName("radioPassword");
     m_password->setEchoMode(QLineEdit::Password);
     m_password->setPlaceholderText(tr("IQ password"));
     m_password->setToolTip(tr("Set on the K4 under Fn → IQ → Setup → Access / Password"));
@@ -613,6 +618,7 @@ void MainWindow::buildSetup()
     fillDevices();
     auto *form = new QFormLayout(m_setup);
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    form->addRow(tr("Connection"), buildProfiles());
     form->addRow(tr("K4 address"), m_host);
     form->addRow(tr("Password"), m_password);
 #ifdef HAVE_KEYCHAIN
@@ -634,6 +640,12 @@ void MainWindow::buildSetup()
             else statusBar()->showMessage(tr("Removed saved password for %1").arg(job->key()), 6000);
         });
         job->start();
+    });
+    connect(m_remember, &QCheckBox::clicked, this, [this](bool on) {
+        rememberProfile(on);
+    });
+    connect(m_autoConnect, &QCheckBox::clicked, this, [this](bool on) {
+        if (on) rememberProfile(true);
     });
     connect(m_remember, &QCheckBox::toggled, this, [this](bool on) {
         if (on && m_iqState == IqClient::State::Streaming) storePassword();
@@ -1155,6 +1167,9 @@ void MainWindow::buildMenu()
     }
     menu->addAction(tr("Full Screen"), QKeySequence(QKeySequence::FullScreen), this,
                     [this] { setWindowState(windowState() ^ Qt::WindowFullScreen); });
+    menu->addAction(tr("Browse Recordings…"), this, &MainWindow::choosePlayback)->setProperty("editableShortcut", true);
+    menu->addAction(tr("Connection Setup…"), this, &MainWindow::showSetup)->setProperty("editableShortcut", true);
+    buildShortcuts(menu);
     connect(m_controls, &QAction::toggled, this, [this](bool on) {
         m_showControls[isFullScreen()] = on;
         applyLayout();
@@ -1203,8 +1218,6 @@ QWidget *MainWindow::buildPlaybackBar()
         playFrom(path, ms);
     });
     m_bookmark = new QPushButton(tr("Bookmark"));
-    m_bookmark->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
-    m_bookmark->setToolTip(tr("Name this moment in the recording (%1)").arg(m_bookmark->shortcut().toString(QKeySequence::NativeText)));
     connect(m_bookmark, &QPushButton::clicked, this, [this] {
         const auto &v = m_played.vfo[playbackVfo()];
         const QString station = v.hz ? tr("%1 MHz %2").arg(double(v.rxHz()) / 1e6, 0, 'f', 6).arg(RadioState::modeName(v.mode)) : QString();
@@ -1269,6 +1282,7 @@ void MainWindow::setRecording(bool on)
     const qint64 hz = m_spanCenter[0] ? m_spanCenter[0] : m_spanCenter[1];
     const QString name = QStringLiteral("%1 %2 MHz.k4iq").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"))
                              .arg(double(hz) / 1e6, 0, 'f', 3);
+    m_browser->writing(folder.filePath(name), true);
     m_recording = Capture::Recording;
     m_record->setChecked(true);
     QMetaObject::invokeMethod(m_recorder, [r = m_recorder, path = folder.filePath(name), s = m_cat.state()] { r->start(path, s); });
@@ -1301,6 +1315,8 @@ void MainWindow::setAudioRecording(bool on)
     const int mode = followsRadio() ? v.mode : m_mode->currentData().toInt();
     const QString name = QStringLiteral("%1 %2 MHz %3.wav").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"))
                              .arg(double(hz) / 1e6, 0, 'f', 3).arg(RadioState::modeName(mode));
+    m_browser->writing(folder.filePath(name), true);
+    if (m_alsoPlain->isChecked()) m_browser->writing(AudioRecorder::plainName(folder.filePath(name)), true);
     m_recordingAudio = Capture::Recording;
     m_recordAudio->setChecked(true);
     QMetaObject::invokeMethod(m_audioRecorder, [r = m_audioRecorder, path = folder.filePath(name), both = m_alsoPlain->isChecked()] { r->start(path, both); });
@@ -2243,6 +2259,7 @@ void MainWindow::loadSettings()
     m_iqPort->setValue(s.value("iqPort", IqProtocol::kDefaultPort).toInt());
     m_catPort->setValue(s.value("catPort", CatClient::kDefaultPort).toInt());
     m_useCat->setChecked(s.value("useCat", true).toBool());
+    matchProfile();
     m_fftSize->setCurrentIndex(std::max(0, m_fftSize->findData(s.value("fftSize", 4096))));
     m_speed->setCurrentIndex(std::max(0, m_speed->findData(s.value("rowsPerSecond", 30))));
     m_average->setValue(s.value("average", 60).toInt());
@@ -2472,6 +2489,7 @@ void MainWindow::beginConnection()
     closePlayback(false);
     QMetaObject::invokeMethod(m_history, &IqHistory::clear);
     m_setup->hide();
+    m_profiles->setEnabled(false);
     saveSettings();
     for (auto *p : m_pan) p->clear();
     for (auto &c : m_clear) c.reset();
@@ -2502,7 +2520,7 @@ void MainWindow::onIqState(IqClient::State state, const QString &message)
     const bool idle = state == IqClient::State::Stopped;
     for (auto *b : {m_connect, m_setupConnect}) b->setText(idle ? tr("Connect") : tr("Disconnect"));
     showConnection();
-    for (QWidget *w : std::initializer_list<QWidget *>{m_host, m_iqPort, m_password, m_useCat, m_catPort})
+    for (QWidget *w : std::initializer_list<QWidget *>{m_host, m_iqPort, m_password, m_useCat, m_catPort, m_profiles})
         w->setEnabled(idle);
     if (state != IqClient::State::Streaming) m_streamLabel->clear();
     if (idle && !m_playing) QMetaObject::invokeMethod(m_audio, &AudioEngine::stop);
@@ -2672,7 +2690,9 @@ void MainWindow::storePassword()
 // Without a keychain the password can come from the environment.
 void MainWindow::loadPassword()
 {
-    QTimer::singleShot(0, this, [this] { passwordLoaded(qEnvironmentVariable("K4IQ_PASSWORD")); });
+    QTimer::singleShot(0, this, [this, host = m_host->text()] {
+        if (m_host->text() == host) passwordLoaded(qEnvironmentVariable("K4IQ_PASSWORD"));
+    });
 }
 void MainWindow::storePassword() {}
 #endif

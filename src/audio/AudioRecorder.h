@@ -11,6 +11,7 @@ public:
     using QObject::QObject;
     ~AudioRecorder() override { stop(); }
     static constexpr qint64 kLargest = 4'000'000'000;       // a WAV file counts in 32 bits
+    static QByteArray header(quint32 dataBytes);
     static QString plainName(const QString &path);          // "x.wav" -> "x without NR.wav"
 public slots:
     void start(const QString &path, bool alsoPlain);
