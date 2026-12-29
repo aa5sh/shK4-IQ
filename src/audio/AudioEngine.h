@@ -20,14 +20,14 @@ struct AudioSettings {
         bool squelch = false;
         float squelchDb = 6;
         float postFilterBeta = 0;
+        bool blanker = false;
+        float blankerLevel = .5f;
+        ToneSettings tones{};
+        AudioDynamics dynamics{};
     };
     std::array<Receiver, 2> rx;     // MAIN and SUB. With both on, one in each ear.
     bool diversity = false;         // MAIN, with SUB's antenna to help
     bool nullNoise = false;         // in diversity: hold what cancels the noise heard when this came on
-    bool blanker = false;
-    float blankerLevel = .5f;
-    ToneSettings tones;
-    AudioDynamics dynamics;
     float volume = .5f;
     QAudioDevice device;        // null = system default
     bool both() const { return rx[0].on && rx[1].on; }

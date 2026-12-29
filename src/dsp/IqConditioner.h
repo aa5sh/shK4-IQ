@@ -24,20 +24,29 @@ public slots:
     }
     void configure(bool blank, float level)
     {
-        if (m_on && !blank) drain();
-        if (!m_on && blank) discard();
-        for (auto &b : m_blanker) b.setLevel(level);
-        m_on = blank;
+        for (int i = 0; i < 2; ++i) configureChannel(i, blank, level);
+    }
+    void configureChannel(int i, bool blank, float level)
+    {
+        auto &b = m_blanker[i];
+        if (m_on[i] && !blank) b.flush([this](const IqFramePtr &f) { emit frameReady(f); });
+        if (!m_on[i] && blank) b.discard();
+        b.setLevel(level);
+        m_on[i] = blank;
+        if (!m_on[0] && !m_on[1]) {
+            m_clock.invalidate();
+            m_reported = m_blanker[0].pulses() + m_blanker[1].pulses();
+        }
     }
     void process(const IqFramePtr &frame)
     {
         QElapsedTimer timer;
         timer.start();
-        if (m_on) m_blanker[frame->channel].process(*frame, [this](const IqFramePtr &f) { emit frameReady(f); });
+        if (m_on[frame->channel]) m_blanker[frame->channel].process(*frame, [this](const IqFramePtr &f) { emit frameReady(f); });
         else emit frameReady(frame);
         m_processingNs += quint64(timer.nsecsElapsed());
         ++m_frames;
-        if (!m_on) return;
+        if (!m_on[frame->channel]) return;
         if (!m_clock.isValid()) m_clock.start();
         if (m_clock.elapsed() < 1000) return;
         const quint64 total = m_blanker[0].pulses() + m_blanker[1].pulses();
@@ -48,7 +57,7 @@ signals:
     void frameReady(const IqFramePtr &frame);
     void pulseRate(int perSecond);
 private:
-    bool m_on = false;
+    bool m_on[2]{};
     WidebandBlanker m_blanker[2];
     QElapsedTimer m_clock;
     quint64 m_processingNs = 0, m_frames = 0;

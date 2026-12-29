@@ -218,7 +218,13 @@ MainWindow::MainWindow(const QString &settingsFile)
     }
     column->addWidget(m_alertBar);
     m_dsp = new DspPanel(this);
-    connect(m_dsp, &DspPanel::changed, this, &MainWindow::applyAudio);
+    connect(m_dsp, &DspPanel::saveProfile, this, &MainWindow::saveDspProfile);
+    connect(m_dsp, &DspPanel::deleteProfile, this, &MainWindow::deleteDspProfile);
+    connect(m_dsp, &DspPanel::loadProfile, this, &MainWindow::loadDspProfile);
+    connect(m_dsp, &DspPanel::changed, this, [this] {
+        m_processing[size_t(m_nrKind)].advanced = m_dsp->values();
+        applyAudio();
+    });
     m_audioStrip = buildAudioStrip();
     column->addWidget(m_audioStrip);
     column->addWidget(buildPlaybackBar());
@@ -495,7 +501,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->skimmer(), &CwSkimmer::process);
     connect(m_conditioner, &IqConditioner::frameReady, m_skimmer->digital(), &DigitalSkimmer::process);
     connect(m_conditioner, &IqConditioner::pulseRate, this, [this](int n) {
-        m_pulseLabel->setText(m_wnb->isChecked() ? tr("WNB %1 pulses/s").arg(n) : QString());
+        m_pulseLabel->setText((m_wnbLevels[0] >= 0 || m_wnbLevels[1] >= 0) ? tr("WNB %1 pulses/s").arg(n) : QString());
     });
     connect(m_audio, &AudioEngine::tonesChanged, this, [this](int channel, const QList<qint64> &carriers, qint64 peakHz) {
         m_pan[channel]->setTones(carriers, peakHz);
@@ -580,7 +586,6 @@ MainWindow::MainWindow(const QString &settingsFile)
     applyLayout();
     applyDisplay();
     applyAnalysis();
-    applyConditioning();
     onRadioState({});
     applyAudio();
 }
@@ -1104,8 +1109,8 @@ QWidget *MainWindow::buildAudioStrip()
     for (auto *c : {m_listen, m_nr}) connect(c, &QComboBox::currentIndexChanged, this, &MainWindow::applyAudio);
     for (auto *b : {m_nb, m_mute, m_autoNotch, m_peak}) connect(b, &QPushButton::toggled, this, &MainWindow::applyAudio);
     for (auto *s : {m_nbLevel, m_strength, m_volume}) connect(s, &QSlider::valueChanged, this, &MainWindow::applyAudio);
-    connect(m_wnb, &QPushButton::toggled, this, &MainWindow::applyConditioning);
-    connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyConditioning);
+    connect(m_wnb, &QPushButton::toggled, this, &MainWindow::applyAudio);
+    connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyAudio);
     connect(m_sync, &QPushButton::toggled, this, [this](bool on) {
         m_localPitch = 0;
         // Start from where the radio is, so unticking changes nothing audible.
@@ -2150,13 +2155,126 @@ void MainWindow::showDecoded()
     QMetaObject::invokeMethod(m_skimmer->skimmer(), [k = m_skimmer->skimmer(), at] { k->prefer(at); });
 }
 
+static QStringList savedBands(const EqSettings &eq)
+{
+    QStringList bands;
+    for (const EqBand &b : eq.bands) bands << QStringLiteral("%1:%2:%3:%4").arg(b.type).arg(b.hz).arg(b.gainDb).arg(b.q);
+    return bands;
+}
+
+static void readBands(EqSettings &eq, const QStringList &bands)
+{
+    for (qsizetype b = 0; b < bands.size() && b < qsizetype(eq.bands.size()); ++b) {
+        const QStringList f = bands[b].split(':');
+        if (f.size() != 4) continue;
+        eq.bands[size_t(b)] = {std::clamp(f[0].toInt(), 0, int(EqBand::HighCut)), std::clamp(f[1].toDouble(), EqSettings::kMinHz, EqSettings::kMaxHz),
+                                 std::clamp(f[2].toDouble(), -EqSettings::kMaxGain, EqSettings::kMaxGain),
+                                 std::clamp(f[3].toDouble(), EqSettings::kMinQ, EqSettings::kMaxQ)};
+    }
+}
+
+QVariantMap MainWindow::Processing::toMap() const
+{
+    return {{"nb", nb}, {"wnb", wnb}, {"notch", notch}, {"peak", peak},
+            {"nbLevel", nbLevel}, {"wnbLevel", wnbLevel}, {"advanced", advanced}};
+}
+
+void MainWindow::Processing::read(const QVariantMap &map, DspPanel &panel)
+{
+    nb = map.value("nb").toBool();
+    wnb = map.value("wnb").toBool();
+    notch = map.value("notch").toBool();
+    peak = map.value("peak").toBool();
+    nbLevel = std::clamp(map.value("nbLevel", 50).toInt(), 0, 100);
+    wnbLevel = std::clamp(map.value("wnbLevel", 50).toInt(), 0, 100);
+    panel.setValues(map.value("advanced").toMap());
+    advanced = panel.values(); // validated against the editor ranges
+}
+
+void MainWindow::saveDspProfile(const QString &selected)
+{
+    // The K4 can change mode while the name or overwrite dialog is open.
+    rememberReduction();
+    const int kind = m_nrKind;
+    const size_t i = size_t(kind);
+    const auto &nr = m_nrFor[i];
+    const Sound &sound = m_soundFor[i];
+    QVariantMap copy = m_processing[i].toMap();
+    copy.insert("nr", nr.method);
+    copy.insert("strength", nr.strength);
+    copy.insert("limit", nr.limitDb);
+    copy.insert("beta", nr.beta);
+    copy.insert("eq", sound.eq.on);
+    copy.insert("bands", savedBands(sound.eq));
+    copy.insert("sql", sound.squelch);
+    copy.insert("db", sound.squelchDb);
+    const QString name = QInputDialog::getText(m_dsp, tr("Save DSP profile"),
+        tr("Profile name for %1").arg(kindName(kind)), QLineEdit::Normal, selected).trimmed();
+    if (name.isEmpty()) return;
+    if (m_dspProfiles[i].contains(name) && QMessageBox::question(m_dsp, tr("Replace DSP profile"),
+        tr("Replace “%1” for %2?").arg(name, kindName(kind)), QMessageBox::Yes | QMessageBox::Cancel,
+        QMessageBox::Cancel) != QMessageBox::Yes) return;
+    m_dspProfiles[i].insert(name, copy);
+    m_settings->setValue(QStringLiteral("dspProfiles/%1").arg(kNrKinds[i]), m_dspProfiles[i]);
+    if (kind == m_nrKind) m_dsp->setProfiles(kindName(kind), m_dspProfiles[i].keys(), name);
+}
+
+void MainWindow::deleteDspProfile(const QString &name)
+{
+    const int kind = m_nrKind;
+    const size_t i = size_t(kind);
+    if (!m_dspProfiles[i].contains(name) || QMessageBox::question(m_dsp, tr("Delete DSP profile"),
+        tr("Delete “%1” for %2?").arg(name, kindName(kind)), QMessageBox::Yes | QMessageBox::Cancel,
+        QMessageBox::Cancel) != QMessageBox::Yes) return;
+    m_dspProfiles[i].remove(name);
+    m_settings->setValue(QStringLiteral("dspProfiles/%1").arg(kNrKinds[i]), m_dspProfiles[i]);
+    if (kind == m_nrKind) m_dsp->setProfiles(kindName(kind), m_dspProfiles[i].keys());
+}
+
+void MainWindow::loadDspProfile(const QString &name)
+{
+    const size_t i = size_t(m_nrKind);
+    const auto map = m_dspProfiles[i].value(name).toMap();
+    if (map.isEmpty()) return;
+    m_processing[i].read(map, *m_dsp);
+    m_nrFor[i] = {map.value("nr").toInt(), map.value("strength", 25).toInt(),
+                  map.value("limit", 40).toInt(), map.value("beta").toDouble()};
+    Sound &sound = m_soundFor[i];
+    sound = {};
+    sound.eq.on = map.value("eq").toBool();
+    readBands(sound.eq, map.value("bands").toStringList());
+    sound.squelch = map.value("sql").toBool();
+    sound.squelchDb = std::clamp(map.value("db", 6).toInt(), 1, 30);
+    showReduction();
+    m_dsp->setProfiles(kindName(m_nrKind), m_dspProfiles[i].keys(), name);
+    showSound();
+    applyAudio();
+}
+
 void MainWindow::rememberReduction()
 {
+    Processing &p = m_processing[size_t(m_nrKind)];
+    p.nb = m_nb->isChecked();
+    p.wnb = m_wnb->isChecked();
+    p.notch = m_autoNotch->isChecked();
+    p.peak = m_peak->isChecked();
+    p.nbLevel = m_nbLevel->value();
+    p.wnbLevel = m_wnbLevel->value();
     m_nrFor[size_t(m_nrKind)] = {m_nr->currentData().toInt(), m_strength->value(), m_dfLimit->value(), m_dfBeta->value()};
 }
 
 void MainWindow::showReduction()
 {
+    const Processing &p = m_processing[size_t(m_nrKind)];
+    const QSignalBlocker nb(m_nb), wide(m_wnb), notch(m_autoNotch), peak(m_peak), level(m_nbLevel), wlevel(m_wnbLevel);
+    m_nb->setChecked(p.nb);
+    m_wnb->setChecked(p.wnb);
+    m_autoNotch->setChecked(p.notch);
+    m_peak->setChecked(p.peak);
+    m_nbLevel->setValue(p.nbLevel);
+    m_wnbLevel->setValue(p.wnbLevel);
+    m_dsp->setValues(p.advanced);
+    m_dsp->setProfiles(kindName(m_nrKind), m_dspProfiles[size_t(m_nrKind)].keys());
     const auto &nr = m_nrFor[size_t(m_nrKind)];
     const QSignalBlocker a(m_nr), b(m_strength), c(m_dfLimit), d(m_dfBeta);
     m_nr->setCurrentIndex(std::max(0, m_nr->findData(nr.method)));
@@ -2242,14 +2360,10 @@ void MainWindow::applyAudio()
 {
     switchNoiseReduction();
     AudioSettings a;
-    a.blanker = m_nb->isChecked();
-    a.blankerLevel = float(m_nbLevel->value()) / 100;
     a.diversity = m_listen->currentData().toInt() == kDiversity;
     m_null->setVisible(a.diversity);
     if (!a.diversity) m_null->setChecked(false);
     a.nullNoise = m_null->isChecked();
-    a.tones = {m_notches, m_autoNotch->isChecked(), m_peak->isChecked()};
-    m_dsp->apply(a);
     a.volume = m_mute->isChecked() ? 0 : float(m_volume->value()) / 100;
     for (const QAudioDevice &d : QMediaDevices::audioOutputs())
         if (d.id() == m_device->currentData().toByteArray()) a.device = d;
@@ -2264,7 +2378,8 @@ void MainWindow::applyAudio()
     }
     m_sync->setVisible(!m_playing);
     showMode();
-    m_nbLevel->setEnabled(a.blanker);
+    m_nbLevel->setEnabled(m_nb->isChecked());
+    m_wnbLevel->setEnabled(m_wnb->isChecked());
     const bool dfnr = m_nr->currentData().toInt() == int(NrMethod::DeepFilter);
     m_strength->setVisible(!dfnr);
     m_dfLimit->setVisible(dfnr);
@@ -2278,23 +2393,40 @@ void MainWindow::applyAudio()
         const int own = m_mode->currentData().toInt();
         m_pan[i]->setSnap(!m_snap->isChecked() ? 0 : v.mode, !m_snap->isChecked() ? 0 : follow ? v.mode : own);
         if (!listeningTo(i) || follow) m_pan[i]->setListening(0, std::nullopt);
+        // WNB also processes the spectrum when local audio is off.
+        const int group = nrKind(follow ? r.vfo[a.diversity ? 0 : i].mode : own);
+        const size_t index = size_t(group < 0 ? m_nrKind : group);
+        const Processing &p = m_processing[index];
+        const int level = p.wnb ? p.wnbLevel : -1;
+        if (m_wnbLevels[i] != level) {
+            m_wnbLevels[i] = level;
+            QMetaObject::invokeMethod(m_conditioner, [c = m_conditioner, i, level] {
+                c->configureChannel(i, level >= 0, float(std::max(0, level)) / 100);
+            });
+        }
         if (!listeningTo(i)) continue;
         auto &rx = a.rx[size_t(i)];
+        rx.blanker = p.nb;
+        rx.blankerLevel = float(p.nbLevel) / 100;
+        rx.tones = {m_notches, p.notch, p.peak};
+        m_dsp->apply(p.advanced, rx, index == size_t(m_nrKind));
         const Tuning t = rx.tuning = tuningOf(i);
         rx.on = true;
-        const int kind = nrKind(t.mode);
-        const NrChoice &nr = m_nrFor[size_t(kind < 0 ? m_nrKind : kind)];
+        const NrChoice &nr = m_nrFor[index];
         rx.nr = NrMethod(nr.method);
         rx.strength = float(rx.nr == NrMethod::DeepFilter ? nr.limitDb : nr.strength) / 100;
         rx.postFilterBeta = float(nr.beta);
-        const Sound &sound = m_soundFor[size_t(kind < 0 ? m_nrKind : kind)];
+        const Sound &sound = m_soundFor[index];
         rx.eq = sound.eq;
         rx.squelch = sound.squelch;
         rx.squelchDb = float(sound.squelchDb);
-        voice |= t.mode == 1 || t.mode == 2 || t.mode == 5;
-        cw |= t.mode == 3 || t.mode == 7;
+        if (index == size_t(m_nrKind)) {
+            voice |= t.mode == 1 || t.mode == 2 || t.mode == 5;
+            cw |= t.mode == 3 || t.mode == 7;
+        }
         if (!follow) m_pan[i]->setListening(t.tuneHz, std::pair{t.lowHz, t.highHz});
     }
+    if (m_wnbLevels[0] < 0 && m_wnbLevels[1] < 0) m_pulseLabel->clear();
     m_autoNotch->setEnabled(voice);
     m_peak->setEnabled(cw);
     showDecoded();
@@ -2376,8 +2508,6 @@ void MainWindow::loadSettings()
     m_snap->setChecked(s.value("snap", true).toBool());
     m_showControls[0] = s.value("showControls", true).toBool();
     m_showControls[1] = s.value("showControlsFullScreen", false).toBool();
-    m_wnb->setChecked(s.value("widebandBlanker", false).toBool());
-    m_wnbLevel->setValue(s.value("widebandBlankerLevel", 50).toInt());
     // Signals would apply half-loaded settings.
     for (QObject *o : std::initializer_list<QObject *>{m_listen, m_sync, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel, m_autoNotch, m_peak})
         o->blockSignals(true);
@@ -2406,7 +2536,6 @@ void MainWindow::loadSettings()
         nr.beta = std::clamp(s.value(key + "DfnrBeta", 0).toDouble(), 0., .30);
     }
     m_nrKind = std::max(0, nrKind(m_mode->currentData().toInt()));
-    showReduction();
     for (size_t i = 0; i < m_soundFor.size(); ++i) {
         const QString key = QStringLiteral("sound/%1").arg(kNrKinds[i]);
         Sound &v = m_soundFor[i];
@@ -2414,21 +2543,23 @@ void MainWindow::loadSettings()
         v.squelch = s.value(key + "Squelch", false).toBool();
         v.squelchDb = std::clamp(s.value(key + "SquelchDb", 6).toInt(), 1, 30);
         const QStringList bands = s.value(key + "Bands").toStringList();        // type:Hz:dB:Q
-        for (qsizetype b = 0; b < bands.size() && b < qsizetype(v.eq.bands.size()); ++b) {
-            const QStringList f = bands[b].split(':');
-            if (f.size() != 4) continue;
-            v.eq.bands[size_t(b)] = {std::clamp(f[0].toInt(), 0, int(EqBand::HighCut)), std::clamp(f[1].toDouble(), EqSettings::kMinHz, EqSettings::kMaxHz),
-                                     std::clamp(f[2].toDouble(), -EqSettings::kMaxGain, EqSettings::kMaxGain),
-                                     std::clamp(f[3].toDouble(), EqSettings::kMinQ, EqSettings::kMaxQ)};
-        }
+        readBands(v.eq, bands);
     }
     showSound();
     // 0.2 had less headroom: carry its setting over at the same loudness.
     m_volume->setValue(s.value("volumeLevel", qRound(s.value("volume", 40).toInt() * .632)).toInt());
-    m_nb->setChecked(s.value("blanker", false).toBool());
-    m_autoNotch->setChecked(s.value("autoNotch", false).toBool());
-    m_peak->setChecked(s.value("cwPeak", false).toBool());
-    m_nbLevel->setValue(s.value("blankerLevel", 50).toInt());
+    // Seed every group from the shared settings used through 0.25.
+    const Processing legacy{s.value("blanker").toBool(), s.value("widebandBlanker").toBool(),
+                            s.value("autoNotch").toBool(), s.value("cwPeak").toBool(),
+                            std::clamp(s.value("blankerLevel", 50).toInt(), 0, 100),
+                            std::clamp(s.value("widebandBlankerLevel", 50).toInt(), 0, 100), m_dsp->values()};
+    for (size_t i = 0; i < m_processing.size(); ++i) {
+        m_processing[i] = legacy;
+        const QString key = QStringLiteral("processing/%1").arg(kNrKinds[i]);
+        if (s.contains(key)) m_processing[i].read(s.value(key).toMap(), *m_dsp);
+        m_dspProfiles[i] = s.value(QStringLiteral("dspProfiles/%1").arg(kNrKinds[i])).toMap();
+    }
+    showReduction();
     m_listen->setCurrentIndex(std::max(0, m_listen->findData(s.value("listen", -1))));
     for (QObject *o : std::initializer_list<QObject *>{m_listen, m_sync, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel, m_autoNotch, m_peak})
         o->blockSignals(false);
@@ -2507,6 +2638,7 @@ void MainWindow::saveSettings()
     rememberReduction();
     for (size_t i = 0; i < m_nrFor.size(); ++i) {
         const QString key = QStringLiteral("nr/%1").arg(kNrKinds[i]);
+        s.setValue(QStringLiteral("processing/%1").arg(kNrKinds[i]), m_processing[i].toMap());
         s.setValue(key + "Method", m_nrFor[i].method);
         s.setValue(key + "Strength", m_nrFor[i].strength);
         s.setValue(key + "DfnrLimitDb", m_nrFor[i].limitDb);
@@ -2518,9 +2650,7 @@ void MainWindow::saveSettings()
         s.setValue(key + "Eq", v.eq.on);
         s.setValue(key + "Squelch", v.squelch);
         s.setValue(key + "SquelchDb", v.squelchDb);
-        QStringList bands;
-        for (const EqBand &b : v.eq.bands) bands << QStringLiteral("%1:%2:%3:%4").arg(b.type).arg(b.hz).arg(b.gainDb).arg(b.q);
-        s.setValue(key + "Bands", bands);
+        s.setValue(key + "Bands", savedBands(v.eq));
     }
     s.setValue("equalizer", m_eqButton->isChecked());
     s.setValue("volumeLevel", m_volume->value());
@@ -2758,13 +2888,6 @@ void MainWindow::applyDisplay()
     for (auto *p : m_pan) p->setDisplay(d);
 }
 
-void MainWindow::applyConditioning()
-{
-    m_wnbLevel->setEnabled(m_wnb->isChecked());
-    if (!m_wnb->isChecked()) m_pulseLabel->clear();
-    QMetaObject::invokeMethod(m_conditioner, [c = m_conditioner, on = m_wnb->isChecked(),
-                                              v = float(m_wnbLevel->value()) / 100] { c->configure(on, v); });
-}
 
 void MainWindow::applyAnalysis()
 {

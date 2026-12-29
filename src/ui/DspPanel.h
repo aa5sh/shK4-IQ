@@ -1,28 +1,38 @@
 #pragma once
+#include "audio/AudioEngine.h"
 #include <QDialog>
+#include <QVariantMap>
 #include <vector>
 
 class QCheckBox;
 class QSettings;
 class QSpinBox;
-struct AudioSettings;
+class QComboBox;
+class QGroupBox;
 
-// Fine adjustments shared by both local receivers, independent of radio CAT.
+// Fine adjustments for the selected mode group, independent of radio CAT.
 class DspPanel : public QDialog {
     Q_OBJECT
 public:
     explicit DspPanel(QWidget *parent);
     void present() { show(); raise(); activateWindow(); }
-    void apply(AudioSettings &audio) const;
+    QVariantMap values() const;
+    void setValues(const QVariantMap &values);
+    void apply(const QVariantMap &values, AudioSettings::Receiver &rx, bool selected) const;
+    void setProfiles(const QString &group, const QStringList &names, const QString &selected = {});
     void load(const QSettings &settings);
     void save(QSettings &settings) const;
 signals:
     void changed();
+    void saveProfile(const QString &name);
+    void loadProfile(const QString &name);
+    void deleteProfile(const QString &name);
 protected:
     void hideEvent(QHideEvent *event) override;
 private:
+    QGroupBox *m_profiles;
+    QComboBox *m_names;
     QCheckBox *m_compare;
-    QSpinBox *m_hang, *m_release, *m_tail, *m_width, *m_prominence, *m_peak, *m_search, *m_background;
     struct Field { QSpinBox *box; int initial; };
     std::vector<Field> m_fields;
 };

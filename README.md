@@ -243,9 +243,19 @@ corresponding slot for the current mode.
 
 ### Advanced DSP
 
-Open **DSP…** on the audio strip or **Display → Advanced DSP…**. Changes apply immediately to local audio on
-both receivers and are saved between sessions. The radio's own settings stay unchanged. Switch **NB**, **Notch**
-and **Peak** on or off using the audio strip.
+Open **DSP…** on the audio strip or **Display → Advanced DSP…**. The app remembers your last adjustments
+separately for voice (USB/LSB), CW/CW-R, DATA/DATA-R and AM/FM. In **Sync K4**, changing mode on the radio
+recalls that group's settings. MAIN and SUB use their own mode groups. Receivers in the same group share
+adjustments, and diversity uses MAIN's group for both antennas.
+
+Use **Save as…** to name the current setup, for example *Weak DX* or *CW Contest*. Select a name and click
+**Load** to recall it. Edits take effect immediately and leave the saved copy intact. Save under the same name
+to replace it. **Delete** removes the saved copy and keeps your current adjustments.
+
+A profile includes NR and its strength, DFNR limit and beta, NB and WNB switches and levels, Auto Notch,
+CW Peak, equalizer bands and switch, squelch and the eight controls below. Set the switches on the audio strip.
+Loading a profile leaves tuning, receive filter presets, manual notches, volume and K4 settings alone.
+On upgrade, each group starts with your previous shared blanker, notch, peak and advanced settings.
 
 | Control | Default | What to try |
 | --- | --- | --- |

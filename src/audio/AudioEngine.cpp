@@ -63,7 +63,6 @@ void AudioEngine::configure(const AudioSettings &s)
     if (reopen || switched) stop();
     m_statusCountdown = 0;
     for (int i = 0; i < 2; ++i) {
-        m_chain[i].setDynamics(s.dynamics);
         const auto &r = s.rx[size_t(i)];
         const bool cw = r.tuning.mode == 3 || r.tuning.mode == 7;
         const bool data = r.tuning.mode == 6 || r.tuning.mode == 9;
@@ -71,15 +70,17 @@ void AudioEngine::configure(const AudioSettings &s)
         m_chain[i].setNoiseReduction(!r.on || m_bypassed[i] ? NrMethod::Off : r.nr, r.strength, cw, r.postFilterBeta);
         if (!r.on) continue;
         m_chain[i].setTuning(r.tuning);
-        m_chain[i].setTones(s.tones);
-        m_chain[i].setNoiseBlanker(s.blanker, s.blankerLevel);
+        m_chain[i].setDynamics(r.dynamics);
+        m_chain[i].setTones(r.tones);
+        m_chain[i].setNoiseBlanker(r.blanker, r.blankerLevel);
         m_chain[i].setEqualizer(r.eq);
         m_chain[i].setSquelch(r.squelch, r.squelchDb);
     }
     if (!s.diversity) return;
     const Tuning &t = s.rx[0].tuning;
     m_chain[1].setTuning(t);
-    m_chain[1].setNoiseBlanker(s.blanker, s.blankerLevel);
+    m_chain[1].setDynamics(s.rx[0].dynamics);
+    m_chain[1].setNoiseBlanker(s.rx[0].blanker, s.rx[0].blankerLevel);
     const bool nulling = m_diversity.nulling();
     m_diversity.setChannel(t.tuneHz, t.lowHz, t.highHz);
     if (null) m_diversity.setNull(true);
@@ -234,7 +235,7 @@ void AudioEngine::showStatus()
     for (int i = 0; i < 2; ++i)
         if (m_settings.rx[i].on && m_chain[i].reductionFailed())
             text += tr("    %1 NR failed to load. Select again to retry.").arg(names[i]);
-    if (m_settings.blanker && !m_outside[one])
+    if ((m_settings.rx[one].blanker || (both && m_settings.rx[1].blanker)) && !m_outside[one])
         text += tr("    NB muting %1%").arg(100 * double(std::max(m_settings.rx[0].on ? m_chain[0].blanked() : 0,
                                                                   m_settings.rx[1].on ? m_chain[1].blanked() : 0)), 0, 'f', 1);
     setStatus(text);

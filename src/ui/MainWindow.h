@@ -124,7 +124,7 @@ private:
     void applyDisplay();
     void keepInBand(int channel);
     void applyAnalysis();
-    void applyConditioning();
+    std::array<int, 2> m_wnbLevels{-2, -2};
     void refreshPanels();
     bool followsRadio() const;
     void fillWidths();
@@ -183,6 +183,18 @@ private:
         int method = 0, strength = 25, limitDb = 40;
         double beta = 0;
     };
+    struct Processing {
+        bool nb = false, wnb = false, notch = false, peak = false;
+        int nbLevel = 50, wnbLevel = 50;
+        QVariantMap advanced;
+        QVariantMap toMap() const;
+        void read(const QVariantMap &map, DspPanel &panel);
+    };
+    std::array<Processing, 4> m_processing;
+    std::array<QVariantMap, 4> m_dspProfiles;
+    void saveDspProfile(const QString &selected);
+    void deleteDspProfile(const QString &name);
+    void loadDspProfile(const QString &name);
     void rememberReduction();
     void showReduction();
     std::array<NrChoice, 4> m_nrFor;

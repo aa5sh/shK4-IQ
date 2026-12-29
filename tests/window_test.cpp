@@ -132,6 +132,75 @@ private slots:
         }
     }
 
+    void dspProfiles()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("profiles.ini");
+        {
+            QSettings s(path, QSettings::IniFormat);
+            s.setValue("followRadio", false);
+            s.setValue("dsp/releaseMs", 650);
+        }
+        for (bool first : {true, false}) {
+            MainWindow w(path);
+            w.show();
+            auto *panel = w.findChild<DspPanel *>();
+            panel->present();
+            auto *release = panel->findChild<QSpinBox *>("releaseMs");
+            auto *mode = w.findChild<QComboBox *>("receiveMode");
+            auto *nr = w.findChild<QComboBox *>("noiseReduction");
+            auto *names = panel->findChild<QComboBox *>("dspProfiles");
+            auto *load = panel->findChild<QPushButton *>("dspLoad");
+            auto *save = panel->findChild<QPushButton *>("dspSave");
+            auto *remove = panel->findChild<QPushButton *>("dspDelete");
+            QVERIFY(release && mode && nr && names && load && save && remove);
+            const auto toggles = {button(w, "NB"), button(w, "WNB"), button(w, "EQ"), button(w, "SQL")};
+            for (auto *b : toggles) QVERIFY(b);
+            if (first) {
+                QVERIFY(!load->isEnabled() && !remove->isEnabled());
+                QCOMPARE(release->value(), 650);
+                release->setValue(150);
+                nr->setCurrentIndex(1);
+                for (auto *b : toggles) b->setChecked(true);
+                panel->findChild<QCheckBox *>("dspCompare")->click();
+                QTimer::singleShot(0, [] {
+                    auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+                    QVERIFY(dialog);
+                    dialog->setTextValue("  DX / quiet  ");
+                    dialog->accept();
+                });
+                save->click();
+                release->setValue(300);
+                nr->setCurrentIndex(0);
+                for (auto *b : toggles) b->setChecked(false);
+            }
+            QCOMPARE(names->currentText(), QString("DX / quiet"));
+            mode->setCurrentIndex(mode->findData(3));
+            QCOMPARE(names->count(), 0);
+            QCOMPARE(release->value(), first ? 650 : 850);
+            release->setValue(850);
+            mode->setCurrentIndex(mode->findData(1));
+            QCOMPARE(release->value(), 300);
+            QCOMPARE(nr->currentIndex(), 0);
+            for (auto *b : toggles) QVERIFY(!b->isChecked());
+            if (!first) {
+                load->click();
+                QCOMPARE(release->value(), 150);
+                QCOMPARE(nr->currentIndex(), 1);
+                for (auto *b : toggles) QVERIFY(b->isChecked());
+                QTimer::singleShot(0, [] {
+                    auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    QVERIFY(box);
+                    box->button(QMessageBox::Yes)->click();
+                });
+                remove->click();
+                QCOMPARE(names->count(), 0);
+                QCOMPARE(release->value(), 150);
+            }
+            w.close();
+        }
+    }
+
     void advancedDsp()
     {
         QTemporaryDir dir;
@@ -160,15 +229,18 @@ private slots:
                 range->setValue(75);
                 QCOMPARE(updates.size(), 2);
                 compare->click();
-                AudioSettings defaults;
-                panel->apply(defaults);
+                AudioSettings::Receiver defaults;
+                panel->apply(panel->values(), defaults, true);
                 QCOMPARE(defaults.dynamics.releaseMs, 500);
                 QCOMPARE(defaults.tones.searchHz, 250);
+                AudioSettings::Receiver other;
+                panel->apply(panel->values(), other, false);
+                QCOMPARE(other.dynamics.releaseMs, 150);
                 QVERIFY(!range->isEnabled());
                 panel->close();
                 QVERIFY(!compare->isChecked() && range->isEnabled());
-                AudioSettings custom;
-                panel->apply(custom);
+                AudioSettings::Receiver custom;
+                panel->apply(panel->values(), custom, true);
                 QCOMPARE(custom.dynamics.releaseMs, 150);
                 QCOMPARE(custom.tones.searchHz, 75);
             } else {
@@ -744,12 +816,19 @@ private slots:
                 emit graph->changed(voice);
             }
 
+            auto *release = w.findChild<DspPanel *>()->findChild<QSpinBox *>("releaseMs");
+            release->setValue(350);
+            button(w, "NB")->setChecked(true);
             // CW has its own, flat and without squelch so far.
             QVERIFY(cat->setMode(0, 3));
             QTRY_COMPARE(kind->text(), "for CW");
+            QCOMPARE(release->value(), 500);
+            QVERIFY(!button(w, "NB")->isChecked());
             QVERIFY(!button(w, "EQ")->isChecked() && !button(w, "SQL")->isChecked() && panel->settings() == EqSettings());
             QVERIFY(cat->setMode(0, 2));
             QTRY_COMPARE(kind->text(), "for voice");
+            QCOMPARE(release->value(), 350);
+            QVERIFY(button(w, "NB")->isChecked());
             QCOMPARE(panel->settings().bands[1].hz, voice.bands[1].hz);
             QVERIFY(button(w, "SQL")->isChecked());
             QTest::mouseDClick(graph, Qt::LeftButton, {}, graph->handleAt(1).toPoint());

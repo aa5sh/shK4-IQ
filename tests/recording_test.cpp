@@ -63,6 +63,27 @@ class RecordingTest : public QObject {
         return l;
     }
 private slots:
+    void independentBlankers()
+    {
+        IqConditioner conditioner;
+        QList<int> channels;
+        connect(&conditioner, &IqConditioner::frameReady, this,
+                [&](const IqFramePtr &f) { channels << f->channel; });
+        conditioner.configure(true, .5f);
+        for (int channel : {0, 1}) {
+            auto shortFrame = std::make_shared<IqFrame>(*frame(channel, 0));
+            shortFrame->samples.resize(64); // less than one WNB window
+            conditioner.process(shortFrame);
+        }
+        QVERIFY(channels.isEmpty());
+        conditioner.configureChannel(1, false, .5f);
+        QCOMPARE(channels, QList<int>{1});
+        conditioner.process(frame(1, .02));
+        QCOMPARE(channels, (QList<int>{1, 1}));
+        conditioner.drain();
+        QCOMPARE(channels, (QList<int>{1, 1, 0}));
+    }
+
     void slowDiskFinalizesOnlyAcceptedData()
     {
         // Withhold event processing to simulate a stalled disk without timing assumptions.
