@@ -43,6 +43,22 @@ DspPanel::DspPanel(QWidget *parent) : QDialog(parent)
         load->setEnabled(index >= 0);
         remove->setEnabled(index >= 0);
     });
+    auto *comparison = new QHBoxLayout;
+    layout->addLayout(comparison, 1, 0, 1, 2);
+    m_side = new QLabel;
+    m_side->setObjectName("dspSide");
+    comparison->addWidget(m_side, 1);
+    m_switch = new QPushButton;
+    m_switch->setObjectName("dspSwitch");
+    m_switch->setAutoDefault(false);
+    comparison->addWidget(m_switch);
+    connect(m_switch, &QPushButton::clicked, this, &DspPanel::switchSide);
+    m_keep = new QPushButton;
+    m_keep->setObjectName("dspKeep");
+    m_keep->setAutoDefault(false);
+    m_keep->setToolTip(tr("Finish the comparison and discard the other temporary setup. Saved profiles stay unchanged."));
+    comparison->addWidget(m_keep);
+    connect(m_keep, &QPushButton::clicked, this, &DspPanel::keepSide);
     const auto section = [&](int row, int col, const QString &title) {
         auto *group = new QGroupBox(title);
         layout->addWidget(group, row, col);
@@ -67,21 +83,21 @@ DspPanel::DspPanel(QWidget *parent) : QDialog(parent)
     };
     const AudioDynamics d;
     const ToneSettings t;
-    auto *agc = section(1, 0, tr("Audio AGC"));
+    auto *agc = section(2, 0, tr("Audio AGC"));
     field(agc, "hangMs", tr("Hang"), tr(" ms"), 0, 1000, 25, d.hangMs,
                    tr("How long gain stays down after a strong signal. Shorten to hear a weak station sooner."));
     field(agc, "releaseMs", tr("Release"), tr(" ms"), 50, 3000, 50, d.releaseMs,
                       tr("How gradually gain recovers after the hang. Increase to smooth out pumping."));
-    auto *nb = section(1, 1, tr("Impulse blanker · NB"));
+    auto *nb = section(2, 1, tr("Impulse blanker · NB"));
     field(nb, "blankerTailUs", tr("Tail"), tr(" µs"), 10, 500, 10, d.blankerTailUs,
                    tr("Mute this long after a pulse. Use the shortest time that removes the click."));
     nb->addRow(new QLabel(tr("WNB works independently.")));
-    auto *notch = section(2, 0, tr("Auto Notch · SSB / AM"));
+    auto *notch = section(3, 0, tr("Auto Notch · SSB / AM"));
     field(notch, "notchWidthHz", tr("Width"), tr(" Hz"), 10, 100, 5, t.notchWidthHz,
                     tr("Width of each notch stage. Wider cuts drifting whistles but removes more nearby audio."));
     field(notch, "prominenceDb", tr("Threshold"), tr(" dB"), 4, 30, 1, t.prominenceDb,
                          tr("How far a steady tone must stand above its neighbors. Raise to reject fewer signals."));
-    auto *cw = section(2, 1, tr("CW Peak"));
+    auto *cw = section(3, 1, tr("CW Peak"));
     field(cw, "peakWidthHz", tr("Width"), tr(" Hz"), 40, 400, 10, t.peakWidthHz,
                    tr("Width of each peak stage. Narrow for more selectivity, widen to reduce ringing."));
     field(cw, "searchHz", tr("Track ±"), tr(" Hz"), 25, 500, 25, t.searchHz,
@@ -91,7 +107,7 @@ DspPanel::DspPanel(QWidget *parent) : QDialog(parent)
     m_compare = new QCheckBox(tr("Listen with defaults"));
     m_compare->setObjectName("dspCompare");
     m_compare->setToolTip(tr("Temporarily use the original values. Close the panel or uncheck to hear your settings."));
-    layout->addWidget(m_compare, 3, 0);
+    layout->addWidget(m_compare, 4, 0);
     connect(m_compare, &QCheckBox::toggled, this, [this](bool on) {
         for (auto &f : m_fields) f.box->setEnabled(!on);
         emit changed();
@@ -109,7 +125,17 @@ DspPanel::DspPanel(QWidget *parent) : QDialog(parent)
         else emit changed();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
-    layout->addWidget(buttons, 3, 1);
+    layout->addWidget(buttons, 4, 1);
+}
+
+void DspPanel::showComparison(bool active, bool sideB)
+{
+    m_side->setText(!active ? tr("Compare two DSP setups") : sideB ? tr("Editing DSP B") : tr("Editing DSP A"));
+    m_switch->setText(!active ? tr("Start A/B") : sideB ? tr("Switch to A") : tr("Switch to B"));
+    m_switch->setToolTip(active ? tr("Keep edits on this side and listen to the other setup.")
+                                : tr("Keep current settings as A. Edit a copy on B or load a profile into it."));
+    m_keep->setText(sideB ? tr("Keep B") : tr("Keep A"));
+    m_keep->setVisible(active);
 }
 
 void DspPanel::hideEvent(QHideEvent *event)

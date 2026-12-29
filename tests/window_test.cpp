@@ -184,7 +184,15 @@ private slots:
             QCOMPARE(nr->currentIndex(), 0);
             for (auto *b : toggles) QVERIFY(!b->isChecked());
             if (!first) {
+                auto *swap = panel->findChild<QPushButton *>("dspSwitch");
+                QVERIFY(swap);
+                swap->click();
                 load->click();
+                swap->click();
+                QCOMPARE(release->value(), 300);
+                QCOMPARE(nr->currentIndex(), 0);
+                for (auto *b : toggles) QVERIFY(!b->isChecked());
+                swap->click();
                 QCOMPARE(release->value(), 150);
                 QCOMPARE(nr->currentIndex(), 1);
                 for (auto *b : toggles) QVERIFY(b->isChecked());
@@ -196,6 +204,67 @@ private slots:
                 remove->click();
                 QCOMPARE(names->count(), 0);
                 QCOMPARE(release->value(), 150);
+            }
+            w.close();
+        }
+    }
+
+    void dspComparison()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("comparison.ini");
+        QSettings(path, QSettings::IniFormat).setValue("followRadio", false);
+        for (bool first : {true, false}) {
+            MainWindow w(path);
+            w.show();
+            auto *panel = w.findChild<DspPanel *>();
+            auto *open = w.findChild<QPushButton *>("openDsp");
+            auto *mode = w.findChild<QComboBox *>("receiveMode");
+            auto *swap = panel->findChild<QPushButton *>("dspSwitch");
+            auto *keep = panel->findChild<QPushButton *>("dspKeep");
+            auto *release = panel->findChild<QSpinBox *>("releaseMs");
+            auto *defaults = panel->findChild<QCheckBox *>("dspCompare");
+            QVERIFY(open && mode && swap && keep && release && defaults);
+            open->click();
+            QVERIFY(keep->isHidden());
+            QCOMPARE(release->value(), first ? 500 : 375);
+            if (first) {
+                release->setValue(250);
+                swap->click();
+                QCOMPARE(release->value(), 250);
+                QCOMPARE(open->text(), QString("DSP B…"));
+                QVERIFY(keep->isVisible());
+                release->setValue(750);
+                if (qEnvironmentVariableIsSet("GRAB_AB")) QVERIFY(panel->grab().save(qEnvironmentVariable("GRAB_AB")));
+                panel->close();
+                mode->setCurrentIndex(mode->findData(3));
+                open->click();
+                QVERIFY(keep->isHidden());
+                swap->click();
+                release->setValue(900);
+                mode->setCurrentIndex(mode->findData(2));
+                QCOMPARE(release->value(), 750);
+                defaults->click();
+                swap->click();
+                QVERIFY(!defaults->isChecked());
+                QCOMPARE(release->value(), 250);
+                QCOMPARE(open->text(), QString("DSP A…"));
+                release->setValue(350);
+                swap->click();
+                QCOMPARE(release->value(), 750);
+                swap->click();
+                QCOMPARE(release->value(), 350);
+                keep->click();
+                QVERIFY(keep->isHidden());
+                QCOMPARE(release->value(), 350);
+                mode->setCurrentIndex(mode->findData(3));
+                QCOMPARE(release->value(), 900);
+                keep->click();
+                QCOMPARE(release->value(), 900);
+                mode->setCurrentIndex(mode->findData(2));
+                swap->click();
+                QCOMPARE(release->value(), 350);
+                release->setValue(375); // only the active side survives restart
             }
             w.close();
         }

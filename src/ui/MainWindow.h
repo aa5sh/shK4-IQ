@@ -28,6 +28,7 @@
 #include <QSettings>
 #include <QThread>
 #include <array>
+#include <optional>
 #include "ui/DecodedLine.h"
 
 class QButtonGroup;
@@ -202,6 +203,17 @@ private:
     // The equalizer and squelch, likewise.
     struct Sound { EqSettings eq; bool squelch = false; int squelchDb = 6; };
     std::array<Sound, 4> m_soundFor;
+    // The active side lives in the usual mode settings. Only the alternate is temporary.
+    struct DspAlternate {
+        Processing processing;
+        NrChoice nr;
+        Sound sound;
+        bool editingB = true;
+    };
+    std::array<std::optional<DspAlternate>, 4> m_alternate;
+    void switchDspSide();
+    void showDspComparison();
+    QPushButton *m_openDsp;
     DspPanel *m_dsp;
     EqualizerPanel *m_equalizer;
     QPushButton *m_eq, *m_eqButton, *m_squelch;

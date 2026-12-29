@@ -218,6 +218,11 @@ MainWindow::MainWindow(const QString &settingsFile)
     }
     column->addWidget(m_alertBar);
     m_dsp = new DspPanel(this);
+    connect(m_dsp, &DspPanel::switchSide, this, &MainWindow::switchDspSide);
+    connect(m_dsp, &DspPanel::keepSide, this, [this] {
+        m_alternate[size_t(m_nrKind)].reset();
+        showDspComparison();
+    });
     connect(m_dsp, &DspPanel::saveProfile, this, &MainWindow::saveDspProfile);
     connect(m_dsp, &DspPanel::deleteProfile, this, &MainWindow::deleteDspProfile);
     connect(m_dsp, &DspPanel::loadProfile, this, &MainWindow::loadDspProfile);
@@ -1067,11 +1072,11 @@ QWidget *MainWindow::buildAudioStrip()
                            "Or drag the top of the filter on the spectrum."));
     l->add(FlowLayout::group({m_listen, m_null, m_volume, m_mute, m_recordAudio}, 8));
     l->add(FlowLayout::group({m_nb, m_nbLevel, m_wnb, m_wnbLevel}, 8));
-    auto *dsp = new QPushButton(tr("DSP…"));
-    dsp->setObjectName("openDsp");
-    dsp->setToolTip(tr("Advanced DSP settings for local audio"));
-    connect(dsp, &QPushButton::clicked, m_dsp, &DspPanel::present);
-    l->add(FlowLayout::group({m_autoNotch, m_peak, dsp}, 8));
+    m_openDsp = new QPushButton(tr("DSP…"));
+    m_openDsp->setObjectName("openDsp");
+    m_openDsp->setToolTip(tr("Advanced DSP settings and A/B comparison for local audio"));
+    connect(m_openDsp, &QPushButton::clicked, m_dsp, &DspPanel::present);
+    l->add(FlowLayout::group({m_autoNotch, m_peak, m_openDsp}, 8));
     l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength, m_dfLimit, m_dfBeta}, 8));
     l->add(FlowLayout::group({m_eq, m_eqButton, m_squelch, m_squelchLevel}, 8));
     l->add(FlowLayout::group({m_mode, m_width, m_shift, buildFilterButton(), m_sync}, 8), true);
@@ -2191,6 +2196,32 @@ void MainWindow::Processing::read(const QVariantMap &map, DspPanel &panel)
     advanced = panel.values(); // validated against the editor ranges
 }
 
+void MainWindow::switchDspSide()
+{
+    rememberReduction();
+    const size_t i = size_t(m_nrKind);
+    auto &other = m_alternate[i];
+    if (!other) {
+        other = DspAlternate{m_processing[i], m_nrFor[i], m_soundFor[i]};
+    } else {
+        std::swap(other->processing, m_processing[i]);
+        std::swap(other->nr, m_nrFor[i]);
+        std::swap(other->sound, m_soundFor[i]);
+        other->editingB = !other->editingB;
+    }
+    showReduction();
+    showSound();
+    applyAudio();
+}
+
+void MainWindow::showDspComparison()
+{
+    const auto &other = m_alternate[size_t(m_nrKind)];
+    const bool sideB = other && other->editingB;
+    m_dsp->showComparison(other.has_value(), sideB);
+    m_openDsp->setText(!other ? tr("DSP…") : sideB ? tr("DSP B…") : tr("DSP A…"));
+}
+
 void MainWindow::saveDspProfile(const QString &selected)
 {
     // The K4 can change mode while the name or overwrite dialog is open.
@@ -2274,7 +2305,7 @@ void MainWindow::showReduction()
     m_nbLevel->setValue(p.nbLevel);
     m_wnbLevel->setValue(p.wnbLevel);
     m_dsp->setValues(p.advanced);
-    m_dsp->setProfiles(kindName(m_nrKind), m_dspProfiles[size_t(m_nrKind)].keys());
+    showDspComparison();
     const auto &nr = m_nrFor[size_t(m_nrKind)];
     const QSignalBlocker a(m_nr), b(m_strength), c(m_dfLimit), d(m_dfBeta);
     m_nr->setCurrentIndex(std::max(0, m_nr->findData(nr.method)));
@@ -2289,6 +2320,7 @@ void MainWindow::switchNoiseReduction()
     const int kind = nrKind(followsRadio() ? radio().vfo[playbackVfo()].mode : m_mode->currentData().toInt());
     if (kind < 0 || kind == m_nrKind) return;
     m_nrKind = kind;
+    m_dsp->setProfiles(kindName(kind), m_dspProfiles[size_t(kind)].keys());
     showReduction();
     showSound();
 }
@@ -2559,6 +2591,7 @@ void MainWindow::loadSettings()
         if (s.contains(key)) m_processing[i].read(s.value(key).toMap(), *m_dsp);
         m_dspProfiles[i] = s.value(QStringLiteral("dspProfiles/%1").arg(kNrKinds[i])).toMap();
     }
+    m_dsp->setProfiles(kindName(m_nrKind), m_dspProfiles[size_t(m_nrKind)].keys());
     showReduction();
     m_listen->setCurrentIndex(std::max(0, m_listen->findData(s.value("listen", -1))));
     for (QObject *o : std::initializer_list<QObject *>{m_listen, m_sync, m_mode, m_width, m_nr, m_strength, m_volume, m_nb, m_nbLevel, m_autoNotch, m_peak})

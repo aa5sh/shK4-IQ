@@ -257,6 +257,18 @@ CW Peak, equalizer bands and switch, squelch and the eight controls below. Set t
 Loading a profile leaves tuning, receive filter presets, manual notches, volume and K4 settings alone.
 On upgrade, each group starts with your previous shared blanker, notch, peak and advanced settings.
 
+#### Compare two DSP setups
+
+1. Click **Start A/B** to keep your current settings on A and start editing a copy on B.
+2. Adjust B on the audio strip or in the DSP panel, or load a saved profile. For example, try two NR methods
+   on the same weak station. **Switch to A** and **Switch to B** let you listen back and forth, retaining
+   edits on each side. The audio strip shows the active side.
+3. Choose **Keep A** or **Keep B** to finish and discard the other temporary setup. Use **Save as…** on
+   either side before finishing if you want to keep both as named profiles.
+
+Each mode group has its own comparison. Closing the panel or changing modes keeps both sides available.
+Restarting the app retains only the active settings for each group. DSP comparison leaves the K4's VFOs alone.
+
 | Control | Default | What to try |
 | --- | --- | --- |
 | Audio AGC hang / release | 250 / 500 ms | Shorten hang to hear a weak reply sooner. Lengthen release if the noise pumps between words. |
