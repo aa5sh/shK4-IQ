@@ -128,6 +128,13 @@ private:
     void refreshPanels();
     bool followsRadio() const;
     void fillWidths();
+    void selectWidth(int hz);
+    int defaultWidth(int mode) const;
+    QPushButton *buildFilterButton();
+    void editFilters();
+    void recallFilter(int slot);
+    QList<QAction *> m_filterActions;
+    int m_localPitch = 0;       // zero uses the normal local passband
     void fillDevices();
     void listenAt(int channel, qint64 hz);
     void applyAudio();

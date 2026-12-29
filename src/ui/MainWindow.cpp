@@ -1049,8 +1049,11 @@ QWidget *MainWindow::buildAudioStrip()
     for (int mode : kModes) m_mode->addItem(RadioState::modeName(mode), mode);
     m_mode->setToolTip(tr("Mode"));
     m_width = new Menu;
+    m_mode->setObjectName("receiveMode");
+    m_width->setObjectName("receiveWidth");
     m_width->setToolTip(tr("Filter width. Or drag an edge of the filter on the spectrum."));
     m_shift = new QSpinBox;
+    m_shift->setObjectName("receiveShift");
     m_shift->setRange(0, 3000);
     m_shift->setSingleStep(50);
     m_shift->setPrefix(tr("Shift "));
@@ -1066,7 +1069,7 @@ QWidget *MainWindow::buildAudioStrip()
     l->add(FlowLayout::group({m_autoNotch, m_peak, dsp}, 8));
     l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength, m_dfLimit, m_dfBeta}, 8));
     l->add(FlowLayout::group({m_eq, m_eqButton, m_squelch, m_squelchLevel}, 8));
-    l->add(FlowLayout::group({m_mode, m_width, m_shift, m_sync}, 8), true);
+    l->add(FlowLayout::group({m_mode, m_width, m_shift, buildFilterButton(), m_sync}, 8), true);
     connect(m_eq, &QPushButton::toggled, this, [this](bool on) { m_soundFor[size_t(m_nrKind)].eq.on = on; showSound(); applyAudio(); });
     connect(m_eqButton, &QPushButton::toggled, this, [this](bool on) { m_equalizer->setVisible(on); watchLevels(); });
     connect(m_squelch, &QPushButton::toggled, this, [this](bool on) { m_soundFor[size_t(m_nrKind)].squelch = on; showSound(); applyAudio(); });
@@ -1077,14 +1080,24 @@ QWidget *MainWindow::buildAudioStrip()
     });
     connect(m_mode, &QComboBox::currentIndexChanged, this, [this] {
         fillWidths();
+        if (!followsRadio()) m_localPitch = 0;
         if (followsRadio()) changeMode(playbackVfo(), m_mode->currentData().toInt());
         else applyAudio();
     });
     connect(m_width, &QComboBox::currentIndexChanged, this, [this] {
         if (followsRadio()) changeFilter(playbackVfo(), m_width->currentData().toInt(), 0);
-        else applyAudio();
+        else {
+            m_localPitch = 0;
+            applyAudio();
+        }
     });
-    connect(m_shift, &QSpinBox::valueChanged, this, [this](int hz) { changeFilter(playbackVfo(), 0, hz); });
+    connect(m_shift, &QSpinBox::valueChanged, this, [this](int hz) {
+        if (followsRadio()) changeFilter(playbackVfo(), 0, hz);
+        else {
+            m_localPitch = hz;
+            applyAudio();
+        }
+    });
     connect(m_null, &QPushButton::toggled, this, &MainWindow::applyAudio);
     connect(m_dfLimit, &QSpinBox::valueChanged, this, &MainWindow::applyAudio);
     connect(m_dfBeta, &QDoubleSpinBox::valueChanged, this, &MainWindow::applyAudio);
@@ -1094,6 +1107,7 @@ QWidget *MainWindow::buildAudioStrip()
     connect(m_wnb, &QPushButton::toggled, this, &MainWindow::applyConditioning);
     connect(m_wnbLevel, &QSlider::valueChanged, this, &MainWindow::applyConditioning);
     connect(m_sync, &QPushButton::toggled, this, [this](bool on) {
+        m_localPitch = 0;
         // Start from where the radio is, so unticking changes nothing audible.
         const RadioState &r = radio();
         for (int i = 0; i < 2 && !on; ++i)
@@ -1480,7 +1494,7 @@ void MainWindow::closePlayback(bool reconnect)
         const QSignalBlocker a(m_mode), b(m_width);
         m_mode->setCurrentIndex(std::max(0, m_mode->findData(m_liveMode)));
         fillWidths();
-        if (const int k = m_width->findData(m_liveWidth); k >= 0) m_width->setCurrentIndex(k);
+        selectWidth(m_liveWidth.toInt());
     }
     restartSkimmer();
     if (!replayed) {
@@ -1698,11 +1712,17 @@ void MainWindow::showMode()
     m_mode->setCurrentIndex(k);
     fillWidths();
     if (!v.bandwidthHz) return;         // not reported yet
-    int at = m_width->findData(v.bandwidthHz);
+    selectWidth(v.bandwidthHz);
+}
+
+void MainWindow::selectWidth(int hz)
+{
+    const QSignalBlocker quiet(m_width);
+    int at = m_width->findData(hz);
     if (at < 0) {                       // a width of the radio's that the menu lacks
         at = 0;
-        while (at < m_width->count() && m_width->itemData(at).toInt() < v.bandwidthHz) ++at;
-        m_width->insertItem(at, tr("%1 Hz").arg(v.bandwidthHz), v.bandwidthHz);
+        while (at < m_width->count() && m_width->itemData(at).toInt() < hz) ++at;
+        m_width->insertItem(at, tr("%1 Hz").arg(hz), hz);
     }
     m_width->setCurrentIndex(at);
 }
@@ -1768,6 +1788,8 @@ void MainWindow::showConnection()
     m_status->setText(idle ? tr("Not connected") : !up ? tr("Connecting…")
                       : m_cat.isOnline() || !m_useCat->isChecked() ? tr("K4 connected") : tr("K4 connected, no CAT"));
 }
+
+int MainWindow::defaultWidth(int mode) const { return filterWidths(mode).second; }
 
 void MainWindow::fillWidths()
 {
@@ -2182,7 +2204,18 @@ Tuning MainWindow::tuningOf(int i) const
     t.mode = follow ? v.mode : own;
     t.tuneHz = follow ? v.rxHz() : m_listenHz[i];
     if (r.cwPitchHz) t.cwPitchHz = r.cwPitchHz;
-    const auto pass = follow ? r.passband(i) : std::nullopt;
+    auto pass = follow ? r.passband(i) : std::nullopt;
+    if (!follow && m_localPitch) {
+        // Use the same sideband and CW pitch conventions as the K4.
+        RadioState local;
+        local.cwPitchHz = t.cwPitchHz;
+        auto &filter = local.vfo[i];
+        filter.hz = t.tuneHz;
+        filter.mode = own;
+        filter.bandwidthHz = m_width->currentData().toInt();
+        filter.pitchHz = m_localPitch;
+        pass = local.passband(i);
+    }
     if (pass) {
         std::tie(t.lowHz, t.highHz) = *pass;
     } else {
@@ -2222,7 +2255,13 @@ void MainWindow::applyAudio()
         if (d.id() == m_device->currentData().toByteArray()) a.device = d;
 
     const bool follow = followsRadio();
-    m_shift->setVisible(follow);
+    if (follow && !m_playing) m_localPitch = 0;
+    m_shift->setVisible(follow || m_localPitch);
+    if (!follow && m_localPitch) {
+        const QSignalBlocker quiet(m_shift);
+        m_shift->setValue(m_localPitch);
+        m_shift->setEnabled(true);
+    }
     m_sync->setVisible(!m_playing);
     showMode();
     m_nbLevel->setEnabled(a.blanker);
@@ -2346,7 +2385,12 @@ void MainWindow::loadSettings()
     m_mode->setCurrentIndex(std::max(0, m_mode->findData(s.value("mode", 2))));
     fillWidths();
     m_width->blockSignals(true);
-    if (const int k = m_width->findData(s.value("width")); k >= 0) m_width->setCurrentIndex(k);
+    const int savedWidth = s.value("width").toInt();
+    const bool symmetric = m_mode->currentData().toInt() == 4 || m_mode->currentData().toInt() == 5;
+    if (savedWidth >= (symmetric ? 1000 : 50) && savedWidth <= (symmetric ? 15000 : 5000)) {
+        selectWidth(savedWidth);
+        if (!symmetric) m_localPitch = std::clamp(s.value("localFilterPitch").toInt(), 0, 3000);
+    }
     for (size_t i = 0; i < m_nrFor.size(); ++i) {
         // Up to 0.15 there was one for all modes. The methods for voice only start with voice, AM and FM.
         int before = s.value("nrMethod", 0).toInt();
@@ -2459,6 +2503,7 @@ void MainWindow::saveSettings()
     s.setValue("followRadio", m_sync->isChecked());
     s.setValue("mode", m_playing ? m_liveMode : m_mode->currentData());
     s.setValue("width", m_playing ? m_liveWidth : m_width->currentData());
+    s.setValue("localFilterPitch", m_localPitch);
     rememberReduction();
     for (size_t i = 0; i < m_nrFor.size(); ++i) {
         const QString key = QStringLiteral("nr/%1").arg(kNrKinds[i]);

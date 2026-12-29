@@ -54,6 +54,84 @@ class WindowTest : public QObject {
         return nullptr;
     }
 private slots:
+    void receiveFilterPresets()
+    {
+        QTemporaryDir dir;
+        const auto ini = dir.filePath("filters.ini");
+        QSettings(ini, QSettings::IniFormat).setValue("followRadio", false);
+        for (bool first : {true, false}) {
+            MainWindow w(ini);
+            w.show();
+            auto *filters = w.findChild<QPushButton *>("receiveFilters");
+            auto *width = w.findChild<QComboBox *>("receiveWidth");
+            auto *mode = w.findChild<QComboBox *>("receiveMode");
+            auto *slot = w.findChild<QAction *>("receiveFilter1");
+            auto *reset = w.findChild<QAction *>("receiveFilter0");
+            QVERIFY(filters && filters->menu() && width && mode && slot && reset);
+            auto *menu = filters->menu();
+            const auto edit = [&](bool save) {
+                emit menu->aboutToShow();
+                QTimer::singleShot(0, [&] {
+                    auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    QVERIFY(dialog);
+                    QTimer::singleShot(3000, dialog, &QDialog::reject);
+                    auto *name = dialog->findChild<QLineEdit *>("filterName1");
+                    auto *bw = dialog->findChild<QSpinBox *>("filterWidth1");
+                    auto *pitch = dialog->findChild<QSpinBox *>("filterPitch1");
+                    if (!name || !bw || !pitch) {
+                        dialog->reject();
+                        QFAIL("Missing preset fields");
+                    }
+                    if (save && first) {
+                        button(*dialog, "Use current")->click();
+                        QCOMPARE(bw->value(), 2700);
+                        name->setText("Weak DX");
+                        bw->setValue(1823);
+                        pitch->setValue(1250);
+                        if (qEnvironmentVariableIsSet("GRAB_FILTERS"))
+                            dialog->grab().save(qEnvironmentVariable("GRAB_FILTERS"));
+                    } else {
+                        QCOMPARE(name->text(), QString("Weak DX"));
+                        button(*dialog, "Clear")->click();
+                    }
+                    dialog->findChild<QDialogButtonBox *>()->button(save ? QDialogButtonBox::Save : QDialogButtonBox::Cancel)->click();
+                });
+                menu->actions().last()->trigger();
+            };
+            if (first) {
+                edit(true);
+                QCOMPARE(width->currentData().toInt(), 2700);
+                edit(false); // cancelled clear
+            } else {
+                QCOMPARE(width->currentData().toInt(), 1820);
+                reset->trigger();
+                QCOMPARE(width->currentData().toInt(), 2700);
+            }
+            emit menu->aboutToShow();
+            auto *item = menu->actions().at(1);
+            QVERIFY(item->text().contains("Weak DX"));
+            item->trigger();
+            QCOMPARE(width->currentData().toInt(), 1820);
+            auto *shift = w.findChild<QSpinBox *>("receiveShift");
+            QVERIFY(shift && !shift->isHidden());
+            QCOMPARE(shift->value(), 1250);
+            mode->setCurrentText("CW");
+            slot->trigger();
+            QCOMPARE(width->currentData().toInt(), 500);
+            QVERIFY(shift->isHidden());
+            mode->setCurrentText("LSB");
+            slot->trigger();
+            QCOMPARE(width->currentData().toInt(), 1820);
+            if (!first) {
+                edit(true);
+                reset->trigger();
+                slot->trigger();
+                QCOMPARE(width->currentData().toInt(), 2700);
+            }
+            w.close();
+        }
+    }
+
     void advancedDsp()
     {
         QTemporaryDir dir;
@@ -693,6 +771,8 @@ private slots:
         const auto ports = sim.readLine().trimmed().split(' ');
         QCOMPARE(ports.size(), 3);
         QTemporaryDir dir;
+        QSettings(dir.filePath("radio.ini"), QSettings::IniFormat).setValue("receiveFilters/SSB/1",
+            QVariantMap{{"name", "Focus"}, {"width", 1850}, {"pitch", 1270}});
         MainWindow w(dir.filePath("radio.ini"));
         w.show();
         w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
@@ -720,6 +800,19 @@ private slots:
         peer.write("FA00014250000;MD2;BW0240;IS0140;");
         QTRY_VERIFY(main->shownHz() == 14250000 && button(w, "20")->isChecked()
                     && mode->currentText() == "USB" && width->currentData().toInt() == 2400 && shift->value() == 1400);
+        auto *preset = w.findChild<QAction *>("receiveFilter1");
+        QVERIFY(preset);
+        preset->trigger();
+        QTest::qWait(1300); // let the optimistic overlay expire
+        peer.write("BW;IS;");
+        QTRY_VERIFY(peer.bytesAvailable() >= 14);
+        QCOMPARE(peer.readAll(), QByteArray("BW0185;IS0127;"));
+        button(w, "Sync K4")->click();
+        w.findChild<QAction *>("receiveFilter0")->trigger();
+        QCOMPARE(width->currentData().toInt(), 2700);
+        peer.write("BW;IS;");
+        QTRY_VERIFY(peer.bytesAvailable() >= 14);
+        QCOMPARE(peer.readAll(), QByteArray("BW0185;IS0127;"));
         sim.kill();
         sim.waitForFinished();
     }
@@ -751,6 +844,8 @@ private slots:
         QTemporaryDir dir;
         const auto ini = dir.filePath("test.ini");
         QSettings(ini, QSettings::IniFormat).setValue("recordingFolder", dir.path());
+        QSettings(ini, QSettings::IniFormat).setValue("receiveFilters/SSB/1",
+            QVariantMap{{"name", "Playback"}, {"width", 1950}, {"pitch", 1450}});
         MainWindow w(ini);
         w.show();
         QProcess sim;
@@ -795,10 +890,15 @@ private slots:
         QVERIFY(!cat->isOnline());
         QVERIFY(button(w, "Split")->isChecked() && button(w, "XIT")->isChecked());
         QCOMPARE(pan->transmitHz(), 14030100);
+        w.findChild<QAction *>("receiveFilter1")->trigger();
+        QCOMPARE(w.findChild<QComboBox *>("receiveWidth")->currentData().toInt(), 1950);
+        QCOMPARE(w.findChild<QSpinBox *>("receiveShift")->value(), 1450);
+        QVERIFY(!button(w, "As recorded")->isChecked());
         emit pan->tuneRequested(14085000);
         QCOMPARE(pan->transmitHz(), 0);
         button(w, "As recorded")->click();
         QCOMPARE(pan->transmitHz(), 14030100);
+        QCOMPARE(w.findChild<QComboBox *>("receiveWidth")->currentData().toInt(), 2700);
         auto name = [](const QString &text) {
             QTimer::singleShot(0, [text] {
                 auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());

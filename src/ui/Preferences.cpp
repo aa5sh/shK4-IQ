@@ -145,6 +145,7 @@ void MainWindow::buildShortcuts(QMenu *menu)
         if (!action->shortcuts().isEmpty() || action->property("editableShortcut").toBool())
             bindings.append({action, action->text(), action->shortcuts()});
     }
+    for (auto *action : m_filterActions) bindings.append({action, action->text(), {}});
     bindings.append({nullptr, tr("Bookmark"), {QKeySequence(Qt::CTRL | Qt::Key_B)}});
     const auto apply = [this, bindings](const QVariantMap &changes) {
         for (const auto &b : bindings) {

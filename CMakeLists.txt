@@ -201,7 +201,7 @@ else()
 endif()
 add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
-  src/ui/MainWindow.cpp src/ui/MainWindow.h src/ui/DspPanel.cpp src/ui/DspPanel.h src/ui/Diagnostics.cpp src/ui/Updates.cpp src/ui/Preferences.cpp src/ui/RecordingBrowser.cpp src/ui/RecordingBrowser.h
+  src/ui/MainWindow.cpp src/ui/MainWindow.h src/ui/FilterPresets.cpp src/ui/DspPanel.cpp src/ui/DspPanel.h src/ui/Diagnostics.cpp src/ui/Updates.cpp src/ui/Preferences.cpp src/ui/RecordingBrowser.cpp src/ui/RecordingBrowser.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
   src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/MapPanel.cpp src/ui/MapPanel.h src/ui/VoicePanel.cpp src/ui/VoicePanel.h src/ui/WorldMap.cpp src/ui/WorldMap.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
   src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
@@ -270,7 +270,7 @@ if(BUILD_TESTING)
   add_test(NAME ui_test COMMAND ui_test)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
-  add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h src/ui/DspPanel.cpp src/ui/DspPanel.h src/ui/Diagnostics.cpp src/ui/Updates.cpp src/ui/Preferences.cpp src/ui/RecordingBrowser.cpp src/ui/RecordingBrowser.h
+  add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h src/ui/FilterPresets.cpp src/ui/DspPanel.cpp src/ui/DspPanel.h src/ui/Diagnostics.cpp src/ui/Updates.cpp src/ui/Preferences.cpp src/ui/RecordingBrowser.cpp src/ui/RecordingBrowser.h
     src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/MapPanel.cpp src/ui/MapPanel.h src/ui/VoicePanel.cpp src/ui/VoicePanel.h src/ui/WorldMap.cpp src/ui/WorldMap.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
     src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)

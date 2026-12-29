@@ -222,6 +222,25 @@ NNR adds about 73 ms of delay for voice, 51 ms for Standard CW and 43 ms for Pre
 The neural methods can mistake a real off-air voice for noise. A safeguard watches them in narrow bands and restores
 what clearly stands above the noise. Voice loudness is matched across all methods.
 
+### Custom receive filters
+
+Open **Filters → Edit presets…** on the audio strip. There are four named slots each for SSB, CW, DATA, AM and FM.
+USB and LSB share slots, as do CW and CW reverse, and DATA and DATA reverse. The app remembers the slots between sessions.
+
+1. Enter a name and width, or choose **Use current** to copy the filter that was active when you opened the editor.
+2. Leave center pitch on **Auto** for the normal mode setting, or enter a pitch in Hz. Enter zero to restore Auto.
+   AM and FM stay centered on the carrier. Values round to 10 Hz.
+3. Click **Save**. To apply a preset, choose its name from **Filters**. To delete one, clear its row and save.
+
+**Reset** restores the usual width and center for the current mode. Use **Display → Keyboard Shortcuts…** to assign
+keys to **Receive filter 1** through **Receive filter 4** and **Reset receive filter**. The same key recalls the
+corresponding slot for the current mode.
+
+- With **Sync K4** on and CAT connected, presets use the receiver controlled by the audio strip. The K4 reports
+  the resulting width and shift. Presets never change the mode or dial frequency.
+- With sync off, the preset applies to local listening. Choosing an ordinary width returns to the normal local pitch.
+- During playback, presets change only playback tuning. Choose **As recorded** to restore the recorded settings.
+
 ### Advanced DSP
 
 Open **DSP…** on the audio strip or **Display → Advanced DSP…**. Changes apply immediately to local audio on
