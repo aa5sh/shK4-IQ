@@ -569,6 +569,38 @@ private slots:
         QVERIFY(response(100) < .5f * response(10));
     }
 
+    void peakStaysInsidePassband()
+    {
+        ToneFilters filters;
+        filters.set({{}, false, true});
+        constexpr qint64 dial = 14025000;
+        filters.setChannel(dial, 3, -250, 250);
+        std::vector<C> tone175;
+        for (int i = 0; i < 96000; ++i) tone175.push_back(C(tone(.1, 175, double(i) / 48000)));
+        filters.listen(tone175.data(), int(tone175.size()));
+        QVERIFY(std::abs(filters.peakHz() - dial - 175) < 5);
+        auto previous = tone175;
+        filters.apply(previous.data(), int(previous.size()));
+        filters.setChannel(dial, 3, -50, 50);
+        QCOMPARE(filters.peakHz(), dial);
+        std::vector<C> samples(48000, C{});
+        filters.apply(samples.data(), int(samples.size()));
+        QCOMPARE(samples.front(), C{});
+        filters.listen(tone175.data(), int(tone175.size()));
+        QVERIFY(std::abs(filters.peakHz() - dial) <= 50);
+        samples.assign(48000, C(.1f, 0));
+        filters.apply(samples.data(), int(samples.size()));
+        QVERIFY(std::abs(samples.back()) > .095f);
+        // Shift away from zero. Bypass until a peak inside the filter is found.
+        filters.setChannel(dial, 3, 125, 225);
+        QCOMPARE(filters.peakHz(), 0);
+        auto bypass = tone175;
+        filters.apply(bypass.data(), int(bypass.size()));
+        QVERIFY(bypass == tone175);
+        filters.listen(tone175.data(), int(tone175.size()));
+        QVERIFY(std::abs(filters.peakHz() - dial - 175) < 5);
+    }
+
     void peakFollowsCw()
     {
         std::mt19937 rng(4);

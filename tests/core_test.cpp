@@ -391,6 +391,31 @@ private slots:
         QVERIFY(cat.setSplit(true));
         peer->write("FT1;");
         QTRY_VERIFY(!cat.messagesBlocked());
+        // A rejected change on the receive-only VFO must not lock out
+        // messages. Switching TX to that VFO needs fresh confirmation.
+        QVERIFY(cat.tune(0, 14026000));
+        peer->write("FA00014025000;");
+        QVERIFY(!cat.messagesBlocked());
+        QVERIFY(cat.setSplit(false));
+        peer->write("FT0;");
+        QTRY_VERIFY(!cat.state().split);
+        QVERIFY(cat.pendingSettings().contains("FA"));
+        QVERIFY(!cat.playVoice(1));
+        peer->readAll();
+        QTRY_VERIFY(peer->peek(peer->bytesAvailable()).contains("FA;"));
+        peer->write("FA00014025000;");
+        QTest::qWait(100);
+        QVERIFY(cat.messagesBlocked()); // mismatched automatic readback is not consent
+        cat.recheckSettings();
+        QTRY_VERIFY(peer->peek(peer->bytesAvailable()).contains("RO$;TQ;"));
+        peer->write("FT0;XT0;TS0;FA00014025000;MD2;");
+        QTRY_COMPARE(cat.pendingSettings(), QStringList{"TQ"});
+        QVERIFY(!cat.playVoice(1));
+        peer->write("TQ0;");
+        QTRY_VERIFY(!cat.messagesBlocked());
+        QVERIFY(cat.setSplit(true));
+        peer->write("FT1;FB00018109000;MD$7;RO$+0000;");
+        QTRY_VERIFY(!cat.messagesBlocked());
         QVERIFY(cat.setTxTest(true));
         QVERIFY(cat.testPending() && !cat.typeCw('K') && !cat.sendCw("TEST"));
         peer->write("TS0;");

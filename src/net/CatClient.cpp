@@ -160,7 +160,12 @@ CatClient::CatClient(QObject *parent) : QObject(parent)
     // confirmations. A timeout must never authorize a transmission.
     m_readback.setSingleShot(true);
     connect(&m_readback, &QTimer::timeout, this, [this] {
-        if (m_online) for (const auto &key : m_pending.keys()) m_socket.write(key + ';');
+        if (!m_online) return;
+        for (auto it = m_pending.begin(); it != m_pending.end(); ++it) {
+            if (!it->needsReadback) continue;
+            m_socket.write(it.key() + ';');
+            it->needsReadback = false;
+        }
     });
     m_message.setSingleShot(true);
     connect(&m_message, &QTimer::timeout, this, [this] {
@@ -297,7 +302,7 @@ void CatClient::onReadyRead()
         if (!m_pending.isEmpty()) {
             const int n = r.size() > 2 && r[2] == '$' ? 3 : 2;
             auto it = m_pending.find(r.left(n));
-            if (it != m_pending.end() && (!it.value() || *it.value() == r.mid(n).toLongLong())) {
+            if (it != m_pending.end() && (!it->expected || *it->expected == r.mid(n).toLongLong())) {
                 m_pending.erase(it);
                 confirmed = true;
             }
@@ -322,8 +327,8 @@ void CatClient::onReadyRead()
 
 void CatClient::expect(const QByteArray &key, std::optional<qint64> value)
 {
-    m_pending.insert(key, value);
-    m_readback.start(1000);
+    m_pending.insert(key, Confirmation{value, value.has_value()});
+    if (value) m_readback.start(1000);
     emit confirmationChanged();
 }
 
@@ -406,14 +411,41 @@ bool CatClient::stopSending()
     return true;
 }
 
-bool CatClient::awaitingConfirmation() const
+QStringList CatClient::pendingSettings() const
 {
-    if (!m_pending.isEmpty()) return true;
+    // Keep unanswered changes on the other VFO in case it becomes the
+    // transmitter later. FT itself always blocks while split is unsettled.
+    QStringList keys;
+    const auto check = [&](const char *key, bool waiting = false) {
+        if (waiting || m_pending.contains(key)) keys << QString::fromLatin1(key);
+    };
+    check("FT");
+    check("XT");
+    check("TS");
+    check("TQ");
     const int tx = m_reported.txVfo();
-    // A missing startup RO report is not a confirmed zero offset.
-    if (m_reported.xit && !m_haveOffset[tx]) return true;
-    return m_wish[tx].sendOffset || m_reported.vfo[tx].mode != m_state.vfo[tx].mode ||
-           m_reported.txHz() != m_state.txHz();
+    check(tx ? "FB" : "FA");
+    check(tx ? "MD$" : "MD", m_reported.vfo[tx].mode != m_state.vfo[tx].mode);
+    if (m_reported.xit)
+        check(tx ? "RO$" : "RO", !m_haveOffset[tx] || m_wish[tx].sendOffset || m_reported.txHz() != m_state.txHz());
+    return keys;
+}
+
+void CatClient::recheckSettings()
+{
+    if (!m_online || m_sending || m_reported.transmitting) return;
+    // Only an explicit, disarmed recheck may accept different values. Leave
+    // normal AI5 changes alone and never infer confirmation from silence.
+    flush();
+    m_readback.stop();
+    m_pending.clear();
+    QByteArray query;
+    for (const auto key : {"FT", "XT", "TS", "FA", "FB", "MD", "MD$", "RO", "RO$", "TQ"}) {
+        m_pending.insert(key, Confirmation{});
+        query += QByteArray(key) + ';';
+    }
+    m_socket.write(query);
+    emit confirmationChanged();
 }
 
 bool CatClient::beaconProtected() const

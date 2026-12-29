@@ -167,6 +167,52 @@ private slots:
             }
         }
     }
+    void recordedTransmitState()
+    {
+        RadioState s;
+        s.vfo[0].hz = 14025000;
+        s.vfo[1].hz = 14026000;
+        s.vfo[1].ritHz = 100;
+        s.split = s.xit = s.txTest = true;
+        s.keyerWpm = 27;
+        const auto path = m_dir.filePath("split.k4iq");
+        IqRecorder recorder;
+        recorder.start(path, s);
+        recorder.process(frame(0, 0));
+        s.split = s.xit = s.txTest = false;
+        s.keyerWpm = 22;
+        recorder.setState(s);
+        recorder.process(frame(0, .022));
+        recorder.stop();
+        IqRecordingReader reader;
+        QString problem;
+        QVERIFY(reader.open(path, &problem));
+        const auto start = reader.seekToFrame(0);
+        QVERIFY(start && start->split && start->xit && start->txTest);
+        QCOMPARE(start->keyerWpm, 27);
+        QCOMPARE(start->txHz(), 14026100);
+        const auto next = reader.seekToFrame(.01);
+        QVERIFY(next && !next->split && !next->xit && !next->txTest);
+        QCOMPARE(next->keyerWpm, 22);
+        QCOMPARE(next->txHz(), 14025000);
+
+        // Old state records have no transmit keys. Read one using the scan path.
+        const auto old = m_dir.filePath("old.k4iq");
+        QFile f(old);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QByteArray header("SHK4IQ\n1K4ST");
+        const QByteArray state = R"({"a":{"hz":14025000},"b":{"hz":14026000}})";
+        char length[4];
+        qToLittleEndian(quint32(state.size()), length);
+        f.write(header + QByteArray(length, 4) + state + frame(0, 0)->raw);
+        f.close();
+        QVERIFY(reader.open(old, &problem));
+        const auto legacy = reader.seekToFrame(0);
+        QVERIFY(legacy && !legacy->split && !legacy->xit && !legacy->txTest);
+        QCOMPARE(legacy->keyerWpm, 0);
+        QCOMPARE(legacy->txHz(), 14025000);
+    }
+
     void bookmarkSeek()
     {
         const QString path = m_dir.filePath("marks.k4iq");

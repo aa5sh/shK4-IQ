@@ -269,7 +269,7 @@ first, as both must be on the same frequency. This needs a K4 with the second re
 - **Null** cancels one thing, such as a local buzz or a carrier. Press it while only that is heard, and it listens for 0.7
   seconds and then holds. It ends when you press it again or tune.
 - The status bar shows how much each antenna gives, or how deep the null is. The mode, filter, NR, equalizer and squelch are
-  those of MAIN.
+  those of MAIN even when VFO B is selected for tuning.
 
 To hear the antennas separately, one in each ear, choose **MAIN + SUB** instead.
 
@@ -371,6 +371,9 @@ beside it. **Tune to it** goes to the best; double-click another one in the list
   stepping or when the reported transmit frequency matches a beacon, including split and XIT. The radio's own controls
   can still transmit. After changing transmit settings, wait for the K4 to confirm them before sending.
   **TX TEST CONFIRMED** appears when the radio reports test mode is on.
+- If the K4 rejects a change, **Messages** lists the outstanding CAT commands. Choose **Recheck K4** to turn off
+  **Allow transmitting** and read the radio's current settings. Check the transmit frequency, mode and TX test
+  status before enabling sending again. A pending change on the receive-only VFO matters if it becomes the transmit VFO.
 - **Stop** ends any transmission at once, and **Esc** does so while a message is being sent. Closing the panel or the app or
   disconnecting stops a message too.
 - Which buttons you see depends on the mode of the VFO that transmits: B in split, otherwise A. In CW there are eight texts,
@@ -391,7 +394,9 @@ beside it. **Tune to it** goes to the best; double-click another one in the list
 **Record** saves everything the K4 sends, both receivers' whole spans, with the radio's frequency, mode, filter and
 S-meter. Choose an I/Q recording in **Play…** to use the app as if it were live, with spectrum, audio, noise reduction,
 blankers and skimmer. Tune, click and change mode or filter as usual, anywhere in the recorded span. **As recorded** goes
-back to where the radio was at the time, and **Back to live** reconnects.
+back to where the radio was at the time, and **Back to live** reconnects. New recordings also keep split, XIT,
+TX test status and keyer speed when CAT reports them. **As recorded** shows the recorded split and XIT markers.
+Older files without these fields still play.
 
 - Files go to `Music/shK4-IQ`. At 192 kS/s and 24 bits, one receiver takes about 69 MB a minute and both take 138 MB.
   Recording stops by itself when less than 2 GB is left on the disk.
@@ -559,7 +564,9 @@ to `localhost:7300`. Only programs on the same computer can connect.
   5 minutes, as the site wishes, so give it some minutes after calling. The site learns which callsign is asked about.
 - **Publish what my skimmer hears on PSK Reporter** is off unless you tick it. It sends the stations your skimmer hears,
   with frequency, mode, time and strength, every 5 minutes. **Anyone can see them there with your callsign and the locator
-  you entered on the map**; without a locator nothing is sent. Each station is reported once an hour and band. In CW, RTTY
+  you entered on the map**. Without a locator nothing is sent. Reports older than ten minutes are discarded.
+  Moving to a different locator clears queued reports and starts a new duplicate check for each station, band and mode.
+  At a given location, each combination is reported at most once an hour. In CW, RTTY
   and PSK31 only those calling CQ whose call is in Super Check Partial are sent, and nothing from recordings.
 - **Alerts** tab: callsigns, prefixes and parks to be told about, with a sound and a banner that offers to tune there.
   While the app is in the background macOS shows a notification with the same offer. That needs a signed app and your

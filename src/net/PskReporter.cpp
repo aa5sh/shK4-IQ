@@ -140,6 +140,12 @@ void PskReporter::setSharing(bool on, const QString &locator)
 {
     const QString place = geo::fromLocator(locator) ? locator.trimmed().toUpper() : QString();
     if (on == m_share && place == m_locator) return;
+    if (place != m_locator) {
+        // The locator is written once per packet, not saved with each spot.
+        if (sharing() || m_locationSince) m_locationSince = QDateTime::currentMSecsSinceEpoch();
+        m_waiting.clear();
+        m_sent.clear();
+    }
     m_share = on;
     m_locator = place;
     if (!sharing()) {
@@ -170,7 +176,7 @@ void PskReporter::offer(const QList<SkimmerSpot> &spots, qint64 now)
         if (s.call.isEmpty() || !s.sure() || !(s.cq || s.slotted()) || s.call == m_call) continue;
         const int band = bandOf(s.hz);
         const qint64 start = s.slotMs ? s.slotMs : s.heardMs;
-        if (band < 0 || now - start > kFresh || start > now) continue;
+        if (band < 0 || start < m_locationSince || now - start > kFresh || start > now) continue;
         const QString key = s.call + ' ' + QString::number(band) + ' ' + s.modeName();
         if (start - m_sent.value(key, 0) < kHour) continue;
         m_waiting.insert(key, {s.call, s.modeName(), s.hz, start, s.snrDb});
@@ -179,10 +185,12 @@ void PskReporter::offer(const QList<SkimmerSpot> &spots, qint64 now)
 
 void PskReporter::sendNow(qint64 now)
 {
-    if (!sharing() || m_waiting.isEmpty()) return;
+    if (!sharing()) return;
+    // The host may have slept or the clock may have changed while connected.
+    m_waiting.removeIf([now](auto i) { return i->startMs > now || now - i->startMs > kFresh; });
+    if (m_waiting.isEmpty()) return;
     if (m_socket.state() != QAbstractSocket::ConnectedState) {          // the network was away; next time
         if (m_socket.state() == QAbstractSocket::UnconnectedState) m_socket.connectToHost(m_host, m_port);
-        m_waiting.removeIf([now](auto i) { return now - i->startMs > kFresh; });
         return;
     }
     const QStringList keys = m_waiting.keys();

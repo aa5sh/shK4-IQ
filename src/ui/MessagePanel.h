@@ -22,6 +22,7 @@ public:
         bool sending = false;           // a message from here
         bool blocked = false;           // beacon protection
         bool typing = false, pending = false, testPending = false;
+        QString pendingKeys;
         QString ownCall, heardCall;     // on VFO A, by the skimmer
     };
     explicit MessagePanel(QWidget *parent = nullptr);
@@ -39,6 +40,7 @@ signals:
     void voiceRequested(int message);   // 1 to 8
     void stopRequested();
     void testRequested(bool on);
+    void recheckRequested();
     void closed();                      // by the user
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -55,7 +57,7 @@ private:
     QCheckBox *m_allow, *m_test, *m_live;
     QLineEdit *m_keyboard;
     QString m_draft;
-    QPushButton *m_stop, *m_edit, *m_heard;
+    QPushButton *m_stop, *m_edit, *m_heard, *m_recheck;
     QLineEdit *m_call;
     QStackedWidget *m_pages;
     QLabel *m_note, *m_hint, *m_confirmation;

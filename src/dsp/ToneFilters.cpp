@@ -24,8 +24,12 @@ void ToneFilters::setChannel(qint64 tune, int mode, int low, int high)
         resetDetection();
     } else if (tune != m_tune) {
         if (m_peak) m_peak += double(m_tune - tune);
-        if (m_peak < low || m_peak > high || std::abs(m_peak) > m_settings.searchHz) m_peak = 0;
         forget();
+    }
+    // Moving either filter edge can exclude a tracked signal without a retune.
+    if (m_peak < low || m_peak > high || std::abs(m_peak) > m_settings.searchHz) {
+        m_peak = 0;
+        m_resonator = {};
     }
     // Track a whistle in RF coordinates across small steps. A notch outside
     // this passband can alias back into it at multiples of the 48 kHz rate.
@@ -154,9 +158,11 @@ void ToneFilters::followPeak()
     }
     std::nth_element(around.begin(), around.begin() + 36, around.end());
     if (m_mean[at(best)] < 6 * around[36]) return;      // nothing there: stay
-    const double hz = std::clamp(refine(m_mean, best), -double(range), double(range));
+    const double hz = refine(m_mean, best);
+    if (hz < m_low || hz > m_high || std::abs(hz) > range) return;
     const float current = m_mean[at(int(std::lround(m_peak / kBin)))];
-    if (std::abs(hz - m_peak) < 40) m_peak += .3 * (hz - m_peak);
+    if (!peakInBand()) m_peak = hz;
+    else if (std::abs(hz - m_peak) < 40) m_peak += .3 * (hz - m_peak);
     else if (m_mean[at(best)] > 4 * current) m_peak = hz;       // not for a brief rival
 }
 
@@ -189,7 +195,7 @@ void ToneFilters::apply(C *x, int n)
             notch(x, n, m.state[size_t(i)], double(m.notch.hz - m_tune) + (i - 1) * m.notch.widthHz / 3., m.notch.widthHz / 2.);
     for (Carrier &c : m_carriers)
         for (Section &s : c.state) notch(x, n, s, c.hz - double(m_tune), m_settings.notchWidthHz);
-    if (!peaks()) return;
+    if (!peaks() || !peakInBand()) return;
     const float background = float(m_settings.backgroundPercent) / 100;
     const double r = std::exp(-std::numbers::pi * m_settings.peakWidthHz / kRate);
     const std::complex<double> pole = std::polar(r, kTwoPi * m_peak / kRate);
@@ -208,4 +214,4 @@ std::vector<qint64> ToneFilters::carriers() const
     return hz;
 }
 
-qint64 ToneFilters::peakHz() const { return peaks() ? m_tune + qRound64(m_peak) : 0; }
+qint64 ToneFilters::peakHz() const { return peaks() && peakInBand() ? m_tune + qRound64(m_peak) : 0; }

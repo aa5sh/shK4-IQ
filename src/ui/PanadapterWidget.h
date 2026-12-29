@@ -55,6 +55,7 @@ public:
     // Where the radio would transmit, in split or with XIT, and the filter of the
     // VFO it does so with. 0: no mark.
     void setTransmit(qint64 hz, std::optional<std::pair<int, int>> passband);
+    qint64 transmitHz() const { return m_tx.hz; }
     // Where to call a station that works split. 0: no mark.
     void setSuggestion(qint64 hz);
     // Where there is room to call CQ, best first, and what a transmission there takes up. A click goes to them exactly.

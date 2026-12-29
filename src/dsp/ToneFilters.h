@@ -51,6 +51,7 @@ private:
     void analyze();
     void findCarriers();
     void followPeak();
+    bool peakInBand() const { return m_peak >= m_low && m_peak <= m_high; }
     void forget();              // the spectrum statistics
     double refine(const std::vector<float> &p, int k) const;     // Hz of the maximum at bin k
     static size_t at(int k) { return size_t(k & (N - 1)); }

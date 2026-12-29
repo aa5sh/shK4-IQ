@@ -704,6 +704,53 @@ private slots:
         QTest::qWait(100);
         QVERIFY(!server.hasPendingDatagrams());
     }
+    void pskRechecksQueuedReports()
+    {
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress::LocalHost, 0));
+        PskReporter psk;
+        psk.setServers({}, "127.0.0.1", server.localPort());
+        psk.setCall("AA5SH");
+        psk.setSharing(true, "EM12");
+        const auto spot = [](QString call, qint64 at) {
+            SkimmerSpot s;
+            s.call = call;
+            s.hz = 14074000;
+            s.mode = SkimMode::Ft8;
+            s.slotMs = at;
+            return s;
+        };
+        const auto packet = [&] {
+            if (!QTest::qWaitFor([&] { return server.hasPendingDatagrams(); }, 2000)) return QByteArray();
+            QByteArray data(server.pendingDatagramSize(), 0);
+            server.readDatagram(data.data(), data.size());
+            return data;
+        };
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        // A connected socket can survive a long sleep. Keep only fresh spots.
+        const auto stale = spot("W1AW", now - 7200000);
+        psk.offer({stale}, stale.slotMs);
+        psk.offer({spot("DL1ABC", now - 1000)}, now);
+        psk.sendNow(now);
+        const auto first = packet();
+        QVERIFY(first.contains("DL1ABC") && !first.contains("W1AW"));
+        // A visitor heard from EM12 must not be reported from FN31, even
+        // if the skimmer offers it again after the operator changes location.
+        const auto old = spot("N7QXB", now - 2000);
+        psk.offer({old}, now);
+        psk.setSharing(true, "FN31");
+        const auto later = QDateTime::currentMSecsSinceEpoch() + 30000;
+        psk.offer({old, spot("DL1ABC", later)}, later);
+        psk.setSharing(true, "fn31");
+        psk.sendNow(later);
+        const auto second = packet();
+        QVERIFY(second.contains("FN31") && second.contains("DL1ABC") && !second.contains("N7QXB"));
+        psk.offer({spot("DL1ABC", later + 1000)}, later + 1000);
+        psk.sendNow(later + 1000);
+        QTest::qWait(100);
+        QVERIFY(!server.hasPendingDatagrams());
+    }
+
     void readsParkActivators()
     {
         const QByteArray json = R"([

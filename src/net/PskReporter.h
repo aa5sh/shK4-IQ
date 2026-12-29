@@ -43,6 +43,7 @@ private:
     QString m_call, m_locator, m_askStatus;
     bool m_ask = false, m_share = false, m_asking = false;
     qint64 m_asked = 0, m_formatsSent = 0;      // wall clock
+    qint64 m_locationSince = 0;    // ignore old spots still visible in the skimmer after moving
     quint64 m_last = 0;                         // of the reports received
     quint32 m_session, m_sequence = 0;
     int m_packets = 0;

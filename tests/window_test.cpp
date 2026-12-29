@@ -131,13 +131,22 @@ private slots:
             auto *button = panel.findChild<QPushButton *>(QString("text%1").arg(n));
             QVERIFY(button && button->isEnabled());
             s.pending = s.testPending = true;
+            s.pendingKeys = "TS";
             panel.setState(s);
             QVERIFY(!button->isEnabled() && !status->isHidden());
-            QVERIFY(!status->text().contains("CONFIRMED"));
+            QVERIFY(!status->text().contains("CONFIRMED") && status->text().contains("TS"));
+            auto *recheck = panel.findChild<QPushButton *>("recheckK4");
+            QVERIFY(recheck && !recheck->isHidden());
+            QSignalSpy requested(&panel, &MessagePanel::recheckRequested);
+            recheck->click();
+            QCOMPARE(requested.size(), 1);
+            QVERIFY(!allow->isChecked());
             s.pending = s.testPending = false;
             s.radio.txTest = true;
             panel.setState(s);
-            QVERIFY(status->text().contains("CONFIRMED"));
+            QVERIFY(status->text().contains("CONFIRMED") && recheck->isHidden());
+            QVERIFY(!button->isEnabled());
+            allow->click();
             button->click();
             QCOMPARE(sent.size(), 1);
             QCOMPARE(sent.takeFirst().first().toString(), QString("TEST %1").arg(n));
@@ -752,7 +761,11 @@ private slots:
         QCOMPARE(ports.size(), 3);
         w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
         auto *record = button(w, "Record");
-        QTRY_VERIFY_WITH_TIMEOUT(w.findChild<PanadapterWidget *>()->isLive(), 10000);
+        auto *pan = w.findChild<PanadapterWidget *>("MAIN");
+        auto *cat = w.findChild<CatClient *>();
+        QTRY_VERIFY_WITH_TIMEOUT(pan->isLive() && cat->isOnline(), 10000);
+        QVERIFY(cat->setSplit(true) && cat->setXit(true) && cat->setOffset(1, 100));
+        QTRY_VERIFY(!cat->awaitingConfirmation() && cat->state().txHz() == 14030100);
         record->click();
         QTRY_VERIFY(record->isChecked() && record->text() != "Record");
         QTest::qWait(2600);
@@ -779,6 +792,13 @@ private slots:
         QTest::qWait(700);
         button(w, "Pause")->click();
         QTRY_VERIFY(button(w, "Play"));
+        QVERIFY(!cat->isOnline());
+        QVERIFY(button(w, "Split")->isChecked() && button(w, "XIT")->isChecked());
+        QCOMPARE(pan->transmitHz(), 14030100);
+        emit pan->tuneRequested(14085000);
+        QCOMPARE(pan->transmitHz(), 0);
+        button(w, "As recorded")->click();
+        QCOMPARE(pan->transmitHz(), 14030100);
         auto name = [](const QString &text) {
             QTimer::singleShot(0, [text] {
                 auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
@@ -1117,6 +1137,24 @@ private slots:
         QVERIFY(listen);
         listen->setCurrentText("Diversity");
         QVERIFY(null->isVisible());
+        QComboBox *mode = nullptr;
+        for (auto *c : w.findChildren<QComboBox *>())
+            if (c->findText("USB") >= 0 && c->findText("CW") >= 0) mode = c;
+        QVERIFY(mode);
+        QVERIFY(cat->setMode(1, 3));
+        QTRY_VERIFY(!cat->awaitingConfirmation() && cat->state().vfo[1].mode == 3);
+        w.findChildren<VfoPanel *>().at(1)->activated();
+        QCOMPARE(mode->currentText(), QString("USB"));
+        listen->setCurrentText("MAIN + SUB");
+        QCOMPARE(mode->currentText(), QString("CW"));
+        listen->setCurrentText("Diversity");
+        QCOMPARE(mode->currentText(), QString("USB"));
+        mode->setCurrentText("LSB");
+        QTRY_COMPARE(cat->state().vfo[0].mode, 1);
+        QCOMPARE(cat->state().vfo[1].mode, 3);
+        mode->setCurrentText("USB");
+        QTRY_COMPARE(cat->state().vfo[0].mode, 2);
+        QVERIFY(cat->setMode(1, 2));
         QTRY_VERIFY_WITH_TIMEOUT(says("Diversity: MAIN") || says("No audio output") || says("Cannot open"), 8000);
         if (!says("Diversity")) QSKIP("No sound output here; dsp_test covers the combining");
         null->click();

@@ -14,7 +14,8 @@ constexpr qint64 kMaxExtra = 64 << 20;
 
 QByteArray toJson(const RadioState &s)
 {
-    QJsonObject o{{"cwPitch", s.cwPitchHz}, {"sub", s.subOn}, {"tx", s.transmitting}, {"pans", s.panadapters}};
+    QJsonObject o{{"cwPitch", s.cwPitchHz}, {"sub", s.subOn}, {"tx", s.transmitting}, {"pans", s.panadapters},
+                  {"split", s.split}, {"xit", s.xit}, {"txTest", s.txTest}, {"keyerWpm", s.keyerWpm}};
     for (int i = 0; i < 2; ++i) {
         const VfoState &v = s.vfo[i];
         QJsonObject f{{"hz", v.hz}, {"mode", v.mode}, {"width", v.bandwidthHz}, {"pitch", v.pitchHz},
@@ -33,6 +34,11 @@ RadioState fromJson(const QByteArray &json)
     s.subOn = o["sub"].toBool();
     s.transmitting = o["tx"].toBool();
     s.panadapters = o["pans"].toInt(-1);
+    // Older recordings omitted these keys. Use RadioState defaults.
+    s.split = o["split"].toBool();
+    s.xit = o["xit"].toBool();
+    s.txTest = o["txTest"].toBool();
+    s.keyerWpm = o["keyerWpm"].toInt();
     for (int i = 0; i < 2; ++i) {
         const QJsonObject f = o[i ? "b" : "a"].toObject();
         VfoState &v = s.vfo[i];

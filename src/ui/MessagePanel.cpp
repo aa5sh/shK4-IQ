@@ -135,7 +135,18 @@ MessagePanel::MessagePanel(QWidget *parent) : QDockWidget(tr("Messages"), parent
     m_confirmation = new QLabel;
     m_confirmation->setObjectName("txConfirmation");
     m_confirmation->setWordWrap(true);
-    column->addWidget(m_confirmation);
+    auto *confirmation = new QHBoxLayout;
+    confirmation->addWidget(m_confirmation, 1);
+    m_recheck = new QPushButton(tr("Recheck K4"));
+    m_recheck->setObjectName("recheckK4");
+    m_recheck->setToolTip(tr("Turn off Allow transmitting and read the actual settings from the K4."));
+    confirmation->addWidget(m_recheck);
+    column->addLayout(confirmation);
+    connect(m_recheck, &QPushButton::clicked, this, [this] {
+        m_allow->setChecked(false);
+        leaveLiveMode();
+        emit recheckRequested();
+    });
     column->addWidget(m_note);
     column->addWidget(m_pages, 1);
     setWidget(body);
@@ -250,8 +261,10 @@ void MessagePanel::refresh()
     m_allow->setToolTip(m_state.pending ? tr("Waiting for the radio to confirm settings.") :
                         m_state.blocked ? tr("Sending is disabled while stepping or on a beacon frequency.") : QString());
     m_confirmation->setVisible(m_state.ready && (m_state.pending || r.txTest));
-    m_confirmation->setText(m_state.testPending ? tr("Waiting for K4 TX test confirmation. Sending disabled.") :
-                            m_state.pending ? tr("Waiting for K4 settings. Sending disabled.") : tr("TX TEST CONFIRMED"));
+    m_recheck->setVisible(m_state.ready && m_state.pending);
+    m_recheck->setEnabled(!r.transmitting && !m_state.sending);
+    m_confirmation->setText(m_state.testPending ? tr("Waiting for TX test (%1). Sending disabled.").arg(m_state.pendingKeys) :
+                            m_state.pending ? tr("Waiting for K4 (%1). Sending disabled.").arg(m_state.pendingKeys) : tr("TX TEST CONFIRMED"));
     m_test->setEnabled(m_state.ready && !r.transmitting && !m_state.sending);
     m_test->setChecked(r.txTest);
     m_stop->setEnabled(m_state.ready);

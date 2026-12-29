@@ -273,6 +273,7 @@ MainWindow::MainWindow(const QString &settingsFile)
     connect(m_messages, &MessagePanel::textRequested, this, [this](const QString &text) { if (!m_playing) tellRadio(m_cat.sendCw(text)); });
     connect(m_messages, &MessagePanel::voiceRequested, this, [this](int message) { if (!m_playing) tellRadio(m_cat.playVoice(message)); });
     connect(m_messages, &MessagePanel::testRequested, this, [this](bool on) { tellRadio(m_cat.setTxTest(on)); showMessages(); });
+    connect(m_messages, &MessagePanel::recheckRequested, &m_cat, &CatClient::recheckSettings);
     connect(m_messages, &MessagePanel::stopRequested, this, &MainWindow::stopMessage);
     connect(m_stopSending, &QAction::triggered, this, &MainWindow::stopMessage);
     connect(&m_cat, &CatClient::confirmationChanged, this, &MainWindow::showMessages);
@@ -1495,6 +1496,8 @@ void MainWindow::closePlayback(bool reconnect)
 int MainWindow::playbackVfo() const
 {
     const int listening = m_listen->currentData().toInt();
+    // Diversity combines both antennas through MAIN's demodulator.
+    if (listening == kDiversity) return 0;
     return listening == 0 || listening == 1 ? listening : m_activeVfo;
 }
 
@@ -1994,8 +1997,9 @@ void MainWindow::findClear()
 void MainWindow::showMessages()
 {
     if (!m_messageButton->isChecked()) return;
+    const auto pending = m_cat.pendingSettings();
     MessagePanel::State s{m_cat.state(), !m_playing && m_cat.isOnline(), m_cat.sending(), m_cat.beaconProtected(), m_cat.typingCw(),
-                          m_cat.awaitingConfirmation(), m_cat.testPending(), m_spots.ownCall(), {}};
+                          !pending.isEmpty(), m_cat.testPending(), pending.join(", "), m_spots.ownCall(), {}};
     qint64 nearest = 100;
     for (const SkimmerSpot &spot : m_heard) {
         const qint64 off = std::abs(spot.tuneHz() - s.radio.vfo[0].rxHz());
@@ -2634,10 +2638,13 @@ void MainWindow::onRadioState(const RadioState &s)
         m_pan[i]->setFilterHandles((m_playing || m_cat.isOnline()) && !s.transmitting, v.mode == 4 || v.mode == 5);
         if (v.dbm && !s.transmitting && (i == 0 || s.subOn) && (!m_playing || m_asRecorded)) m_pan[i]->calibrate(*v.dbm);
     }
+    // Only show the recorded TX markers while the VFOs still represent the
+    // recorded frequencies. Playback controls never send these settings to CAT.
+    const bool showTx = !m_playing || m_asRecorded;
     for (int i = 0; i < 2; ++i) {
-        const bool here = !m_playing && i == s.txVfo();
+        const bool here = showTx && i == s.txVfo();
         m_vfo[i]->setTransmit(here && s.split, here && s.xit);
-        m_pan[i]->setTransmit(!m_playing && (s.split || s.xit) ? s.txHz() : 0, s.passband(s.txVfo()));
+        m_pan[i]->setTransmit(showTx && (s.split || s.xit) ? s.txHz() : 0, s.passband(s.txVfo()));
     }
     selectVfo(m_activeVfo);
     showOffsets();

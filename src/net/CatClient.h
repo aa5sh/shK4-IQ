@@ -4,6 +4,7 @@
 #include <QMap>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QStringList>
 #include <array>
 #include <optional>
 #include <utility>
@@ -123,7 +124,9 @@ public:
     void setBeaconStepping(bool on) { m_stepping = on; }
     bool beaconProtected() const;
     bool messagesBlocked() const { return beaconProtected() || awaitingConfirmation(); }
-    bool awaitingConfirmation() const;
+    QStringList pendingSettings() const;
+    bool awaitingConfirmation() const { return !pendingSettings().isEmpty(); }
+    void recheckSettings();
     bool testPending() const { return m_pending.contains("TS"); }
     bool setTxTest(bool on);
     // The K4's own settings. Refused like tune(), and seen in state() once the radio has done them.
@@ -150,7 +153,11 @@ private:
     bool send(const QByteArray &commands);
     bool change(const QByteArray &key, const QByteArray &value);
     void expect(const QByteArray &key, std::optional<qint64> value);
-    QMap<QByteArray, std::optional<qint64>> m_pending;
+    struct Confirmation {
+        std::optional<qint64> expected;   // empty for an explicit query
+        bool needsReadback = false;
+    };
+    QMap<QByteArray, Confirmation> m_pending;
     QTimer m_readback;
     bool transmit(const QByteArray &command, bool keyboard = false);
     void followSending();
