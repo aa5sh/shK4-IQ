@@ -427,7 +427,7 @@ void MainWindow::buildDiagnostics(QMenu *menu)
             const auto ms = m_audio->bufferedMs();
             const auto dry = m_audio->underruns();
             const auto reduction = m_audio->reductionStatus();
-            QMetaObject::invokeMethod(d, [this, d, s, measuring, quiet, ns, frames, longest, bytes, ms, dry, reduction]() mutable {
+            QMetaObject::invokeMethod(d, [this, d, s = s, measuring, quiet, ns, frames, longest, bytes, ms, dry, reduction]() mutable {
                 d->reduction->setText(reduction);
                 d->pending = false;
                 s.frames = quint32(frames - d->lastFrames);
