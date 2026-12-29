@@ -63,6 +63,7 @@ void AudioEngine::configure(const AudioSettings &s)
     if (reopen || switched) stop();
     m_statusCountdown = 0;
     for (int i = 0; i < 2; ++i) {
+        m_chain[i].setDynamics(s.dynamics);
         const auto &r = s.rx[size_t(i)];
         const bool cw = r.tuning.mode == 3 || r.tuning.mode == 7;
         const bool data = r.tuning.mode == 6 || r.tuning.mode == 9;

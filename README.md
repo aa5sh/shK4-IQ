@@ -190,7 +190,7 @@ little later.
   it keeps whistles in the passband and releases the others immediately. It protects the AM carrier.
 - **Manual notches:** right-click or Shift-click a signal on the spectrum. Right-click a notch to change its width or
   remove it. They stay on their radio frequency when you tune, and are kept until you remove them.
-- **Peak** lifts a CW station out of the noise and follows its pitch, within 250 Hz of where you are tuned.
+- **Peak** lifts a CW station out of the noise and follows its pitch, within 250 Hz of where you are tuned by default.
 - **NR** methods can be switched while listening. The method and its strength are remembered separately for voice, CW, data,
   and AM and FM, and change over with the mode:
 
@@ -221,6 +221,24 @@ NNR adds about 73 ms of delay for voice, 51 ms for Standard CW and 43 ms for Pre
 
 The neural methods can mistake a real off-air voice for noise. A safeguard watches them in narrow bands and restores
 what clearly stands above the noise. Voice loudness is matched across all methods.
+
+### Advanced DSP
+
+Open **DSP…** on the audio strip or **Display → Advanced DSP…**. Changes apply immediately to local audio on
+both receivers and are saved between sessions. The radio's own settings stay unchanged. Switch **NB**, **Notch**
+and **Peak** on or off using the audio strip.
+
+| Control | Default | What to try |
+| --- | --- | --- |
+| Audio AGC hang / release | 250 / 500 ms | Shorten hang to hear a weak reply sooner. Lengthen release if the noise pumps between words. |
+| NB tail | 50 µs | Increase if clicks get through, then back off if speech breaks up. WNB is independent. |
+| Auto Notch width / threshold | 30 Hz per stage / 10 dB | Widen for drifting whistles. Raise the threshold to target only prominent steady tones. |
+| CW Peak width / tracking | 110 Hz per stage / ±250 Hz | Narrow the search range to avoid following a nearby station. Widen the filter if the keying rings. |
+| CW Peak background | 20% | Increase to hear more of the surrounding passband. At 100% the original audio passes through. |
+
+**Listen with defaults** temporarily compares these eight settings with their original values. Uncheck it or close
+the panel to return to your adjustments. **Restore Defaults** replaces all eight values and leaves the audio strip
+selections alone.
 
 ### Equalizer and squelch
 

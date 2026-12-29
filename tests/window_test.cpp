@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 #include "ui/MessagePanel.h"
+#include "ui/DspPanel.h"
 #include "ui/DecodedLine.h"
 #include "net/ReleaseInfo.h"
 #include <QSplitter>
@@ -53,6 +54,55 @@ class WindowTest : public QObject {
         return nullptr;
     }
 private slots:
+    void advancedDsp()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("dsp.ini");
+        QSettings(path, QSettings::IniFormat).setValue("dsp/releaseMs", -1);
+        for (int run : {0, 1}) {
+            MainWindow w(path);
+            w.show();
+            auto *panel = w.findChild<DspPanel *>();
+            auto *open = w.findChild<QPushButton *>("openDsp");
+            QVERIFY(panel && open && !panel->isVisible());
+            open->click();
+            QVERIFY(panel->isVisible() && !panel->isModal());
+            auto *compare = panel->findChild<QCheckBox *>("dspCompare");
+            auto *restore = panel->findChild<QPushButton *>("dspReset");
+            auto *release = panel->findChild<QSpinBox *>("releaseMs");
+            auto *range = panel->findChild<QSpinBox *>("searchHz");
+            QVERIFY(compare && restore && range && release);
+            QVERIFY(!compare->isChecked());
+            QCOMPARE(release->value(), run ? 150 : 500);
+            QCOMPARE(range->value(), run ? 75 : 250);
+            QSignalSpy updates(panel, &DspPanel::changed);
+            if (!run) {
+                if (qEnvironmentVariableIsSet("GRAB_DSP")) QVERIFY(panel->grab().save(qEnvironmentVariable("GRAB_DSP")));
+                release->setValue(150);
+                range->setValue(75);
+                QCOMPARE(updates.size(), 2);
+                compare->click();
+                AudioSettings defaults;
+                panel->apply(defaults);
+                QCOMPARE(defaults.dynamics.releaseMs, 500);
+                QCOMPARE(defaults.tones.searchHz, 250);
+                QVERIFY(!range->isEnabled());
+                panel->close();
+                QVERIFY(!compare->isChecked() && range->isEnabled());
+                AudioSettings custom;
+                panel->apply(custom);
+                QCOMPARE(custom.dynamics.releaseMs, 150);
+                QCOMPARE(custom.tones.searchHz, 75);
+            } else {
+                restore->click();
+                QCOMPARE(updates.size(), 1);
+                QCOMPARE(release->value(), 500);
+                QCOMPARE(range->value(), 250);
+            }
+            w.close();
+        }
+    }
+
     void cwMessageSlots()
     {
         QTemporaryDir dir;

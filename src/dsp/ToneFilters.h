@@ -15,6 +15,8 @@ struct ToneSettings {
     std::vector<Notch> notches;
     bool autoNotch = false;     // carriers in SSB and AM
     bool peak = false;          // CW
+    int notchWidthHz = 30, prominenceDb = 10;
+    int peakWidthHz = 110, searchHz = 250, backgroundPercent = 20;
     bool operator==(const ToneSettings &) const = default;
 };
 
@@ -25,7 +27,7 @@ class ToneFilters {
 public:
     static constexpr int kRate = 48000;
     using C = std::complex<float>;
-    void set(const ToneSettings &s) { m_settings = s; }
+    void set(const ToneSettings &s);
     // The passband is relative to tuneHz. Modes as in Tuning.
     void setChannel(qint64 tuneHz, int mode, int lowHz, int highHz);
     void resetDetection() { m_carriers.clear(); m_manual.clear(); m_resonator = {}; m_peak = 0; forget(); }

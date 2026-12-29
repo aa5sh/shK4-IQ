@@ -73,16 +73,24 @@ void AudioChain::setNoiseBlanker(bool on, float level)
     m_blanker.setLevel(level);
 }
 
+void AudioChain::setDynamics(const AudioDynamics &settings)
+{
+    m_holdSamples = std::clamp(settings.hangMs, 0, 1000) * Demodulator::kRate / 1000;
+    m_hang = std::min(m_hang, m_holdSamples);
+    m_releaseSamples = float(std::clamp(settings.releaseMs, 50, 3000) * Demodulator::kRate) / 1000;
+    m_blanker.setTail(settings.blankerTailUs);
+}
+
 float AudioChain::agc(float x)
 {
     const float a = std::abs(x);
     if (a > m_envelope) {
         m_envelope += .03f * (a - m_envelope);              // 0.7 ms attack
-        m_hang = Demodulator::kRate / 4;
+        m_hang = m_holdSamples;
     } else if (m_hang > 0) {
         --m_hang;
     } else {
-        m_envelope += (a - m_envelope) / (.5f * Demodulator::kRate);
+        m_envelope += (a - m_envelope) / m_releaseSamples;
     }
     return .3f / std::max(m_envelope, 1e-6f);
 }

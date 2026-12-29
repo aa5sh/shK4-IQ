@@ -6,11 +6,16 @@
 namespace {
 constexpr double kTwoPi = 2 * std::numbers::pi;
 constexpr int kHalfWindow = 20;         // frames: a carrier has to last 0.9 to 1.7 s
-constexpr float kStandsOut = 10;        // power of its weakest moment over the neighbors'
 constexpr float kSteady = .4f;          // its weakest moment over its mean: voices waver
-constexpr double kCarrierWidth = 30;    // of each of two sections
-constexpr double kPeakWidth = 110;      // of each of two sections, 70 Hz together
-constexpr float kBackground = .2f;      // the rest of the passband with the peak on
+}
+
+void ToneFilters::set(const ToneSettings &s)
+{
+    m_settings = s;
+    if (std::abs(m_peak) > s.searchHz || !s.peak) {
+        m_peak = 0;
+        m_resonator = {};
+    }
 }
 
 void ToneFilters::setChannel(qint64 tune, int mode, int low, int high)
@@ -19,7 +24,7 @@ void ToneFilters::setChannel(qint64 tune, int mode, int low, int high)
         resetDetection();
     } else if (tune != m_tune) {
         if (m_peak) m_peak += double(m_tune - tune);
-        if (m_peak < low || m_peak > high) m_peak = 0;
+        if (m_peak < low || m_peak > high || std::abs(m_peak) > m_settings.searchHz) m_peak = 0;
         forget();
     }
     // Track a whistle in RF coordinates across small steps. A notch outside
@@ -96,6 +101,7 @@ double ToneFilters::refine(const std::vector<float> &p, int k) const
 
 void ToneFilters::findCarriers()
 {
+    const float prominence = std::pow(10.f, float(m_settings.prominenceDb) / 10);
     const auto low = [this](int k) { return std::min(m_lowNow[at(k)], m_lowBefore[at(k)]); };
     struct Found { double hz; float power; };
     std::vector<Found> found;
@@ -112,7 +118,7 @@ void ToneFilters::findCarriers()
             around[n++] = low(k + d);
         }
         std::nth_element(around.begin(), around.begin() + 26, around.end());
-        if (here > kStandsOut * around[26]) found.push_back({refine(m_mean, k), here});
+        if (here > prominence * around[26]) found.push_back({refine(m_mean, k), here});
     }
     std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.power > b.power; });
     if (found.size() > 8) found.resize(8);
@@ -135,7 +141,8 @@ void ToneFilters::findCarriers()
 void ToneFilters::followPeak()
 {
     // Around the VFO, where the operator put the station. Dits and dahs average out.
-    const int lo = int(std::ceil(std::max(m_low, -250) / kBin)), hi = int(std::floor(std::min(m_high, 250) / kBin));
+    const int range = m_settings.searchHz;
+    const int lo = int(std::ceil(std::max(m_low, -range) / kBin)), hi = int(std::floor(std::min(m_high, range) / kBin));
     if (hi - lo < 2) return;
     int best = lo;
     for (int k = lo; k <= hi; ++k)
@@ -147,7 +154,7 @@ void ToneFilters::followPeak()
     }
     std::nth_element(around.begin(), around.begin() + 36, around.end());
     if (m_mean[at(best)] < 6 * around[36]) return;      // nothing there: stay
-    const double hz = refine(m_mean, best);
+    const double hz = std::clamp(refine(m_mean, best), -double(range), double(range));
     const float current = m_mean[at(int(std::lround(m_peak / kBin)))];
     if (std::abs(hz - m_peak) < 40) m_peak += .3 * (hz - m_peak);
     else if (m_mean[at(best)] > 4 * current) m_peak = hz;       // not for a brief rival
@@ -181,14 +188,15 @@ void ToneFilters::apply(C *x, int n)
         for (int i = 0; i < 3; ++i)
             notch(x, n, m.state[size_t(i)], double(m.notch.hz - m_tune) + (i - 1) * m.notch.widthHz / 3., m.notch.widthHz / 2.);
     for (Carrier &c : m_carriers)
-        for (Section &s : c.state) notch(x, n, s, c.hz - double(m_tune), kCarrierWidth);
+        for (Section &s : c.state) notch(x, n, s, c.hz - double(m_tune), m_settings.notchWidthHz);
     if (!peaks()) return;
-    const double r = std::exp(-std::numbers::pi * kPeakWidth / kRate);
+    const float background = float(m_settings.backgroundPercent) / 100;
+    const double r = std::exp(-std::numbers::pi * m_settings.peakWidthHz / kRate);
     const std::complex<double> pole = std::polar(r, kTwoPi * m_peak / kRate);
     for (int i = 0; i < n; ++i) {
         std::complex<double> v(x[i]);
         for (Section &s : m_resonator) v = s.y = (1 - r) * v + pole * s.y;
-        x[i] = kBackground * x[i] + (1 - kBackground) * C(v);
+        x[i] = background * x[i] + (1 - background) * C(v);
     }
 }
 

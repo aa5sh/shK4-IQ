@@ -1,4 +1,5 @@
 #include "ui/MainWindow.h"
+#include "ui/DspPanel.h"
 #include "ui/RecordingBrowser.h"
 #include "ui/FlowLayout.h"
 #include <QApplication>
@@ -216,6 +217,8 @@ MainWindow::MainWindow(const QString &settingsFile)
         m_alertBar->hide();
     }
     column->addWidget(m_alertBar);
+    m_dsp = new DspPanel(this);
+    connect(m_dsp, &DspPanel::changed, this, &MainWindow::applyAudio);
     m_audioStrip = buildAudioStrip();
     column->addWidget(m_audioStrip);
     column->addWidget(buildPlaybackBar());
@@ -1055,7 +1058,11 @@ QWidget *MainWindow::buildAudioStrip()
                            "Or drag the top of the filter on the spectrum."));
     l->add(FlowLayout::group({m_listen, m_null, m_volume, m_mute, m_recordAudio}, 8));
     l->add(FlowLayout::group({m_nb, m_nbLevel, m_wnb, m_wnbLevel}, 8));
-    l->add(FlowLayout::group({m_autoNotch, m_peak}, 8));
+    auto *dsp = new QPushButton(tr("DSP…"));
+    dsp->setObjectName("openDsp");
+    dsp->setToolTip(tr("Advanced DSP settings for local audio"));
+    connect(dsp, &QPushButton::clicked, m_dsp, &DspPanel::present);
+    l->add(FlowLayout::group({m_autoNotch, m_peak, dsp}, 8));
     l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength, m_dfLimit, m_dfBeta}, 8));
     l->add(FlowLayout::group({m_eq, m_eqButton, m_squelch, m_squelchLevel}, 8));
     l->add(FlowLayout::group({m_mode, m_width, m_shift, m_sync}, 8), true);
@@ -1123,6 +1130,7 @@ void MainWindow::buildMenu()
     // Not "View": macOS adds a full-screen item of its own to a menu of that name.
     QMenu *menu = menuBar()->addMenu(tr("Display"));
     menu->addAction(m_controls);
+    menu->addAction(tr("Advanced DSP…"), m_dsp, &DspPanel::present);
     buildDiagnostics(menu);
     buildUpdates();
     auto *capture = menu->addMenu(tr("Save Waterfall"));
@@ -2204,6 +2212,7 @@ void MainWindow::applyAudio()
     if (!a.diversity) m_null->setChecked(false);
     a.nullNoise = m_null->isChecked();
     a.tones = {m_notches, m_autoNotch->isChecked(), m_peak->isChecked()};
+    m_dsp->apply(a);
     a.volume = m_mute->isChecked() ? 0 : float(m_volume->value()) / 100;
     for (const QAudioDevice &d : QMediaDevices::audioOutputs())
         if (d.id() == m_device->currentData().toByteArray()) a.device = d;
@@ -2299,6 +2308,7 @@ void MainWindow::notchesChanged()
 void MainWindow::loadSettings()
 {
     auto &s = *m_settings;
+    m_dsp->load(s);
     for (const QString &n : s.value("notches").toStringList())
         if (const qint64 hz = n.section(':', 0, 0).toLongLong(); hz > 0)
             m_notches.push_back({hz, std::clamp(n.section(':', 1).toInt(), 20, 1000)});
@@ -2466,6 +2476,7 @@ void MainWindow::saveSettings()
     s.setValue("equalizer", m_eqButton->isChecked());
     s.setValue("volumeLevel", m_volume->value());
     s.setValue("blanker", m_nb->isChecked());
+    m_dsp->save(s);
     s.setValue("autoNotch", m_autoNotch->isChecked());
     s.setValue("cwPeak", m_peak->isChecked());
     QStringList notches;

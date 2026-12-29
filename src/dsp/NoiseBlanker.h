@@ -12,6 +12,7 @@ public:
     using C = std::complex<float>;
     // 0 = only the strongest pulses, 1 = most eager.
     void setLevel(float zeroToOne);
+    void setTail(int us);
     void reset() { m_rate = 0; }
     // In place. The output is delayed by a fraction of a millisecond.
     void process(C *x, size_t n, int rate);
@@ -20,7 +21,7 @@ public:
 private:
     void configure(int rate);
     float m_threshold = 6;
-    int m_rate = 0;
+    int m_rate = 0, m_tailUs = 50;
     std::vector<C> m_delay;
     std::vector<float> m_edge;      // gain while ramping, 1 down to 0
     size_t m_at = 0;

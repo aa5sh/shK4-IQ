@@ -10,6 +10,10 @@
 #include <optional>
 #include <utility>
 
+struct AudioDynamics {
+    int hangMs = 250, releaseMs = 500, blankerTailUs = 50;
+};
+
 // I/Q frames in, listening-level 48 kHz mono out.
 //
 // The AGC measures the signal before noise reduction and is applied after it,
@@ -27,6 +31,7 @@ public:
     bool reductionLoading() const { return !m_failed && m_current != m_wanted; }
     void resetOnNextFrame() { m_resetPending = true; }
     NrMethod activeMethod() const { return m_current.method; }
+    void setDynamics(const AudioDynamics &settings);
     void setNoiseBlanker(bool on, float level);
     void setEqualizer(const EqSettings &s) { m_equalizer.set(s); }
     // Holds the audio back by 30 ms, so that the start of a signal is not lost.
@@ -75,5 +80,6 @@ private:
     AudioSpectrum m_before, m_after;
     std::optional<AudioLevels> m_levels;
     float m_envelope = 1e-3f, m_level = 0, m_fade = 0;
-    int m_hang = 0;
+    int m_hang = 0, m_holdSamples = Demodulator::kRate / 4;
+    float m_releaseSamples = .5f * Demodulator::kRate;
 };

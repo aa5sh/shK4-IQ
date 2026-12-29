@@ -27,6 +27,7 @@ struct AudioSettings {
     bool blanker = false;
     float blankerLevel = .5f;
     ToneSettings tones;
+    AudioDynamics dynamics;
     float volume = .5f;
     QAudioDevice device;        // null = system default
     bool both() const { return rx[0].on && rx[1].on; }

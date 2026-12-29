@@ -38,6 +38,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class DspPanel;
 class RecordingBrowser;
 class QSlider;
 class QSpinBox;
@@ -182,6 +183,7 @@ private:
     // The equalizer and squelch, likewise.
     struct Sound { EqSettings eq; bool squelch = false; int squelchDb = 6; };
     std::array<Sound, 4> m_soundFor;
+    DspPanel *m_dsp;
     EqualizerPanel *m_equalizer;
     QPushButton *m_eq, *m_eqButton, *m_squelch;
     QSlider *m_squelchLevel;

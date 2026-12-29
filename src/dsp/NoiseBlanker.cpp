@@ -10,6 +10,12 @@ void NoiseBlanker::setLevel(float s)
     m_threshold = 14 * std::pow(4.f / 14.f, std::clamp(s, 0.f, 1.f));
 }
 
+void NoiseBlanker::setTail(int us)
+{
+    m_tailUs = std::clamp(us, 10, 500);
+    m_holdSamples = int(m_delay.size()) + std::max(1, int(std::lround(m_tailUs * 1e-6 * m_rate)));
+}
+
 void NoiseBlanker::configure(int rate)
 {
     m_rate = rate;
@@ -19,7 +25,7 @@ void NoiseBlanker::configure(int rate)
     for (int i = 0; i <= ramp; ++i)
         m_edge[size_t(i)] = float(.5 + .5 * std::cos(std::numbers::pi * i / ramp));
     m_delay.assign(size_t(ramp + samples(25)), C{});    // fully muted 25 us early
-    m_holdSamples = int(m_delay.size()) + samples(50);  // and until 50 us after
+    setTail(m_tailUs);
     m_maxOver = samples(1500);
     m_track = float(1 - std::exp(-1 / (.010 * rate)));
     m_settle = samples(20000);

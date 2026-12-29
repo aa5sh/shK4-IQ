@@ -504,6 +504,71 @@ private slots:
         QVERIFY(!snapToSignal(band(0, 0), 14201000, 2, 150));
         QVERIFY(!snapToSignal(band(0, 0), 14201000, 3, 1500));
     }
+    void advancedAudioDynamics()
+    {
+        const auto weakLevel = [](int hang, int release) {
+            AudioChain chain;
+            chain.setDynamics({hang, release, 50});
+            chain.setTuning({14080000, 2, 150, 2850, 600});
+            IqFrame f;
+            f.rate = 48000;
+            f.centerHz = 14080000;
+            for (int i = 0; i < 24000; ++i)
+                f.samples.push_back(C(tone(i < 12000 ? .1 : .001, 750, double(i) / 48000)));
+            std::vector<float> out;
+            chain.process(f, out);
+            return *std::max_element(out.end() - 1000, out.end());
+        };
+        QVERIFY(weakLevel(0, 50) > 10 * weakLevel(500, 50));
+        QVERIFY(weakLevel(0, 50) > 10 * weakLevel(0, 500));
+
+        const auto muted = [](int tail) {
+            NoiseBlanker nb;
+            nb.setTail(tail);
+            std::vector<C> data(10000, C(.01f, 0));
+            data[6000] = C(1, 0);
+            nb.process(data.data(), data.size(), 192000);
+            return std::count(data.begin() + 5900, data.end(), C{});
+        };
+        QVERIFY(muted(500) > muted(50) + 80);
+    }
+
+    void advancedToneFilters()
+    {
+        ToneFilters filters;
+        filters.setChannel(14090000, 3, -500, 500);
+        ToneSettings t;
+        t.peak = true;
+        filters.set(t);
+        std::vector<C> data;
+        for (int i = 0; i < 96000; ++i) data.push_back(C(tone(.1, 175, double(i) / 48000)));
+        filters.listen(data.data(), int(data.size()));
+        QVERIFY(std::abs(filters.peakHz() - 14090175) < 5);
+        t.searchHz = 75;
+        t.backgroundPercent = 100;
+        filters.set(t);
+        filters.listen(data.data(), int(data.size()));
+        QVERIFY(std::abs(filters.peakHz() - 14090000) <= 75);
+        auto copy = data;
+        filters.apply(copy.data(), int(copy.size()));
+        QVERIFY(copy == data);
+
+        const auto response = [&](int width) {
+            ToneFilters notch;
+            ToneSettings settings;
+            settings.autoNotch = true;
+            settings.notchWidthHz = width;
+            notch.set(settings);
+            notch.setChannel(14090000, 2, 150, 2850);
+            notch.listen(data.data(), int(data.size()));
+            auto nearby = data;
+            for (int i = 0; i < int(data.size()); ++i) nearby[i] = C(tone(.1, 200, double(i) / 48000));
+            notch.apply(nearby.data(), int(nearby.size()));
+            return std::abs(nearby.back());
+        };
+        QVERIFY(response(100) < .5f * response(10));
+    }
+
     void peakFollowsCw()
     {
         std::mt19937 rng(4);
