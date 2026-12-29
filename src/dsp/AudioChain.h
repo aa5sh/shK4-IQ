@@ -36,7 +36,7 @@ public:
     void setEqualizer(const EqSettings &s) { m_equalizer.set(s); }
     // Holds the audio back by 30 ms, so that the start of a signal is not lost.
     void setSquelch(bool on, float thresholdDb);
-    // For the equalizer's display. Measured only while wanted.
+    // For the equalizer and the audio spectrum. Measured only while wanted.
     void setWatched(bool on) { m_watched = on; }
     std::optional<AudioLevels> takeLevels() { return std::exchange(m_levels, {}); }
     // Fraction of the I/Q being muted; 0 when the blanker is off.

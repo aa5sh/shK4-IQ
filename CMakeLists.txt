@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(shK4IQ VERSION 0.25.0 LANGUAGES C CXX)
+project(shK4IQ VERSION 0.26.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 20)
@@ -110,6 +110,7 @@ add_library(k4core STATIC
   src/net/CatClient.cpp src/net/CatClient.h
   src/net/IqRecording.cpp src/net/IqRecording.h src/net/RecordingRecovery.cpp src/net/RecordingRecovery.h
   src/net/SpotServer.cpp src/net/SpotServer.h src/net/SpotCenter.cpp src/net/SpotCenter.h
+  src/net/ConnectionHistory.cpp src/net/ConnectionHistory.h
   src/net/PskReporter.cpp src/net/PskReporter.h src/net/OwnReports.cpp src/net/OwnReports.h src/net/SpotFilter.cpp src/net/SpotFilter.h src/net/Bands.h src/net/BandPlan.h
   src/net/ClusterClient.cpp src/net/ClusterClient.h src/net/PotaClient.cpp src/net/PotaClient.h
   src/log/Geo.cpp src/log/Geo.h src/log/Countries.cpp src/log/Countries.h src/log/LogBook.cpp src/log/LogBook.h
@@ -201,7 +202,7 @@ else()
 endif()
 add_executable(shK4-IQ WIN32 MACOSX_BUNDLE ${APP_ICON}
   src/main.cpp
-  src/ui/MainWindow.cpp src/ui/MainWindow.h src/ui/FilterPresets.cpp src/ui/DspPanel.cpp src/ui/DspPanel.h src/ui/Diagnostics.cpp src/ui/Updates.cpp src/ui/Preferences.cpp src/ui/RecordingBrowser.cpp src/ui/RecordingBrowser.h
+  src/ui/MainWindow.cpp src/ui/MainWindow.h src/ui/FilterPresets.cpp src/ui/DspPanel.cpp src/ui/DspPanel.h src/ui/Diagnostics.cpp src/ui/HistoryView.cpp src/ui/HistoryView.h src/ui/AudioScope.cpp src/ui/AudioScope.h src/ui/Updates.cpp src/ui/Preferences.cpp src/ui/RecordingBrowser.cpp src/ui/RecordingBrowser.h
   src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h
   src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/MapPanel.cpp src/ui/MapPanel.h src/ui/VoicePanel.cpp src/ui/VoicePanel.h src/ui/WorldMap.cpp src/ui/WorldMap.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
   src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h src/ui/SpotDialog.cpp src/ui/SpotDialog.h
@@ -234,7 +235,7 @@ if(BUILD_TESTING)
   # One CTest entry per case, so "ctest -j8" runs the slow network cases together.
   foreach(case scramMatchesRfc7677 scramRejectsWeakParameters decodesAllWidths
       toneLandsOnFrequencyAndLevel parsesCat streamsBothReceivers wrongPasswordStopsAndDoesNotRetry
-      changedCertificateIsRefused secondClientWaitsThenTakesOver catAutoInfoAndTuning catPushesWithoutPolling catResubscribes
+      changedCertificateIsRefused secondClientWaitsThenTakesOver catAutoInfoAndTuning remembersTheConnection catPushesWithoutPolling catResubscribes
       catDropsPendingChangesOnTransmit catProtectsBeacons catSetsModeAndFilter catSplitsAndOffsets catSendsAndStopsMessages filterEdgesBecomeWidthAndPitch)
     add_test(NAME ${case} COMMAND core_test ${case})
     set_tests_properties(${case} PROPERTIES TIMEOUT 60 FAIL_REGULAR_EXPRESSION "QWARN")
@@ -270,7 +271,7 @@ if(BUILD_TESTING)
   add_test(NAME ui_test COMMAND ui_test)
   set_tests_properties(ui_test PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
-  add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h src/ui/FilterPresets.cpp src/ui/DspPanel.cpp src/ui/DspPanel.h src/ui/Diagnostics.cpp src/ui/Updates.cpp src/ui/Preferences.cpp src/ui/RecordingBrowser.cpp src/ui/RecordingBrowser.h
+  add_executable(window_test tests/window_test.cpp ${NOTIFIER} src/ui/MainWindow.cpp src/ui/MainWindow.h src/ui/FilterPresets.cpp src/ui/DspPanel.cpp src/ui/DspPanel.h src/ui/Diagnostics.cpp src/ui/HistoryView.cpp src/ui/HistoryView.h src/ui/AudioScope.cpp src/ui/AudioScope.h src/ui/Updates.cpp src/ui/Preferences.cpp src/ui/RecordingBrowser.cpp src/ui/RecordingBrowser.h
     src/ui/ActivityPanel.cpp src/ui/ActivityPanel.h src/ui/BeaconPanel.cpp src/ui/BeaconPanel.h src/ui/MapPanel.cpp src/ui/MapPanel.h src/ui/VoicePanel.cpp src/ui/VoicePanel.h src/ui/WorldMap.cpp src/ui/WorldMap.h src/ui/ClearPanel.cpp src/ui/ClearPanel.h src/ui/MemoryPanel.cpp src/ui/MemoryPanel.h src/ui/PileupPanel.cpp src/ui/PileupPanel.h src/ui/MessagePanel.cpp src/ui/MessagePanel.h src/ui/EqualizerPanel.cpp src/ui/EqualizerPanel.h
     src/ui/PanadapterWidget.cpp src/ui/PanadapterWidget.h src/ui/HeardByPanel.cpp src/ui/HeardByPanel.h src/ui/SkimmerPanel.cpp src/ui/SkimmerPanel.h src/ui/DecodedLine.h
     src/ui/SpotDialog.cpp src/ui/SpotDialog.h src/ui/VfoPanel.cpp src/ui/VfoPanel.h)

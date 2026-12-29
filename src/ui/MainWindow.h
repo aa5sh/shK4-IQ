@@ -19,6 +19,7 @@
 #include "ui/PileupPanel.h"
 #include "ui/MessagePanel.h"
 #include "ui/EqualizerPanel.h"
+#include "ui/AudioScope.h"
 #include "ui/SkimmerPanel.h"
 #include "ui/SpotDialog.h"
 #include "net/Bands.h"
@@ -216,6 +217,9 @@ private:
     QPushButton *m_openDsp;
     DspPanel *m_dsp;
     EqualizerPanel *m_equalizer;
+    AudioScope *m_scope;
+    QPushButton *m_scopeButton;
+    struct { QList<qint64> carriers; qint64 peakHz = 0; } m_tones[2];     // being filtered now
     QPushButton *m_eq, *m_eqButton, *m_squelch;
     QSlider *m_squelchLevel;
     QTimer m_levelsGone;                // no audio for a while

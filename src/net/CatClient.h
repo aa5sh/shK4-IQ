@@ -85,6 +85,8 @@ public:
         void observe(double ms);
     };
     Timing timing() const { return m_timing; }
+    quint64 timingReplies() const { return m_timingReplies; }    // to tell a new measurement from the last one
+    bool isWanted() const { return m_running; }                  // started, whether or not the radio answers
     bool isOnline() const { return m_online; }
     // What the radio reports, with changes just asked for already in place.
     const RadioState &state() const { return m_state; }
@@ -169,6 +171,7 @@ private:
     QTcpSocket m_socket;
     QTimer m_startup, m_retry, m_expire, m_message;
     QElapsedTimer m_probe;
+    quint64 m_timingReplies = 0;
     QByteArray m_buffer, m_raw[2];
     QString m_host;
     quint16 m_port = 0;

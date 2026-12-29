@@ -182,6 +182,7 @@ void AudioChain::finish(std::vector<float> &out, std::vector<float> *plain)
                 AudioLevels l;
                 m_before.bands(l.before);
                 m_after.bands(l.after);
+                m_after.fine(l.fine);
                 l.signalDb = m_demod.squelch().levelDb();
                 l.open = m_demod.squelch().isOpen();
                 m_levels = l;

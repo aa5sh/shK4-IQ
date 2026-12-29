@@ -139,22 +139,40 @@ state, the app keeps CAT controls offline and retries.
 
 ## Diagnostics
 
-Open **Display → Diagnostics…** (⇧⌘I on Mac, Ctrl+Shift+I on Windows or Linux). Leave it open while you listen.
-The two graphs show up to a minute of I/Q throughput and average processing time per frame, each on its own scale.
+Open **Display → Diagnostics…** (⇧⌘I on Mac, Ctrl+Shift+I on Windows or Linux). **Now** has the current readings, and
+**History** the last two hours. The two graphs under **Now** show up to a minute of I/Q throughput and average processing time per frame, each on its own scale.
 
 - **Dropped frames** and **Clipped samples** count from Connect, across automatic reconnects. Stream uptime starts
   over when the stream resumes.
 - **CAT ping / jitter** shows the latest round trip to the K4 and the smoothed absolute change between successive
-  round trips, both in milliseconds. While Diagnostics is open, the app sends a short `K4;` identification request
-  once a second. This includes the radio’s response time. Jitter appears after two replies and resets on disconnect.
+  round trips, both in milliseconds. While CAT is connected, the app sends a short `K4;` identification request
+  once a second, also with the window closed. This includes the radio’s response time. Jitter appears after two replies
+  and resets on disconnect. A reply that comes late counts in full, so a stall shows as a high ping.
 - **DSP time** includes spectrum and audio processing on the I/Q thread. The skimmer runs separately. **CW signals /
   waiting** compares signals being decoded with candidates waiting for a decoder.
 - **Audio underruns** count how often playback ran dry since the app opened. Transmit pauses can cause these too.
 - **File growth** combines I/Q and audio recorder writes. Queue sizes include the memory held by pending writes.
   Replay history shows the live buffer only. A replay or save can temporarily hold extra data.
-- **Copy report** and **Export…** capture the displayed readings with a UTC timestamp, operating system, CPU
+- **Copy report** and **Export report…** capture the displayed readings and the history's figures and events with a UTC timestamp, operating system, CPU
   architecture, app and Qt versions. They omit addresses, passwords, callsigns, frequencies, filenames and decoded
   text. Nothing in the report is sent automatically.
+
+### Connection history
+
+For trouble that comes and goes, open **History** after it happened. The app records once a second while it is connected
+or playing, whether or not the window is open, and keeps two hours until it is closed. Choose **5 min**, **30 min** or
+**2 h**, and point at the graph for the figures of a moment.
+
+- **Ping and jitter** show the worst of each step (2, 6 or 20 seconds), so a short spike stays visible over two hours.
+- **Lost I/Q frames** are gaps in the stream's numbering that the K4 did not announce. TCP repeats lost network packets,
+  so those show up as ping and jitter instead.
+- **Underruns** (red) mark where the sound ran dry while I/Q was due. Small gray marks are pauses to be expected: while
+  transmitting, with playback paused or without a connection. Telling them apart while transmitting needs CAT.
+- **Processing** has the average and the slowest frame. High values just before an underrun point to this computer;
+  a high ping or lost frames point to the network.
+- Vertical lines, and the list below, are connects, disconnects and lost connections, of I/Q and of CAT.
+- **Export history…** saves every second of the time chosen, with the events, as a CSV table for a spreadsheet. Like the
+  report it has measurements and UTC times only.
 
 ## Updates
 
@@ -298,6 +316,19 @@ noise opens it, lower it if weak stations are cut off. While it is on, the sound
 syllable or dit is not lost.
 
 Voice, CW, data, and AM and FM each keep their own equalizer and squelch, as with NR.
+
+### Audio spectrum
+
+**Audio spectrum** (⇧⌘U) on the audio strip shows what you hear by pitch, after noise reduction and the equalizer. The thin
+line holds recent peaks, and the volume does not change either. Drag its title to dock it elsewhere or let it float.
+
+- White lines with their pitch are the edges of the receive filter, and what it removes is shaded. They follow the filter
+  as you drag it on the panadapter or change it on the K4. In CW they lie around your sidetone pitch.
+- Orange bands are the notches you placed, as wide as they are. Dashed orange lines are carriers that **Notch** found, and
+  the blue triangle is the signal that **Peak** follows. The line below lists their pitches.
+- Point at it to read a frequency and its level. The trace turns gray while the squelch is closed.
+- With **MAIN + SUB** it shows the receiver that the menus of the strip are for. In FM the filter and notches act before the
+  detector, so they have no pitch and are not drawn.
 
 ### Two antennas: diversity
 

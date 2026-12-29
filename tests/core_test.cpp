@@ -1,5 +1,6 @@
 #include "dsp/SpectrumEngine.h"
 #include "net/CatClient.h"
+#include "net/ConnectionHistory.h"
 #include "net/IqClient.h"
 #include "net/ScramClient.h"
 #include <QProcess>
@@ -231,6 +232,58 @@ private slots:
         QVERIFY(s.apply("OM -P-----4----") && s.atu == false);
         QVERIFY(s.apply("AN2") && s.txAntenna == 2 && s.apply("AR$5") && s.frontEnd[1].antenna == 5);
     }
+    void remembersTheConnection()
+    {
+        using Kind = ConnectionHistory::Kind;
+        ConnectionHistory h;
+        QVERIFY(h.isEmpty());
+        constexpr qint64 t0 = 1800000000000;
+        h.add({t0 - 500, Kind::Connected});
+        for (int i = 0; i < 60; ++i) {
+            ConnectionHistory::Sample s;
+            s.utcMs = t0 + i * 1000;
+            s.streaming = s.cat = true;
+            s.pingMs = i == 31 ? 400.f : i % 2 ? -1.f : 10.f;       // one spike, and replies still on their way
+            s.jitterMs = 2;
+            s.frames = 50;
+            s.frameNs = 50 * 200000;
+            s.longestNs = i == 40 ? 9000000 : 300000;
+            s.lost = i == 31 ? 50 : 0;
+            s.underruns = i == 31;
+            s.pauses = i == 50;
+            h.add(s);
+        }
+        h.add({t0 + 59500, Kind::Lost});
+        const auto all = h.summary(t0, t0 + 60000);
+        QCOMPARE(all.samples, 60);
+        QCOMPARE(all.pingMs, 400.f);
+        QVERIFY(std::abs(all.averagePingMs() - (30 * 10 + 400) / 31.) < .001);
+        QCOMPARE(all.averageUs(), 200.);
+        QCOMPARE(all.longestUs(), 9000.);
+        QVERIFY(all.lost == 50 && all.underruns == 1 && all.pauses == 1);
+        QVERIFY(std::abs(all.lostPercent() - 100 * 50 / 3050.) < .001);
+        // A spike survives being put together with its neighbors, in the right step.
+        const auto steps = h.steps(t0, 6000, 12);
+        QCOMPARE(int(steps.size()), 12);
+        QVERIFY(steps[5].pingMs == 400 && steps[4].pingMs == 10 && steps[9].samples == 6 && steps[10].samples == 0);
+        QCOMPARE(int(h.events(t0, t0 + 60000).size()), 1);
+
+        const auto lines = h.csv(t0 - 1000, t0 + 60000).trimmed().split('\n');
+        QCOMPARE(int(lines.size()), 63);            // the names, two events and the samples
+        for (const auto &l : lines) QCOMPARE(l.count(','), 13);
+        QVERIFY(lines[1].contains(",connected") && lines.last().contains(",connection lost"));
+        QVERIFY(lines[2].startsWith("2027-01-15T08:00:00.000Z,1,,50,0,1,10.0,2.0,200.0,300.0,,0,0,"));
+
+        // Two hours, and nothing from a clock that has since been set back.
+        ConnectionHistory::Sample late;
+        late.utcMs = t0 + ConnectionHistory::kKeepMs + 30000;
+        h.add(late);
+        QCOMPARE(h.summary(0, late.utcMs + 1).samples, 31);
+        late.utcMs = t0 + 45500;
+        h.add(late);
+        QCOMPARE(h.summary(0, late.utcMs + ConnectionHistory::kKeepMs).samples, 17);
+        QVERIFY(h.events(0, late.utcMs * 2).empty());
+    }
     void catPushesWithoutPolling()
     {
         QTcpServer radio;
@@ -287,13 +340,18 @@ private slots:
         QCOMPARE(peer->readAll(), QByteArray("K4;"));
         QTest::qWait(3100);
         cat.requestTiming();
-        cat.requestTiming();
         QCOMPARE(cat.timing().pingMs, -1.);
+        // A late reply counts in full. A second request would have claimed it.
+        QTest::qWait(50);
+        QCOMPARE(peer->bytesAvailable(), 0);
+        const auto replies = cat.timingReplies();
+        peer->write("K41;");
+        QTRY_VERIFY(cat.timing().pingMs > 3000);
+        QCOMPARE(cat.timingReplies(), replies + 1);
+        QCOMPARE(cat.timing().jitterMs, -1.);
+        cat.requestTiming();
         QTRY_VERIFY(peer->bytesAvailable() > 0);
         QCOMPARE(peer->readAll(), QByteArray("K4;"));
-        peer->write("K41;");
-        QTRY_VERIFY(cat.timing().pingMs >= 0);
-        QCOMPARE(cat.timing().jitterMs, -1.);
     }
 
     void catResubscribes()

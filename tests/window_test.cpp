@@ -5,7 +5,10 @@
 #include "net/ReleaseInfo.h"
 #include <QSplitter>
 #include "ui/RecordingBrowser.h"
+#include "ui/HistoryView.h"
 #include <QTreeWidget>
+#include <QTabWidget>
+#include <QPointer>
 #include "ui/PasswordOptions.h"
 #include "dsp/BandActivity.h"
 #include "net/Bands.h"
@@ -909,6 +912,188 @@ private slots:
         }
         MainWindow w(dir.filePath("t.ini"));                // kept between runs
         QVERIFY(w.findChild<EqualizerPanel *>()->settings() == voice && button(w, "SQL")->isChecked());
+    }
+    void showsTheAudioSpectrum()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        QTemporaryDir dir;
+        {
+            QSettings s(dir.filePath("t.ini"), QSettings::IniFormat);
+            s.setValue("volumeLevel", 0);
+            s.setValue("notches", QStringList{"14075000:200", "14090000:100"});     // the second is not heard
+        }
+        {
+            MainWindow w(dir.filePath("t.ini"));
+            w.show();
+            auto *cat = w.findChild<CatClient *>();
+            auto *scope = w.findChild<AudioScope *>();
+            auto *graph = w.findChild<AudioScopeGraph *>();
+            auto *text = w.findChild<QLabel *>("audioScopeText");
+            QVERIFY(scope && !scope->isVisible());
+            w.connectTo("127.0.0.1", ports[1].toInt(), ports[2].toInt(), "test");
+            QTRY_VERIFY_WITH_TIMEOUT(cat->isOnline() && cat->state().vfo[0].hz == 14074000, 10000);
+            button(w, "Audio spectrum")->click();
+            QVERIFY(scope->isVisible());
+            QTRY_VERIFY(text->text().contains("Audio is off"));
+            for (auto *c : w.findChildren<QComboBox *>()) if (c->findText("Audio off") >= 0) c->setCurrentText("MAIN");
+            QTRY_VERIFY(graph->hasLevels());
+            const auto pass = cat->state().passband(0);
+            QVERIFY(pass && graph->filter());
+            QCOMPARE(graph->filter()->first, double(pass->first));
+            QCOMPARE(graph->filter()->second, double(pass->second));
+            QCOMPARE(int(graph->marks().size()), 1);
+            QCOMPARE(graph->marks()[0].lowHz, 900.);
+            QCOMPARE(graph->marks()[0].highHz, 1100.);
+            QVERIFY(text->text().startsWith("MAIN") && text->text().contains("Notch 1000 Hz"));
+            if (qEnvironmentVariableIsSet("GRAB_SCOPE")) {
+                w.resize(1300, 850);
+                QTest::qWait(1500);
+                QVERIFY(w.grab().save(qEnvironmentVariable("GRAB_SCOPE")));
+            }
+            // The filter narrows, and its edges and the scale follow. In CW they lie around the pitch.
+            QVERIFY(cat->setMode(0, 3));
+            QTRY_VERIFY(cat->state().vfo[0].mode == 3 && graph->filter() && graph->filter()->second < 1500);
+            QTRY_VERIFY(cat->state().passband(0) &&
+                        std::abs(graph->filter()->first - cat->state().passband(0)->first - cat->state().cwPitchHz) < 1);
+            button(w, "Peak")->setChecked(true);
+            if (qEnvironmentVariableIsSet("GRAB_SCOPE")) {
+                QTest::qWait(1500);
+                QVERIFY(scope->grab().save(qEnvironmentVariable("GRAB_SCOPE") + "-cw.png"));
+            }
+            QVERIFY(cat->setMode(0, 4));                // no pitches in FM
+            QTRY_VERIFY(!graph->filter() && graph->hasLevels() && text->text().contains("FM"));
+            w.close();
+        }
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        QVERIFY(button(w, "Audio spectrum")->isChecked() && w.findChild<AudioScope *>()->isVisible());
+        w.findChild<AudioScope *>()->close();
+        QVERIFY(!button(w, "Audio spectrum")->isChecked());
+    }
+    void drawsTwoHoursOfHistory()
+    {
+        using Kind = ConnectionHistory::Kind;
+        ConnectionHistory h;
+        std::minstd_rand random(1);
+        const auto some = [&](double to) { return to * double(random()) / double(std::minstd_rand::max()); };
+        const qint64 now = QDateTime::currentMSecsSinceEpoch(), start = now - 7100000;
+        h.add({start, Kind::Connected});
+        h.add({start + 500, Kind::CatConnected});
+        for (int i = 1; i < 7100; ++i) {
+            const qint64 at = start + i * 1000;
+            if (i == 3000) h.add({at, Kind::Lost});
+            if (i == 3100) h.add({at, Kind::Reconnected});
+            const bool on = i < 3000 || i >= 3100, busy = i > 5000 && i < 5400, sends = i % 900 < 30;
+            ConnectionHistory::Sample s;
+            s.utcMs = at;
+            s.streaming = on;
+            s.cat = true;
+            s.pingMs = float(8 + some(6) + (i % 1777 < 3 ? 180 : 0));
+            s.jitterMs = float(1 + some(3) + (i % 1777 < 12 ? 30 : 0));
+            if (on && !sends) {
+                s.frames = 47;
+                s.frameNs = quint64(47 * (200000 + some(50000) + (busy ? 900000 : 0)));
+                s.longestNs = quint64(400000 + some(300000) + (busy ? 6000000 : 0));
+                s.lost = i % 1777 == 2 ? 12 : 0;
+            }
+            s.underruns = busy && i % 60 == 0;
+            s.pauses = i % 900 == 1;
+            h.add(s);
+        }
+        HistoryView view(h);
+        view.setStyleSheet("QWidget { background: #101823; color: #b2c1d4 }");
+        view.resize(664, 540);
+        view.show();
+        auto *graph = view.findChild<HistoryGraph *>();
+        for (const int minutes : {120, 30, 5}) {
+            view.setMinutes(minutes);
+            QCOMPARE(graph->toMs() - graph->fromMs(), minutes * 60000);
+            QVERIFY(graph->toMs() > now && graph->fromMs() <= now);
+            if (minutes == 120) QCOMPARE(view.findChild<QLabel *>("historyDry")->text(), "6 / 8");
+            QTest::mouseMove(graph, QPoint(graph->width() * 71 / 100, 60));
+            QTest::qWait(20);
+            const auto image = view.grab();
+            if (qEnvironmentVariableIsSet("GRAB_HISTORY"))
+                QVERIFY(image.save(qEnvironmentVariable("GRAB_HISTORY") + QString::number(minutes) + ".png"));
+        }
+    }
+    void recordsTheConnection()
+    {
+        QProcess sim;
+        sim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        sim.start(PYTHON, {K4SIM, "--iq-port", "0", "--cat-port", "0"});
+        while (!sim.canReadLine() && sim.waitForReadyRead(30000)) {}
+        const auto ports = sim.readLine().trimmed().split(' ');
+        QCOMPARE(ports.size(), 3);
+        // A network between the two that can be cut.
+        QTcpServer network;
+        QList<QPointer<QTcpSocket>> links;
+        QVERIFY(network.listen(QHostAddress::LocalHost));
+        connect(&network, &QTcpServer::newConnection, &network, [&] {
+            QTcpSocket *app = network.nextPendingConnection(), *radio = new QTcpSocket(app);
+            links << app;
+            radio->connectToHost(QHostAddress::LocalHost, ports[1].toUShort());
+            connect(app, &QTcpSocket::readyRead, radio, [=] { radio->write(app->readAll()); });
+            connect(radio, &QTcpSocket::readyRead, app, [=] { if (app->isOpen()) app->write(radio->readAll()); });
+            connect(radio, &QTcpSocket::disconnected, app, &QTcpSocket::disconnectFromHost);
+            connect(app, &QTcpSocket::disconnected, radio, &QTcpSocket::abort);
+        });
+        QTemporaryDir dir;
+        MainWindow w(dir.filePath("t.ini"));
+        w.show();
+        auto *panel = w.findChild<QDialog *>("diagnostics");
+        const auto names = [&] {
+            QStringList all;
+            auto *list = panel->findChild<QTreeWidget *>("historyEvents");
+            for (int i = 0; i < list->topLevelItemCount(); ++i) all.prepend(list->topLevelItem(i)->text(1));
+            return all;
+        };
+        // The window is closed while all of this happens.
+        w.connectTo("127.0.0.1", network.serverPort(), ports[2].toInt(), "test");
+        QTRY_VERIFY_WITH_TIMEOUT(button(w, "Record")->isEnabled() && w.findChild<PanadapterWidget *>("MAIN")->isLive(), 10000);
+        QTRY_VERIFY(w.findChild<CatClient *>()->isOnline());
+        QTest::qWait(3200);
+        for (const auto &l : links) if (l) l->abort();
+        links.clear();
+        QTRY_VERIFY_WITH_TIMEOUT(!links.isEmpty(), 10000);
+        QTest::qWait(2500);
+        w.findChild<QAction *>("showDiagnostics")->trigger();
+        panel->findChild<QTabWidget *>("diagnosticTabs")->setCurrentIndex(1);
+        const QStringList events = names();
+        QCOMPARE(events.count("Connected"), 1);
+        QCOMPARE(events.count("CAT connected"), 1);
+        QVERIFY2(events.indexOf("Connection lost") > 0 && events.last() == "Reconnected", qPrintable(events.join(", ")));
+        QCOMPARE(events.size(), 4);
+        const auto figure = [&](const char *id) { return panel->findChild<QLabel *>(id)->text(); };
+        QVERIFY2(figure("historyPing").endsWith(" ms") && !figure("historyPing").contains("—"), qPrintable(figure("historyPing")));
+        QVERIFY(!figure("historyWork").contains("—"));
+        QCOMPARE(figure("historyLost"), "0");
+        QCOMPARE(figure("historyDrops"), "I/Q 1 · CAT 0");
+        auto *view = panel->findChild<HistoryView *>();
+        const auto table = view->csv();
+        QVERIFY(table.count('\n') > 8 && table.contains(",connection lost") && table.contains(",reconnected"));
+        QVERIFY(!table.contains("127.0.0.1"));
+        for (const int minutes : {30, 120, 5}) {
+            panel->findChild<QPushButton *>(QStringLiteral("history%1").arg(minutes))->click();
+            QCOMPARE(view->minutes(), minutes);
+            QCOMPARE(names().size(), 4);
+        }
+        if (qEnvironmentVariableIsSet("GRAB_HISTORY")) QVERIFY(panel->grab().save(qEnvironmentVariable("GRAB_HISTORY")));
+        panel->close();
+        button(w, "Disconnect")->click();
+        w.findChild<QAction *>("showDiagnostics")->trigger();
+        QTRY_COMPARE(names().last(), "Disconnected");
+        QCOMPARE(names().size(), 5);                    // CAT was ended, not lost
+        panel->findChild<QPushButton *>("history30")->click();
+        MainWindow again(dir.filePath("t.ini"));
+        QCOMPARE(again.findChild<HistoryView *>()->minutes(), 30);
+        sim.kill();
+        sim.waitForFinished();
     }
     void followsRadioBandChanges()
     {

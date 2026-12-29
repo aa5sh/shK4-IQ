@@ -152,6 +152,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_equalizer = new EqualizerPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, m_equalizer);
     m_equalizer->hide();
+    m_scope = new AudioScope(this);
+    addDockWidget(Qt::BottomDockWidgetArea, m_scope);
+    m_scope->hide();
     auto *central = new QWidget;
     auto *column = new QVBoxLayout(central);
     column->setContentsMargins(0, 0, 0, 0);
@@ -266,6 +269,7 @@ MainWindow::MainWindow(const QString &settingsFile)
 
     buildMenu();
     connect(m_equalizer, &EqualizerPanel::closed, this, [this] { m_eqButton->setChecked(false); });
+    connect(m_scope, &AudioScope::closed, this, [this] { m_scopeButton->setChecked(false); });
     connect(m_equalizer, &EqualizerPanel::changed, this, [this](const EqSettings &s) {
         m_soundFor[size_t(m_nrKind)].eq = s;
         showSound();
@@ -274,7 +278,9 @@ MainWindow::MainWindow(const QString &settingsFile)
     m_levelsGone.setSingleShot(true);
     m_levelsGone.setInterval(700);
     connect(&m_levelsGone, &QTimer::timeout, this, [this] {
-        m_equalizer->clearLevels(audioOn() ? tr("No audio at the moment.") : tr("Audio is off: choose a receiver at the left of the audio strip."));
+        const QString why = audioOn() ? tr("No audio at the moment.") : tr("Audio is off: choose a receiver at the left of the audio strip.");
+        m_equalizer->clearLevels(why);
+        m_scope->clearLevels(why);
     });
     connect(m_messages, &MessagePanel::closed, this, [this] { m_messageButton->setChecked(false); });
     connect(m_messages, &MessagePanel::keyboardRequested, this, [this](const QString &text, bool live) {
@@ -510,11 +516,13 @@ MainWindow::MainWindow(const QString &settingsFile)
     });
     connect(m_audio, &AudioEngine::tonesChanged, this, [this](int channel, const QList<qint64> &carriers, qint64 peakHz) {
         m_pan[channel]->setTones(carriers, peakHz);
+        m_tones[channel] = {carriers, peakHz};
     });
     connect(m_audio, &AudioEngine::levelsChanged, this, [this](int channel, const AudioLevels &l) {
         if (!audioOn() || (channel != playbackVfo() && listeningTo(playbackVfo()))) return;     // the one the menus are for
         const Sound &s = m_soundFor[size_t(m_nrKind)];
         m_equalizer->setLevels(l, s.squelch, s.squelchDb);
+        m_scope->show(channel, l, tuningOf(channel), m_notches, m_tones[channel].carriers, m_tones[channel].peakHz);
         m_levelsGone.start();
     });
     connect(m_audio, &AudioEngine::nullEnded, this, [this] {
@@ -1046,6 +1054,7 @@ QWidget *MainWindow::buildAudioStrip()
     m_dfBeta->setKeyboardTracking(false);
     m_eq = toggle(tr("EQ"), tr("Equalizer on or off. Each kind of mode has its own."));
     m_eqButton = toggle(tr("Adjust"), tr("Show the equalizer, with the levels of what you hear"));
+    m_scopeButton = toggle(tr("Audio spectrum"), tr("Show the spectrum of what you hear, with the filter's edges and the notches"));
     m_squelch = toggle(tr("SQL"), tr("Squelch: silent until something rises out of the noise beside the filter.\n"
                                     "Each kind of mode has its own."));
     m_squelchLevel = slider(1, 30, 6, tr("Squelch level: how many dB over the noise opens it"));
@@ -1079,9 +1088,11 @@ QWidget *MainWindow::buildAudioStrip()
     l->add(FlowLayout::group({m_autoNotch, m_peak, m_openDsp}, 8));
     l->add(FlowLayout::group({new QLabel(tr("NR")), m_nr, m_strength, m_dfLimit, m_dfBeta}, 8));
     l->add(FlowLayout::group({m_eq, m_eqButton, m_squelch, m_squelchLevel}, 8));
+    l->add(FlowLayout::group({m_scopeButton}, 8));
     l->add(FlowLayout::group({m_mode, m_width, m_shift, buildFilterButton(), m_sync}, 8), true);
     connect(m_eq, &QPushButton::toggled, this, [this](bool on) { m_soundFor[size_t(m_nrKind)].eq.on = on; showSound(); applyAudio(); });
     connect(m_eqButton, &QPushButton::toggled, this, [this](bool on) { m_equalizer->setVisible(on); watchLevels(); });
+    connect(m_scopeButton, &QPushButton::toggled, this, [this](bool on) { m_scope->setVisible(on); watchLevels(); });
     connect(m_squelch, &QPushButton::toggled, this, [this](bool on) { m_soundFor[size_t(m_nrKind)].squelch = on; showSound(); applyAudio(); });
     connect(m_squelchLevel, &QSlider::valueChanged, this, [this](int db) {
         m_soundFor[size_t(m_nrKind)].squelchDb = db;
@@ -1202,6 +1213,7 @@ void MainWindow::buildMenu()
     menu->addAction(tr("Spots…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), this, &MainWindow::showSpots);
     mirror(tr("Heard By"), Qt::CTRL | Qt::SHIFT | Qt::Key_H, m_heardButton);
     mirror(tr("Equalizer"), Qt::CTRL | Qt::SHIFT | Qt::Key_E, m_eqButton);
+    mirror(tr("Audio Spectrum"), Qt::CTRL | Qt::SHIFT | Qt::Key_U, m_scopeButton);
     mirror(tr("Pileup"), Qt::CTRL | Qt::SHIFT | Qt::Key_P, m_pileupButton);
     mirror(tr("Find Clear"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, m_clearButton);
     mirror(tr("Voice Text"), Qt::CTRL | Qt::SHIFT | Qt::Key_T, m_voiceButton);
@@ -2340,8 +2352,9 @@ void MainWindow::showSound()
 
 void MainWindow::watchLevels()
 {
-    QMetaObject::invokeMethod(m_audio, [e = m_audio, on = m_eqButton->isChecked()] { e->setWatched(on); });
-    if (m_eqButton->isChecked()) m_levelsGone.start();
+    const bool on = m_eqButton->isChecked() || m_scopeButton->isChecked();
+    QMetaObject::invokeMethod(m_audio, [e = m_audio, on] { e->setWatched(on); });
+    if (on) m_levelsGone.start();
 }
 
 Tuning MainWindow::tuningOf(int i) const
@@ -2617,6 +2630,7 @@ void MainWindow::loadSettings()
     m_keep->setCurrentIndex(std::max(0, m_keep->findData(s.value("keepMinutes", 3).toInt())));
     m_heardButton->setChecked(s.value("heardBy", false).toBool());
     m_eqButton->setChecked(s.value("equalizer", false).toBool());
+    m_scopeButton->setChecked(s.value("audioSpectrum", false).toBool());
     m_skim->setChecked(s.value("skimmer", false).toBool());
     m_pileupButton->setChecked(s.value("pileup", false).toBool());
     m_clearButton->setChecked(s.value("findClear", false).toBool());
@@ -2686,6 +2700,7 @@ void MainWindow::saveSettings()
         s.setValue(key + "Bands", savedBands(v.eq));
     }
     s.setValue("equalizer", m_eqButton->isChecked());
+    s.setValue("audioSpectrum", m_scopeButton->isChecked());
     s.setValue("volumeLevel", m_volume->value());
     s.setValue("blanker", m_nb->isChecked());
     m_dsp->save(s);

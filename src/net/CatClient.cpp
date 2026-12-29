@@ -271,7 +271,9 @@ void CatClient::requestTiming()
     if (m_probe.isValid()) {
         if (m_probe.elapsed() <= 3000) return;
         m_timing = {};
-        m_probe.invalidate();
+        // TCP delivers a late reply sooner or later. Asking again now would credit it to
+        // the new request, and a long stall would read as a short ping.
+        if (m_probe.elapsed() <= 30000) return;
     }
     m_probe.start();
     m_socket.write("K4;");
@@ -287,8 +289,8 @@ void CatClient::onReadyRead()
         const QByteArray r = m_buffer.left(end);
         m_buffer.remove(0, end + 1);
         if (r == "K41" && m_probe.isValid()) {
-            if (m_probe.elapsed() <= 3000) m_timing.observe(double(m_probe.nsecsElapsed()) / 1e6);
-            else m_timing = {};
+            m_timing.observe(double(m_probe.nsecsElapsed()) / 1e6);
+            ++m_timingReplies;
             m_probe.invalidate();
             continue;
         }

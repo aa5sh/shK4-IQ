@@ -1,3 +1,4 @@
+#include "ui/HistoryView.h"
 #include "ui/MainWindow.h"
 #include <QApplication>
 #include <QClipboard>
@@ -14,6 +15,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSysInfo>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 namespace {
@@ -105,6 +107,12 @@ public:
             QPushButton { border: 1px solid #455973; border-radius: 5px; background: #243346; color: #f0f5fb; padding: 6px 12px; }
             QPushButton:hover, QPushButton:focus { background: #364b64; }
             QPushButton:pressed { background: #162133; }
+            QPushButton:checked { background: #085041; color: #9fe1cb; border-color: #0f6e56; }
+            QTabWidget::pane { border: 0; }
+            QTabWidget::tab-bar { left: 0; }
+            QTabBar::tab { color: #b2c1d4; background: transparent; padding: 6px 14px; border-bottom: 2px solid #26344a; }
+            QTabBar::tab:selected { color: #f0f5fb; border-bottom-color: #81baff; }
+            QTreeWidget { background: #1a2635; color: #b2c1d4; border: 1px solid #304156; border-radius: 6px; }
         )");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(18, 16, 18, 14);
@@ -118,9 +126,17 @@ public:
         source->setObjectName("diagnosticSource");
         top->addWidget(source);
         layout->addLayout(top);
-        auto *grid = new QGridLayout;
+        auto *tabs = new QTabWidget;
+        tabs->setObjectName("diagnosticTabs");
+        layout->addWidget(tabs, 1);
+        auto *now = new QWidget;
+        auto *grid = new QGridLayout(now);
+        grid->setContentsMargins(0, 12, 0, 0);
         grid->setSpacing(12);
-        layout->addLayout(grid);
+        tabs->addTab(now, tr("Now"));
+        view = new HistoryView(history);
+        view->layout()->setContentsMargins(0, 12, 0, 0);
+        tabs->addTab(view, tr("History"));
         QGridLayout *rows = nullptr;
         auto group = [&](int i, const QString &name) {
             auto *box = new QFrame;
@@ -164,7 +180,7 @@ public:
         dsp->setObjectName("dspFrameTime");
         rows->addWidget(processing = new Trend(QColor("#81baff")), 2, 0, 1, 2);
         buffer = field(tr("Audio reserve"));
-        underruns = field(tr("Audio underruns"), tr("Times the output ran dry after starting, including transmit pauses, since launch."));
+        underruns = field(tr("Audio underruns"), tr("Times the output ran dry after starting, including transmit pauses, since launch. History tells the two apart."));
         cw = field(tr("CW signals / waiting"));
         cw->setText("0 / 0");
         jobs = field(tr("CW / FT jobs"), tr("Outstanding CW and FT8/FT4 decoder jobs at the last skimmer update."));
@@ -186,28 +202,50 @@ public:
         grid->setColumnStretch(0, 1);
         grid->setColumnStretch(1, 1);
         auto *footer = new QHBoxLayout;
-        footer->addWidget(new QLabel(tr("Up to 60 s · Auto scale · 1 s refresh")));
+        auto *hint = new QLabel(tr("Up to 60 s · Auto scale · 1 s refresh"));
+        footer->addWidget(hint);
         footer->addStretch();
+        auto *table = new QPushButton(tr("Export history…"));
+        table->setObjectName("exportHistory");
+        table->setAutoDefault(false);
+        table->setToolTip(tr("Every second of the time chosen, and the connection events, as a table (CSV).\n"
+                             "It has measurements and UTC times only."));
+        table->hide();
+        footer->addWidget(table);
+        connect(tabs, &QTabWidget::currentChanged, this, [this, hint, table](int tab) {
+            hint->setText(tab ? tr("Recorded while connected or playing, for up to 2 hours") : tr("Up to 60 s · Auto scale · 1 s refresh"));
+            table->setVisible(tab);
+            view->refresh();
+        });
+        connect(table, &QPushButton::clicked, this, [this] {
+            const auto bytes = view->csv();             // of now, not of when the dialog closes
+            save(tr("Export history"), QStringLiteral("shK4-IQ-history-%1.csv").arg(QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss'Z'")),
+                 tr("Tables (*.csv)"), bytes);
+        });
         auto *copy = new QPushButton(tr("Copy report"));
-        auto *save = new QPushButton(tr("Export…"));
-        for (auto *b : {copy, save}) {
+        auto *text = new QPushButton(tr("Export report…"));
+        for (auto *b : {copy, text}) {
             b->setAutoDefault(false);
-            b->setToolTip(tr("Only the measurements shown here and the UTC time are included."));
+            b->setToolTip(tr("The measurements and history figures shown here, with UTC times."));
             footer->addWidget(b);
         }
         layout->addLayout(footer);
         connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(report()); });
-        connect(save, &QPushButton::clicked, this, [this] {
-            const auto snapshot = report();
-            const auto path = QFileDialog::getSaveFileName(this, tr("Export diagnostics"), "shK4-IQ-diagnostics.txt", tr("Text files (*.txt)"));
-            if (path.isEmpty()) return;
-            QSaveFile file(path);
-            const auto bytes = snapshot.toUtf8();
-            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-                QMessageBox::warning(this, tr("Diagnostics"), file.errorString());
+        connect(text, &QPushButton::clicked, this, [this] {
+            const auto bytes = report().toUtf8();
+            save(tr("Export diagnostics"), "shK4-IQ-diagnostics.txt", tr("Text files (*.txt)"), bytes);
         });
         timer.setInterval(1000);
         resize(700, sizeHint().height());
+    }
+
+    void save(const QString &title, const QString &name, const QString &kind, const QByteArray &bytes)
+    {
+        const auto path = QFileDialog::getSaveFileName(this, title, name, kind);
+        if (path.isEmpty()) return;
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+            QMessageBox::warning(this, tr("Diagnostics"), file.errorString());
     }
 
     // An allowlist of display fields. Never export settings, device names or raw error messages.
@@ -217,24 +255,25 @@ public:
             + "\n" + source->text() + "\n";
         for (const auto &[name, value] : entries)
             out += value ? name + "\t" + value->text() + "\n" : "\n" + name + "\n";
-        return out;
+        view->refresh();
+        return out + view->report();
     }
 
-    void showEvent(QShowEvent *e) override
+    void note(ConnectionHistory::Kind kind)
     {
-        QDialog::showEvent(e);
-        timer.start();
+        history.add(ConnectionHistory::Event{QDateTime::currentMSecsSinceEpoch(), kind});
+        if (isVisible()) view->refresh();
     }
 
-    void hideEvent(QHideEvent *e) override
+    void add(ConnectionHistory::Sample s)
     {
-        timer.stop();
-        network->reset();
-        processing->reset();
-        dsp->setText(none);
-        QDialog::hideEvent(e);
+        s.utcMs = QDateTime::currentMSecsSinceEpoch();
+        history.add(s);
+        if (isVisible() && view->isVisible()) view->refresh();
     }
 
+    ConnectionHistory history;
+    HistoryView *view;
     QList<std::pair<QString, QLabel *>> entries;
     QLabel *source, *throughput, *loss, *clips, *cat, *uptime, *reconnects;
     QLabel *dsp, *buffer, *underruns, *cw, *jobs, *spots;
@@ -243,8 +282,12 @@ public:
     QTimer timer;
     QElapsedTimer stream;
     int returns = 0, cwJobs = 0, ftJobs = 0;
-    bool connectedBefore = false, pending = false;
-    quint64 lastNs = 0, lastFrames = 0;
+    IqClient::State state = IqClient::State::Stopped;
+    bool connectedBefore = false, failed = false, catOnline = false, pending = false, idle = true;
+    quint64 lastNs = 0, lastFrames = 0, lastDry = 0, lastReplies = 0;
+    quint64 lostTotal = 0;              // since Connect
+    quint32 lostNow = 0;                // since the last sample
+    bool quiet = true, wasQuiet = true; // no I/Q is due, now or at some time since the last sample
     double mbps = -1;
     FileRate iqRate, audioRate;
 };
@@ -255,6 +298,21 @@ void MainWindow::buildDiagnostics(QMenu *menu)
     auto *d = new Diagnostics(this);
     connect(m_iq, &IqClient::stateChanged, d, [d](IqClient::State state, const QString &) {
         using State = IqClient::State;
+        using Kind = ConnectionHistory::Kind;
+        const State before = std::exchange(d->state, state);
+        if (state == State::Streaming) {
+            d->note(d->connectedBefore ? Kind::Reconnected : Kind::Connected);
+            d->failed = false;
+        } else if (before == State::Streaming && state == State::Retrying) {
+            d->note(Kind::Lost);
+            d->failed = true;                   // said once, not for every further attempt
+        } else if (state == State::Retrying && !std::exchange(d->failed, true)) {
+            d->note(Kind::Failed);
+        } else if (state == State::Stopped) {
+            if (before != State::Stopped) d->note(Kind::Disconnected);
+            d->failed = false;
+        }
+        if (state != State::Streaming) d->quiet = true;
         if (state == State::Stopped) {
             d->connectedBefore = false;
             d->returns = 0;
@@ -274,9 +332,19 @@ void MainWindow::buildDiagnostics(QMenu *menu)
     });
     connect(m_iq, &IqClient::statsUpdated, d, [d](double rate, quint64 lost, quint64 clipped) {
         d->mbps = rate;
+        d->lostNow += quint32(lost >= d->lostTotal ? lost - d->lostTotal : lost);       // it starts over at Connect
+        d->lostTotal = lost;
         d->loss->setText(QString::number(lost));
         d->clips->setText(QString::number(clipped));
     });
+    connect(m_iq, &IqClient::failed, d, [d] { d->note(ConnectionHistory::Kind::Failed); });
+    connect(&m_cat, &CatClient::onlineChanged, d, [this, d](bool on, const QString &) {
+        if (on == std::exchange(d->catOnline, on)) return;
+        if (on) d->note(ConnectionHistory::Kind::CatConnected);
+        else if (m_cat.isWanted()) d->note(ConnectionHistory::Kind::CatLost);       // not by Disconnect
+    });
+    connect(&m_cat, &CatClient::stateChanged, d, [d](const RadioState &s) { d->quiet |= s.transmitting; });
+    connect(m_player, &IqPlayer::playingChanged, d, [d](bool on) { d->quiet |= !on; });
     connect(m_recorder, &IqRecorder::progress, d, [d](double, qint64 bytes) { d->iqRate.progress(bytes); });
     connect(m_audioRecorder, &AudioRecorder::progress, d, [d](double, qint64 bytes) { d->audioRate.progress(bytes); });
     connect(m_skimmer->skimmer(), &CwSkimmer::workload, d, [d](int active, int waiting, int jobs, const QString &decoder) {
@@ -285,8 +353,20 @@ void MainWindow::buildDiagnostics(QMenu *menu)
         d->decoder->setText(decoder);
     });
     connect(m_skimmer->digital(), &DigitalSkimmer::workload, d, [d](int jobs) { d->ftJobs = jobs; });
+    connect(d->view, &HistoryView::minutesChanged, this, [this](int minutes) { m_settings->setValue("historyMinutes", minutes); });
+    d->view->setMinutes(m_settings->value("historyMinutes", 5).toInt());
+    // Goes on with the window closed, for trouble that comes and goes.
     const auto refresh = [this, d] {
         using State = IqClient::State;
+        const bool measuring = m_iqState != State::Stopped || m_playing;
+        if (!measuring && d->isHidden()) {
+            d->idle = d->quiet = true;
+            return;
+        }
+        if (std::exchange(d->idle, false)) {
+            d->network->reset();
+            d->processing->reset();
+        }
         QString source;
         if (m_replaying) source = tr("Instant replay");
         else if (m_playing) source = tr("File playback");
@@ -305,6 +385,14 @@ void MainWindow::buildDiagnostics(QMenu *menu)
         d->reconnects->setText(QString::number(d->returns));
         m_cat.requestTiming();
         const auto timing = m_cat.timing();
+        ConnectionHistory::Sample s;
+        s.streaming = m_iqState == State::Streaming;
+        s.cat = m_cat.isOnline();
+        s.mbps = float(d->mbps);
+        if (const auto replies = m_cat.timingReplies(); replies != std::exchange(d->lastReplies, replies)) {
+            s.pingMs = float(timing.pingMs);
+            s.jitterMs = float(timing.jitterMs);
+        }
         const auto millis = [](double ms) { return ms < 0 ? none : tr("%1 ms").arg(ms, 0, 'f', 1); };
         d->cat->setText(m_cat.isOnline() ? millis(timing.pingMs) + " / " + millis(timing.jitterMs) : tr("Offline"));
         d->jobs->setText(QStringLiteral("%1 / %2").arg(d->cwJobs).arg(d->ftJobs));
@@ -320,20 +408,36 @@ void MainWindow::buildDiagnostics(QMenu *menu)
         d->iqQueue->setText(depth(m_iqQueue));
         d->audioQueue->setText(depth(m_audioQueue));
 
+        if (measuring) s.lost = std::exchange(d->lostNow, 0);
+        const bool quietNow = m_playing ? m_paused : m_iqState != State::Streaming || m_cat.state().transmitting;
+        // The sound lasts a little longer than the I/Q, so the sample after counts as well.
+        const bool quiet = d->quiet || d->wasQuiet || quietNow;
         // One outstanding request at most. A busy worker must never block the window.
-        if (d->pending) return;
+        if (d->pending) {
+            if (measuring) d->add(s);
+            return;
+        }
         d->pending = true;
-        const bool first = !d->timer.isActive();
-        QMetaObject::invokeMethod(m_conditioner, [this, d, first] {
+        d->wasQuiet = d->quiet;
+        d->quiet = quietNow;
+        QMetaObject::invokeMethod(m_conditioner, [this, d, s, measuring, quiet] {
             const auto ns = m_conditioner->processingNs(), frames = m_conditioner->frames();
+            const auto longest = m_conditioner->takeLongestNs();
             const auto bytes = m_history->retainedBytes();
             const auto ms = m_audio->bufferedMs();
             const auto dry = m_audio->underruns();
             const auto reduction = m_audio->reductionStatus();
-            QMetaObject::invokeMethod(d, [this, d, first, ns, frames, bytes, ms, dry, reduction] {
+            QMetaObject::invokeMethod(d, [this, d, s, measuring, quiet, ns, frames, longest, bytes, ms, dry, reduction]() mutable {
                 d->reduction->setText(reduction);
                 d->pending = false;
-                const double time = first || frames == d->lastFrames ? -1 :
+                s.frames = quint32(frames - d->lastFrames);
+                s.frameNs = ns - d->lastNs;
+                s.longestNs = longest;
+                s.reserveMs = ms;
+                (quiet ? s.pauses : s.underruns) = quint32(dry - d->lastDry);
+                d->lastDry = dry;
+                if (measuring) d->add(s);
+                const double time = frames == d->lastFrames ? -1 :
                     double(ns - d->lastNs) / double(frames - d->lastFrames) / 1000;
                 d->lastNs = ns;
                 d->lastFrames = frames;
@@ -346,9 +450,12 @@ void MainWindow::buildDiagnostics(QMenu *menu)
         });
     };
     connect(&d->timer, &QTimer::timeout, d, refresh);
+    d->timer.start();
     auto *action = menu->addAction(tr("Diagnostics…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), d, [d, refresh] {
-        if (!d->timer.isActive()) refresh();
+        const bool opening = d->isHidden();
         d->show();
+        if (opening) refresh();
+        d->view->refresh();
         d->raise();
         d->activateWindow();
     });

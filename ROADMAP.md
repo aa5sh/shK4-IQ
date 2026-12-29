@@ -45,6 +45,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **MAIN and SUB together (M)**, one in each ear
 - [x] **Remembered noise reduction for each kind of mode (S):** for example DeepFilter for voice, Spectral for CW
 - [x] **Equalizer and squelch (M):** parametric, over the live audio levels, and remembered for each kind of mode
+- [x] **Audio spectrum (S):** what is heard by pitch, with the filter's edges, notches and the CW peak
 - [x] **CW and voice messages (M):** the first feature that transmits, only once allowed, with Stop and Esc
 - [x] **Diversity (M):** MAIN and SUB on separate antennas as one signal, and a null for local noise
 - [x] **Voice to text (L):** the text of SSB contacts, worked out on this computer
@@ -78,6 +79,7 @@ These send commands to the radio, so each is checked against the K4 manual, and 
 - [x] **Support for macOS before 27 (M)**: 13.3 and later on Apple silicon
 - [x] **Windows app (M)**, built and tested on GitHub
 - [x] **Linux app (M)**, built and tested on GitHub like the Windows one; it has not been tried with a K4 yet
+- [x] **Connection history (M):** two hours of ping, lost frames, audio underruns and processing time, with export
 - [x] **Screenshots and a quick start in the README (S)**, before making the repository public
 
 ## Still to confirm on the air

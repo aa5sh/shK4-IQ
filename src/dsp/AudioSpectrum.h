@@ -14,6 +14,10 @@ struct AudioLevels {
     std::array<float, kBands> before{}, after{};    // of the equalizer, in dB; a tone of amplitude 1 reads 0
     float signalDb = 0;         // the channel's power over the noise
     bool open = true;           // the squelch
+    // What is heard once more, in even steps from 0 Hz up to 6 kHz, on the same scale.
+    static constexpr double kFineHz = 48000. / 4096;
+    static constexpr int kFine = 512;
+    std::vector<float> fine;
 };
 Q_DECLARE_METATYPE(AudioLevels)
 
@@ -43,6 +47,13 @@ public:
                 sum += std::norm(m_work[size_t(k)]) * (std::min(high, k + 1.) - std::max(low, double(k)));
             db[size_t(b)] = float(10 * std::log10(sum * 4 / (.375 * N * N) + 1e-12));
         }
+    }
+    void fine(std::vector<float> &db) const
+    {
+        static_assert(AudioLevels::kFineHz * N == 48000);
+        db.resize(size_t(AudioLevels::kFine));
+        for (size_t k = 0; k < db.size(); ++k)
+            db[k] = float(10 * std::log10(double(std::norm(m_work[k])) * 16 / (double(N) * N) + 1e-12));
     }
 private:
     static constexpr int N = 4096;

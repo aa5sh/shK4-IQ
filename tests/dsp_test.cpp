@@ -1173,6 +1173,39 @@ private slots:
             QVERIFY(AudioLevels::edgeHz(best) < hz * 1.02 && AudioLevels::edgeHz(best + 1) > hz * .98);
         }
     }
+    void spectrumShowsWhereThingsAreHeard()
+    {
+        // A tone at some offset from the VFO is seen where the tuning says that it is heard.
+        struct Case { int mode, low, high; double offset, at; };
+        for (const Case c : {Case{2, 150, 2850, 1200, 1200}, Case{1, -2850, -150, -900, 900}, Case{9, -2850, -150, -2100, 2100},
+                             Case{3, -250, 250, 120, 720}, Case{7, -250, 250, 120, 480}}) {
+            const Tuning t{14080000, c.mode, c.low, c.high, 600};
+            const auto heard = t.heard(c.offset, c.offset);
+            QVERIFY(heard && std::abs(heard->first - c.at) < .01);
+            AudioChain chain;
+            chain.setTuning(t);
+            chain.setWatched(true);
+            std::vector<float> out, fine;
+            for (int n = 0; n < 96000; n += 4096) {
+                IqFrame f;
+                f.rate = 96000;
+                f.centerHz = 14080000;
+                for (int i = 0; i < 4096; ++i) f.samples.push_back(C(tone(.01, c.offset, double(n + i) / 96000)));
+                chain.process(f, out);
+                if (const auto l = chain.takeLevels()) fine = l->fine;
+            }
+            QCOMPARE(int(fine.size()), AudioLevels::kFine);
+            const auto best = std::max_element(fine.begin(), fine.end());
+            QVERIFY(std::abs(double(best - fine.begin()) * AudioLevels::kFineHz - c.at) <= AudioLevels::kFineHz);
+            QVERIFY(*best > -16 && *best < -6);         // what the AGC aims at
+        }
+        using Band = std::pair<double, double>;
+        QCOMPARE((Tuning{0, 1, -2850, -150, 600}.heard(-2850, -150)), Band(150, 2850));
+        QCOMPARE((Tuning{0, 3, -250, 250, 600}.heard(-250, 250)), Band(350, 850));
+        QCOMPARE((Tuning{0, 7, -250, 250, 600}.heard(-250, 250)), Band(350, 850));
+        QCOMPARE((Tuning{0, 5, -3000, 3000, 600}.heard(-3000, 3000)), Band(0, 3000));    // both sidebands
+        QVERIFY(!(Tuning{0, 4, -6000, 6000, 600}.heard(-6000, 6000)));
+    }
     void squelch_data()
     {
         QTest::addColumn<int>("mode");

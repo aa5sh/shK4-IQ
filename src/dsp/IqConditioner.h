@@ -2,6 +2,8 @@
 #include "dsp/WidebandBlanker.h"
 #include <QElapsedTimer>
 #include <QObject>
+#include <algorithm>
+#include <utility>
 
 // Cleans the stream before anything else sees it. Runs on the I/Q worker thread.
 class IqConditioner : public QObject {
@@ -11,6 +13,7 @@ public:
     // Includes synchronous consumers (FFT, demodulation, etc.) on this thread.
     quint64 processingNs() const { return m_processingNs; }
     quint64 frames() const { return m_frames; }
+    quint64 takeLongestNs() { return std::exchange(m_longestNs, 0); }   // the slowest frame since it was last asked
 public slots:
     void drain()
     {
@@ -44,7 +47,9 @@ public slots:
         timer.start();
         if (m_on[frame->channel]) m_blanker[frame->channel].process(*frame, [this](const IqFramePtr &f) { emit frameReady(f); });
         else emit frameReady(frame);
-        m_processingNs += quint64(timer.nsecsElapsed());
+        const auto ns = quint64(timer.nsecsElapsed());
+        m_processingNs += ns;
+        m_longestNs = std::max(m_longestNs, ns);
         ++m_frames;
         if (!m_on[frame->channel]) return;
         if (!m_clock.isValid()) m_clock.start();
@@ -60,6 +65,6 @@ private:
     bool m_on[2]{};
     WidebandBlanker m_blanker[2];
     QElapsedTimer m_clock;
-    quint64 m_processingNs = 0, m_frames = 0;
+    quint64 m_processingNs = 0, m_longestNs = 0, m_frames = 0;
     quint64 m_reported = 0;
 };
